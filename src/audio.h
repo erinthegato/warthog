@@ -10,7 +10,9 @@
 
 /* sounds that loop for as long as you keep asking for them */
 enum {
-    SND_ENGINE, SND_APU, SND_WIND, SND_RAIN,
+    SND_ENGINE,         /* both engines heard in the cockpit */
+    SND_ENGINE_EXT,     /* both engines heard from outside */
+    SND_APU, SND_WIND, SND_RAIN,
     SND_CABIN, SND_AIRFIELD, SND_STALL,
     SND_NUM_LOOPS,
     /* sounds that play once */
@@ -19,6 +21,8 @@ enum {
     SND_CLICK_BUTTON,   /* push button (also the menus) */
     SND_CLICK_KNOB,     /* rotary knob, one step */
     SND_FLAPS, SND_CANOPY, SND_ENG_START, SND_ENG_STOP, SND_AP_OFF,
+    SND_CAUTION,        /* master caution tone */
+    SND_V_STALL, SND_V_PULL_UP, SND_V_LOW_FUEL, SND_V_ENGINE_OUT,  /* cockpit warning voice */
     SND_COUNT
 };
 

@@ -84,6 +84,12 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/eng_start.ogg snd/eng_start.ogg
   FILE snd/eng_stop.ogg snd/eng_stop.ogg
   FILE snd/engine.ogg snd/engine.ogg
+  FILE snd/engine_ext.ogg snd/engine_ext.ogg
+  FILE snd/caution.ogg snd/caution.ogg
+  FILE snd/v_stall.ogg snd/v_stall.ogg
+  FILE snd/v_pull_up.ogg snd/v_pull_up.ogg
+  FILE snd/v_low_fuel.ogg snd/v_low_fuel.ogg
+  FILE snd/v_engine_out.ogg snd/v_engine_out.ogg
   FILE snd/flaps.ogg snd/flaps.ogg
   FILE snd/ap_off.ogg snd/ap_off.ogg
   FILE snd/cabin.ogg snd/cabin.ogg

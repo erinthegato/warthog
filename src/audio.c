@@ -32,10 +32,11 @@
 #endif
 
 static const char *NAMES[SND_COUNT] = {
-    "engine", "apu", "wind", "rain", "cabin", "airfield", "stall",
+    "engine", "engine_ext", "apu", "wind", "rain", "cabin", "airfield", "stall",
     "thunder", "gear", "touchdown", "crash", "footstep",
     "click_toggle", "click_button", "click_knob",
     "flaps", "canopy", "eng_start", "eng_stop", "ap_off",
+    "caution", "v_stall", "v_pull_up", "v_low_fuel", "v_engine_out",
 };
 
 typedef struct {
