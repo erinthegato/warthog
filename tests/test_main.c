@@ -1,0 +1,388 @@
+/* test_main.c - plays the game automatically on a computer and saves screenshots.
+ * Build and run with:  make -C tests && ./tests/warthog_test out_dir
+ * It starts the A-10 by touching the cockpit switches, takes off, flies a circuit and lands. */
+#include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/game.h"
+#include "../src/audio.h"
+#include "../src/cockpit.h"
+
+void soft_save_ppm(const char *path);
+extern int soft_draw;
+extern long soft_bad;
+static const char *outdir = "/tmp/warthog_shots";
+static int failures = 0;
+static Input in;
+static float sim_time = 0;
+
+#define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
+
+static void frame(void)
+{
+    game_frame(&in, 1.0f / 60.0f);
+    in.pressed = 0;
+    in.tapped = 0;
+    sim_time += 1.0f / 60.0f;
+}
+
+static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame(); }
+static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held &= ~b; frame(); }
+static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
+
+/* the middle of a button at the top right: 0 CAM, 1 TIME, 2 WALK, 3 MAP, 4 MENU */
+static void tap_hud(int i) { tap(566 + i * 78 + 36, 27); }
+
+static void snap(const char *name)
+{
+    char p[256];
+    soft_bad = 0; soft_draw = 1; frame(); soft_draw = 0;
+    if (soft_bad) printf("  %s: %ld broken triangles\n", name, soft_bad);
+    CHECK(soft_bad == 0, "%s has broken triangles", name);
+    snprintf(p, sizeof p, "%s/%s.ppm", outdir, name);
+    soft_save_ppm(p);
+}
+
+/* the map fills in a few rows per drawn frame */
+static void map_fill(void)
+{
+    soft_draw = 1; for (int i = 0; i < 6; i++) frame(); soft_draw = 0;
+}
+
+static void log_ac(const char *tag)
+{
+    Aircraft *a = &G.ac;
+    printf("[%s] t=%.0f alt=%.0f agl=%.0f ias=%.1f vs=%.1f pitch=%.1f bank=%.1f hdg=%.0f thr=%.2f fuel=%.0f flaps=%d gnd=%d stall=%d ap=%d crashed=%d %s\n",
+           tag, sim_time, a->y, a->agl, a->ias, a->vs, a->pitch * 57.3f, a->bank * 57.3f, a->heading * 57.3f, a->throttle, a->fuel,
+           a->flaps, a->on_ground, a->stall, a->ap_on, a->crashed, a->crashed ? a->crash_reason : "");
+}
+
+/* mixes some sound, saves it as a .wav next to the screenshots, and says how loud it was (0..1) */
+static float listen(const char *name, float secs)
+{
+    int frames = (int)(secs * AUDIO_RATE);
+    int16_t *buf = malloc(frames * 4);
+    audio_mix(buf, frames);
+    double sum = 0;
+    for (int i = 0; i < frames * 2; i++) sum += (double)buf[i] * buf[i];
+    float rms = (float)sqrt(sum / (frames * 2)) / 32768.0f;
+    char p[256];
+    snprintf(p, sizeof p, "%s/%s.wav", outdir, name);
+    FILE *f = fopen(p, "wb");
+    if (f) {
+        unsigned hdr[11];
+        unsigned bytes = frames * 4;
+        memcpy(&hdr[0], "RIFF", 4); hdr[1] = 36 + bytes; memcpy(&hdr[2], "WAVE", 4);
+        memcpy(&hdr[3], "fmt ", 4); hdr[4] = 16; hdr[5] = 1 | (2 << 16); hdr[6] = AUDIO_RATE;
+        hdr[7] = AUDIO_RATE * 4; hdr[8] = 4 | (16 << 16); memcpy(&hdr[9], "data", 4); hdr[10] = bytes;
+        fwrite(hdr, 4, 11, f);
+        fwrite(buf, 4, frames, f);
+        fclose(f);
+    }
+    free(buf);
+    printf("  sound %s: level %.3f\n", name, rms);
+    return rms;
+}
+
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float wrapf(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
+
+/* the robot pilot: holds a pitch angle and keeps the wings on a wanted bank (stick, like a player) */
+static void steer(float want_pitch, float want_bank)
+{
+    Aircraft *a = &G.ac;
+    in.ly = clampf((want_pitch - a->pitch) * 4.0f - a->rate[0] * 0.6f, -1, 1);
+    in.lx = clampf((want_bank - a->bank) * 3.0f - a->rate[1] * 0.4f, -1, 1);
+}
+
+/* follow the runway line: bank toward it */
+static float line_bank(const Airport *ap)
+{
+    double along, across;
+    airport_local(ap, G.ac.x, G.ac.z, &along, &across);
+    float he = wrapf(ap->hdg - G.ac.heading);
+    float corr = clampf((float)-across * 0.004f, -0.35f, 0.35f);
+    return clampf((he + corr) * 2.0f, -0.4f, 0.4f);
+}
+
+/* tap the cockpit control whose label starts with these letters; 0 if it can't be seen */
+static int tap_tag(const char *prefix)
+{
+    CockpitTag t[24];
+    soft_draw = 1; frame(); soft_draw = 0;
+    int n = cockpit_tags(&G.ac, t, 24);
+    for (int i = 0; i < n; i++)
+        if (strncmp(t[i].text, prefix, strlen(prefix)) == 0) {
+            float x = t[i].x, y = t[i].y;
+            soft_draw = 1; tap(x, y); soft_draw = 0;
+            return 1;
+        }
+    printf("  no control '%s' on screen\n", prefix);
+    return 0;
+}
+
+static void look(float yaw, float pitch) { G.look_yaw = yaw; G.look_pitch = pitch; }
+
+/* hold a height and speed and turn toward a point, until close to it */
+static int fly_to(double x, double z, float alt, float spd, float secs)
+{
+    Aircraft *a = &G.ac;
+    float pb = 0.05f;
+    for (int i = 0; i < (int)(secs * 60) && !a->crashed; i++) {
+        if (world_dist(a->x, a->z, x, z) < 600) return 1;
+        float herr = wrapf(world_bearing(a->x, a->z, x, z) - a->heading);
+        float bank = clampf(herr * 1.6f, -0.7f, 0.7f);
+        float want_vs = clampf((alt - (float)a->y) * 0.06f, -7, 9);
+        pb += (want_vs - a->vs) * 0.0004f;
+        pb = clampf(pb, -0.1f, 0.25f);
+        steer(clampf(pb + (want_vs - a->vs) * 0.02f, -0.15f, 0.3f), bank);
+        a->throttle = clampf(0.55f + (spd - a->ias) * 0.06f, 0.08f, 1);
+        frame();
+    }
+    return 0;
+}
+
+/* fly down a 3 degree slope from where the jet is now, land and stop */
+static int final_approach(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    const PlaneSpec *s = &PLANES[a->type];
+    double tan3 = tan(3.0 * M_PI / 180.0);
+    double touch = -ap->len / 2 + 300;
+    for (int i = 0; i < 60 * 400 && !a->on_ground && !a->crashed; i++) {
+        double along, across;
+        airport_local(ap, a->x, a->z, &along, &across);
+        double dist = touch - along;
+        if (dist < -2000) break;
+        double want_y = ap->elev + s->gear_h + fmax(dist, 0) * tan3;
+        float want_vs = -ac_speed(a) * 0.052f + (float)(want_y - a->y) * 0.15f;
+        if (a->agl < 7) want_vs = -0.8f; /* flare */
+        float want_pitch = clampf(0.05f + (want_vs - a->vs) * 0.06f, -0.12f, 0.22f);
+        steer(want_pitch, line_bank(ap));
+        float vref = a->vs_stall * 1.3f;
+        a->throttle = clampf(0.4f + (vref - a->ias) * 0.08f, 0, 1);
+        if (a->agl < 7) a->throttle = 0;
+        frame();
+    }
+    log_ac("touchdown");
+    double along, across;
+    airport_local(ap, a->x, a->z, &along, &across);
+    printf("  touchdown vs %.2f m/s, %.0f m from the centre line, %.0f m along\n", a->touchdown_vs, across, along);
+    in.ly = in.lx = 0;
+    in.held = BTN_CROSS;
+    for (int i = 0; i < 60 * 90 && !ac_stopped(a) && !a->crashed; i++) { a->throttle = 0; frame(); }
+    in.held = 0;
+    airport_local(ap, a->x, a->z, &along, &across);
+    log_ac("stopped");
+    CHECK(fabs(across) < ap->width / 2 && fabs(along) < ap->len / 2, "should stop on the runway (%.0f along, %.0f across)", along, across);
+    return !a->crashed;
+}
+
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    soft_draw = 0;
+    if (argc > 1) outdir = argv[1];
+    char cmd[300];
+    snprintf(cmd, sizeof cmd, "mkdir -p %s", outdir);
+    if (system(cmd)) return 1;
+    Aircraft *a = &G.ac;
+
+    game_init();
+    run(3);
+    snap("01_title");
+    CHECK(listen("title_music", 3) > 0.02f, "the title music should play");
+
+    /* a new game: same world every run. The jet starts cold, canopy open */
+    G.time_real = 1.25f;
+    game_new();
+    run(1);
+    snap("02_cockpit_cold");
+    log_ac("start");
+    CHECK(G.mode == M_FLY && a->on_ground, "should start parked in the jet");
+    CHECK(a->park_brake, "should start with the parking brake on");
+    CHECK(!a->engine_on && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF, "engines should start off");
+    CHECK(a->canopy_open, "canopy should start open");
+    look(-0.7f, -0.55f); run(0.01f); snap("03_left_console");
+    look(0.6f, -0.5f); run(0.01f); snap("03b_right_side");
+    look(0, 0.6f); run(0.01f); snap("03c_canopy_frame");
+    look(0, 0);
+
+    /* start both engines by touching the switches, like a player */
+    CHECK(tap_tag("FUEL L"), "FUEL L switch on screen");
+    CHECK(tap_tag("FUEL R"), "FUEL R switch on screen");
+    CHECK(a->pump[0] && a->pump[1], "fuel pumps on by touch");
+    CHECK(tap_tag("APU"), "APU switch on screen");
+    CHECK(a->apu_sw, "APU switch on by touch");
+    run(4);
+    snap("04_apu_spinning");
+    for (int i = 0; i < 60 * 15 && a->apu_state != SYS_RUN; i++) frame();
+    CHECK(a->apu_state == SYS_RUN, "APU should be ready");
+    printf("  APU ready at %.0f s\n", sim_time);
+    for (int e = 0; e < 2; e++) {
+        CHECK(tap_tag(e ? "START R" : "START L"), "start button on screen");
+        CHECK(a->eng_state[e] == SYS_STARTING, "engine %d should be starting", e);
+        for (int i = 0; i < 60 * 15 && a->eng_n[e] < 0.21f; i++) frame();
+        if (e == 0) snap("05_engine_spinning");
+        look(-0.7f, -0.55f);
+        CHECK(tap_tag(e ? "R OFF" : "L OFF"), "throttle cutoff on the console");
+        CHECK(!a->thr_cut[e], "throttle %d to IDLE by touch", e);
+        if (e == 0) snap("05b_console_idle");
+        look(0, 0);
+        for (int i = 0; i < 60 * 40 && a->eng_state[e] != SYS_RUN; i++) frame();
+        CHECK(a->eng_state[e] == SYS_RUN, "engine %d should be running (%s)", e, a->eng_msg);
+        printf("  engine %d running at %.0f s, N %.2f\n", e, sim_time, a->eng_n[e]);
+    }
+    CHECK(tap_tag("APU"), "APU switch");
+    CHECK(tap_tag("CANOPY"), "canopy switch");
+    run(5);
+    CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
+    snap("06_cockpit_running");
+    CHECK(listen("engines_idle", 1.5f) > 0.01f, "the engines should be heard");
+
+    /* every camera, parked */
+    for (int c = 1; c < CAM_COUNT; c++) {
+        tap_hud(0);
+        run(c == CAM_CINEMA ? 3 : 1);
+        char nm[48];
+        snprintf(nm, sizeof nm, "07_cam_%d_%s", c, game_cam_name(c));
+        CHECK(G.cam == c, "CAM button should go to camera %d (is %d)", c, G.cam);
+        snap(nm);
+    }
+    press(BTN_SELECT);
+    CHECK(G.cam == CAM_COCKPIT, "SELECT should go round to the cockpit");
+
+    /* take off with the D-pad: power up (lets the parking brake go), flaps MVR */
+    Airport ap;
+    CHECK(game_at_airport(&ap), "should be at the air base");
+    press(BTN_RIGHT);
+    CHECK(a->flaps == 1, "D-pad right should set flaps MVR");
+    in.held = BTN_UP; run(2.5f); in.held = 0;
+    CHECK(a->throttle > 0.9f && !a->park_brake, "D-pad up: full power and brake off (thr %.2f)", a->throttle);
+    for (int i = 0; i < 60 * 90 && a->ias < PLANES[0].vr && !a->crashed; i++) { steer(0, 0); in.ly = 0; in.lx = 0; frame(); }
+    log_ac("rotate");
+    snap("10_takeoff_roll");
+    for (int i = 0; i < 60 * 90 && a->agl < 150 && !a->crashed; i++) {
+        steer(a->ias < PLANES[0].vr * 1.05f ? 0.04f : 0.14f, a->agl > 30 ? line_bank(&ap) : 0);
+        a->throttle = 1;
+        frame();
+    }
+    log_ac("climbing");
+    press(BTN_CIRCLE);
+    press(BTN_LEFT);
+    CHECK(!a->gear_down && a->flaps == 0, "gear and flaps up after take-off");
+    CHECK(!a->crashed && a->agl > 100, "take-off: %s", a->crash_reason);
+
+    /* a circuit around the air base */
+    {
+        double wp[5][2] = {{3200, 0}, {3200, -2600}, {-4500, -2600}, {-8500, -2600}, {-9500, -700}};
+        float alt[5] = {350, 450, 450, 400, 330};
+        for (int w = 0; w < 5 && !a->crashed; w++) {
+            double x, z;
+            airport_point(&ap, wp[w][0], wp[w][1], &x, &z);
+            int ok = fly_to(x, z, (float)ap.elev + alt[w], w < 3 ? 95 : 82, 240);
+            char nm[32];
+            snprintf(nm, sizeof nm, "circuit wp%d", w + 1);
+            log_ac(nm);
+            CHECK(ok, "should reach circuit point %d", w + 1);
+            if (w == 1) {
+                snap("11_circuit_hud");
+                G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; run(1.5f);
+                snap("11b_circuit_chase");
+                G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            }
+            if (w == 3) { press(BTN_CIRCLE); press(BTN_RIGHT); press(BTN_RIGHT); }
+        }
+        CHECK(a->gear_down && a->flaps == 2, "gear down and flaps DN for landing");
+        run(0.1f);
+        snap("12_final");
+        int ok = final_approach(&ap);
+        CHECK(ok, "landing: %s (vs %.2f)", a->crash_reason, a->touchdown_vs);
+        G.cam = CAM_TOWER; G.cam_shown = CAM_TOWER; G.spot_ok = 0; run(0.3f);
+        snap("13_landed");
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    }
+
+    /* the autopilot holds height and heading */
+    {
+        double x, z;
+        airport_point(&ap, -ap.len / 2 - 15000, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap.hdg);
+        a->on_ground = 0; a->y = ap.elev + 1500; a->park_brake = 0;
+        a->vel[0] = sinf(ap.hdg) * 120; a->vel[2] = cosf(ap.hdg) * 120;
+        a->gear = 0; a->gear_down = 0; a->throttle = 0.6f;
+        a->canopy_open = 0; a->canopy = 0;
+        press(BTN_TRIANGLE);
+        CHECK(a->ap_on, "autopilot on");
+        a->ap_alt = (float)ap.elev + 2000;
+        a->ap_hdg = wrapf(ap.hdg + 0.8f);
+        run(120);
+        log_ac("autopilot");
+        CHECK(!a->crashed && fabsf((float)a->y - a->ap_alt) < 60, "autopilot height off by %.0f m", (float)a->y - a->ap_alt);
+        CHECK(fabsf(wrapf(a->ap_hdg - a->heading)) < 0.1f, "autopilot heading off");
+        snap("14_autopilot_cockpit");
+        press(BTN_TRIANGLE);
+    }
+
+    /* a cold jet started by the AUTO START button */
+    G.time_real = 1.25f;
+    game_new();
+    run(0.5f);
+    CHECK(tap_tag("AUTO START"), "AUTO START button on screen");
+    CHECK(G.autostart, "auto start should run");
+    for (int i = 0; i < 60 * 90 && G.autostart; i++) frame();
+    log_ac("autostart");
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && !a->apu_sw && !a->canopy_open, "auto start should finish with both engines running");
+
+    /* walking */
+    tap_hud(2); /* WALK */
+    run(0.5f);
+    CHECK(G.mode == M_WALK, "WALK button should get you out (mode %d)", G.mode);
+    in.ly = -1; run(1.0f); in.ly = 0; run(0.3f);
+    snap("20_walking");
+    G.walk_yaw += 3.14159f; run(0.1f);
+    snap("20b_walking_jet");
+    listen("walking", 2);
+
+    G.back_mode = M_FLY; G.mode = M_PAUSE; G.cursor = 0; run(0.2f);
+    snap("30_pause");
+    G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_zoom = 2; run(0.2f); map_fill(); snap("33_map");
+    G.mode = M_SETTINGS; G.cursor2 = 0; run(0.2f); snap("35_settings");
+    G.mode = M_HELP; run(0.2f); snap("36_help");
+    G.mode = M_WALK;
+    G.walk_x = a->x; G.walk_z = a->z;
+    run(0.2f);
+    tap_hud(2);
+    run(0.2f);
+    CHECK(G.mode == M_FLY, "back in the jet (mode %d)", G.mode);
+
+    /* night and the crash screen */
+    G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;
+    run(1);
+    snap("40_night_cockpit");
+    {
+        double x, z;
+        airport_point(&ap, -20000, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap.hdg);
+        a->on_ground = 0; a->y = ap.elev + 800; a->park_brake = 0;
+        a->vel[0] = sinf(ap.hdg) * 120; a->vel[2] = cosf(ap.hdg) * 120;
+        a->gear = 0; a->gear_down = 0; a->throttle = 1;
+        G.set.assist = 1;
+    }
+    for (int i = 0; i < 60 * 180 && G.mode != M_CRASH; i++) { in.ly = -1; frame(); }
+    in.ly = 0;
+    run(2);
+    snap("50_crash");
+    listen("crash", 2);
+    CHECK(G.mode == M_CRASH, "a dive should end in a crash");
+    press(BTN_CROSS); run(0.5f);
+    CHECK(G.mode == M_FLY && !a->crashed && a->eng_state[0] == SYS_RUN, "recover after a crash with a hot jet");
+    snap("51_recovered");
+
+    printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,381 @@
+/* view.c - the 3D cameras (cockpit, chase, wing, tower, fly-by, orbit, cinematic, walking, cabin)
+ * and drawing the 3D picture for each frame */
+#include <math.h>
+#include <string.h>
+#include "game.h"
+#include "scene.h"
+#include "model.h"
+#include "cockpit.h"
+#include "noise.h"
+
+#define PI_V 3.14159265f
+
+static float g_dt = 1.0f / 30.0f;
+static int g_view_mode = M_FLY;   /* which kind of picture: M_FLY, M_WALK, M_CABIN, M_TITLE, M_CRASH */
+static float g_fov = 1.05f;
+
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float deadz(float v, float d) { return fabsf(v) < d ? 0 : (v - (v > 0 ? d : -d)) / (1 - d); }
+static float wrap(float a)
+{
+    while (a > PI_V) a -= 2 * PI_V;
+    while (a < -PI_V) a += 2 * PI_V;
+    return a;
+}
+
+static void plane_xf(const Aircraft *a, Xform *xf)
+{
+    xf->x = a->x; xf->y = a->y; xf->z = a->z;
+    memcpy(xf->rot, a->rot, sizeof xf->rot);
+}
+
+/* the camera from a placement (right, up, forward) */
+static void cam_from_xf(const Xform *xf, double x, double y, double z, float fov, float znear)
+{
+    R3DCam *c = &G.view;
+    c->x = x; c->y = y; c->z = z;
+    memcpy(c->right, xf->rot, 12);
+    memcpy(c->up, xf->rot + 3, 12);
+    memcpy(c->fwd, xf->rot + 6, 12);
+    c->fov_y = fov;
+    c->znear = znear;
+}
+
+/* the camera at eye, looking at a target, with "up" roughly upv */
+static void cam_look_at(double ex, double ey, double ez, double tx, double ty, double tz, const float *upv, float fov)
+{
+    R3DCam *c = &G.view;
+    float f[3] = {(float)(tx - ex), (float)(ty - ey), (float)(tz - ez)};
+    if (v3_dot(f, f) < 1e-6f) f[2] = 1;
+    v3_norm(f);
+    float r[3];
+    v3_cross(r, upv, f);
+    if (v3_dot(r, r) < 1e-6f) v3_set(r, 1, 0, 0);
+    v3_norm(r);
+    float u[3];
+    v3_cross(u, f, r);
+    c->x = ex; c->y = ey; c->z = ez;
+    memcpy(c->right, r, 12);
+    memcpy(c->up, u, 12);
+    memcpy(c->fwd, f, 12);
+    c->fov_y = fov;
+    c->znear = 0.3f;
+}
+
+static void cam_yaw_pitch(double x, double y, double z, float yaw, float pitch, float fov, float znear)
+{
+    Xform xf;
+    xf.x = x; xf.y = y; xf.z = z;
+    rot_from_hpb(xf.rot, yaw, pitch, 0);
+    cam_from_xf(&xf, x, y, z, fov, znear);
+}
+
+/* keep outside cameras above the ground and the sea */
+static void keep_above_ground(double *x, double *y, double *z)
+{
+    double g = scene_ground(*x, *z);
+    if (*y < g + 1.5) *y = g + 1.5;
+}
+
+static float plane_size(const Aircraft *a)
+{
+    const PlaneSpec *s = &PLANES[a->type];
+    const PlaneModel *pm = model_plane(a->type);
+    return fmaxf(s->length, pm->span);
+}
+
+/* ------------------------------------------------------------------ the cameras */
+
+static void cam_cockpit(const Aircraft *a)
+{
+    Xform xf, v1, v2;
+    plane_xf(a, &xf);
+    float eye[3];
+    cockpit_eye(a->type, eye);
+    double x, y, z;
+    ac_to_world(a, eye[0], eye[1], eye[2], &x, &y, &z);
+    xf_local(&v1, &xf, 0, 0, 0, 1, G.look_yaw);
+    xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch);
+    cam_from_xf(&v2, x, y, z, 1.05f, 0.05f);
+}
+
+static void cam_chase(const Aircraft *a)
+{
+    float size = plane_size(a);
+    float dist = size * 1.25f + 8.0f;
+    float h = G.chase_hdg + PI_V + G.look_yaw;
+    float p = 0.16f + G.look_pitch;
+    double cx = a->x + sinf(h) * cosf(p) * dist;
+    double cz = a->z + cosf(h) * cosf(p) * dist;
+    double cy = a->y + sinf(p) * dist;
+    keep_above_ground(&cx, &cy, &cz);
+    float up[3] = {0, 1, 0};
+    cam_look_at(cx, cy, cz, a->x + a->rot[6] * size * 0.3f, a->y + size * 0.08f, a->z + a->rot[8] * size * 0.3f, up, 1.0f);
+}
+
+static void cam_wing(const Aircraft *a)
+{
+    const PlaneModel *pm = model_plane(a->type);
+    const PlaneSpec *s = &PLANES[a->type];
+    double ex, ey, ez, tx, ty, tz;
+    float wx = -pm->span * 0.48f;
+    float wz = s->length * (s->wing_x - 0.08f);
+    ac_to_world(a, wx, pm->wing_y + 0.5f + pm->span * 0.03f, wz, &ex, &ey, &ez);
+    ac_to_world(a, 0, s->fus_h * 0.3f, s->length * 0.45f, &tx, &ty, &tz);
+    cam_look_at(ex, ey, ez, tx, ty, tz, a->rot + 3, 1.0f);
+}
+
+static void place_tower(const Aircraft *a)
+{
+    Airport ap;
+    if (airport_nearest(a->x, a->z, 1, &ap) && world_dist(ap.x, ap.z, a->x, a->z) < 6000) {
+        AirportSpot t = airport_spot_tower(&ap);
+        airport_point(&ap, t.along, t.across, &G.spot_x, &G.spot_z);
+        G.spot_y = ap.elev + 30;
+    } else {
+        /* no airport near: stand on a hill ahead, off to one side */
+        float sp = fmaxf(ac_speed(a), 20.0f);
+        float vx = a->vel[0] / sp, vz = a->vel[2] / sp;
+        if (ac_speed(a) < 5) { vx = a->rot[6]; vz = a->rot[8]; }
+        G.spot_x = a->x + vx * 1500 + vz * 400;
+        G.spot_z = a->z + vz * 1500 - vx * 400;
+        G.spot_y = scene_ground(G.spot_x, G.spot_z) + 15;
+    }
+    G.spot_ok = 1;
+}
+
+static void cam_tower(const Aircraft *a)
+{
+    if (!G.spot_ok || world_dist(G.spot_x, G.spot_z, a->x, a->z) > 7000) place_tower(a);
+    double x = G.spot_x, y = G.spot_y, z = G.spot_z;
+    keep_above_ground(&x, &y, &z);
+    double d = sqrt((a->x - x) * (a->x - x) + (a->y - y) * (a->y - y) + (a->z - z) * (a->z - z));
+    /* zoom in so the plane stays a good size */
+    float fov = clampf(2.0f * atanf(plane_size(a) * 1.3f / (float)fmax(d, 1.0)), 0.08f, 1.0f);
+    float up[3] = {0, 1, 0};
+    cam_look_at(x, y, z, a->x, a->y, a->z, up, fov);
+}
+
+static void cam_flyby(const Aircraft *a)
+{
+    float sp = ac_speed(a);
+    float vx = a->rot[6], vy = 0, vz = a->rot[8];
+    if (sp > 5) { vx = a->vel[0] / sp; vy = a->vel[1] / sp; vz = a->vel[2] / sp; }
+    float size = plane_size(a);
+    /* how far ahead of the plane the spot is (negative = the plane has gone past) */
+    double ahead = (G.spot_x - a->x) * vx + (G.spot_y - a->y) * vy + (G.spot_z - a->z) * vz;
+    if (!G.spot_ok || ahead < -(sp * 3 + size * 4) || ahead > sp * 15 + 2000) {
+        double d = sp * 5 + size * 5;
+        float side = (hash32((uint32_t)(G.time_real * 10)) & 1) ? 1.0f : -1.0f;
+        G.spot_x = a->x + vx * d + vz * side * (size * 1.2f + 12);
+        G.spot_z = a->z + vz * d - vx * side * (size * 1.2f + 12);
+        G.spot_y = a->y + vy * d + size * 0.3f + 3;
+        double g = scene_ground(G.spot_x, G.spot_z);
+        if (G.spot_y < g + 2) G.spot_y = g + 2;
+        G.spot_ok = 1;
+    }
+    double x = G.spot_x, y = G.spot_y, z = G.spot_z;
+    keep_above_ground(&x, &y, &z);
+    float up[3] = {0, 1, 0};
+    cam_look_at(x, y, z, a->x, a->y, a->z, up, 0.9f);
+}
+
+static void cam_orbit(const Aircraft *a)
+{
+    float size = plane_size(a);
+    float dist = G.orbit_dist > 0 ? G.orbit_dist : size * 1.6f + 10;
+    float h = G.orbit_yaw, p = G.orbit_pitch;
+    double cx = a->x + sinf(h) * cosf(p) * dist;
+    double cz = a->z + cosf(h) * cosf(p) * dist;
+    double cy = a->y + sinf(p) * dist;
+    keep_above_ground(&cx, &cy, &cz);
+    float up[3] = {0, 1, 0};
+    cam_look_at(cx, cy, cz, a->x, a->y, a->z, up, 1.0f);
+}
+
+/* cinematic: change between the outside shots every 8 to 12 seconds */
+static void cinema_pick(void)
+{
+    static const int SHOTS[] = {CAM_CHASE, CAM_FLYBY, CAM_WING, CAM_ORBIT, CAM_TOWER, CAM_FLYBY, CAM_CHASE, CAM_ORBIT};
+    static int n;
+    int next = SHOTS[n++ % (int)(sizeof SHOTS / sizeof SHOTS[0])];
+    if (next == G.cam_shown) next = SHOTS[n++ % (int)(sizeof SHOTS / sizeof SHOTS[0])];
+    G.cam_shown = next;
+    G.cam_t = 0;
+    G.spot_ok = 0;
+    G.orbit_yaw = G.ac.heading + 0.5f + (float)(hash32((uint32_t)n * 77u) % 100) * 0.05f;
+    G.orbit_pitch = 0.1f + (float)(hash32((uint32_t)n * 31u) % 100) * 0.003f;
+}
+
+static int picture_mode(void)
+{
+    int m = G.mode;
+    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH) return m;
+    int b = G.back_mode;
+    if (b == M_WALK || b == M_CABIN) return b;
+    return M_FLY;
+}
+
+void view_update(const Input *in, float dt)
+{
+    g_dt = dt;
+    Aircraft *a = &G.ac;
+    int m = picture_mode();
+    g_view_mode = m;
+    int live = G.mode == m;   /* not under a menu */
+
+    /* the chase camera follows the way the plane goes, smoothly */
+    float target = a->heading;
+    if (ac_speed(a) > 8) target = atan2f(a->vel[0], a->vel[2]);
+    float k = 1.0f - expf(-dt * 2.5f);
+    G.chase_hdg = wrap(G.chase_hdg + wrap(target - G.chase_hdg) * k);
+
+    if (m == M_WALK) {
+        float bob = G.walk_jump > 0 ? 0 : sinf(G.walk_phase * 2) * 0.035f;
+        cam_yaw_pitch(G.walk_x, G.walk_y + 1.62 + G.walk_jump + bob, G.walk_z, G.walk_yaw, G.look_pitch, 1.1f, 0.1f);
+        g_fov = G.view.fov_y;
+        return;
+    }
+    if (m == M_CABIN) {
+        const PlaneModel *pm = model_plane(a->type);
+        Xform xf, v1, v2;
+        plane_xf(a, &xf);
+        float bob = sinf(G.walk_phase) * 0.03f;
+        double x, y, z;
+        ac_to_world(a, G.cab_x, pm->cab_floor_y + pm->cab_eye_h + bob, G.cab_z, &x, &y, &z);
+        xf_local(&v1, &xf, 0, 0, 0, 1, G.cab_yaw);
+        xf_local(&v2, &v1, 0, 0, 0, 0, G.look_pitch);
+        cam_from_xf(&v2, x, y, z, 1.15f, 0.05f);
+        g_fov = G.view.fov_y;
+        return;
+    }
+
+    if (m == M_CRASH) {
+        if (G.orbit_dist <= 0) G.orbit_dist = plane_size(a) * 2 + 20;
+        G.orbit_yaw += dt * 0.2f;
+        G.orbit_pitch = 0.3f;
+        cam_orbit(a);
+        g_fov = G.view.fov_y;
+        return;
+    }
+
+    /* flying (or the title screen) */
+    if (G.cam == CAM_CINEMA || m == M_TITLE) {
+        G.cam_t += dt;
+        float len = 8.0f + (float)(hash32((uint32_t)G.cam_shown * 13u + 7u) % 5);
+        if (G.cam_shown == CAM_COCKPIT || G.cam_shown == CAM_CINEMA || G.cam_t > len) cinema_pick();
+    } else {
+        G.cam_shown = G.cam;
+    }
+
+    /* the right stick looks around (cockpit), or turns the camera (chase, orbit) */
+    if (live && m == M_FLY && in) {
+        float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
+        int cs = G.cam_shown;
+        if (cs == CAM_COCKPIT || cs == CAM_CHASE) {
+            G.look_yaw += rx * 2.2f * dt;
+            G.look_pitch -= ry * 1.6f * dt;
+            if (cs == CAM_COCKPIT) {
+                G.look_yaw = clampf(G.look_yaw, -2.6f, 2.6f);
+                G.look_pitch = clampf(G.look_pitch, -0.9f, 1.3f);
+            } else {
+                G.look_yaw = wrap(G.look_yaw);
+                G.look_pitch = clampf(G.look_pitch, -0.12f, 1.2f);
+            }
+            if (G.set.look_spring && rx == 0 && ry == 0) {
+                float back = 1.0f - expf(-dt * 3.0f);
+                G.look_yaw -= G.look_yaw * back;
+                G.look_pitch -= G.look_pitch * back;
+            }
+        } else if (cs == CAM_ORBIT) {
+            G.orbit_yaw += rx * 1.5f * dt;
+            G.orbit_pitch = clampf(G.orbit_pitch - ry * 1.0f * dt, -0.3f, 1.3f);
+        }
+    }
+
+    switch (G.cam_shown) {
+    case CAM_COCKPIT: cam_cockpit(a); break;
+    case CAM_CHASE: cam_chase(a); break;
+    case CAM_WING: cam_wing(a); break;
+    case CAM_TOWER: cam_tower(a); break;
+    case CAM_FLYBY: cam_flyby(a); break;
+    default:
+        if (live || m == M_TITLE) G.orbit_yaw += dt * 0.12f;
+        cam_orbit(a);
+        break;
+    }
+    g_fov = G.view.fov_y;
+}
+
+int view_in_cockpit(void)
+{
+    return G.mode == M_FLY && G.cam != CAM_CINEMA && G.cam_shown == CAM_COCKPIT && !G.ac.crashed;
+}
+
+void view_cockpit_input(const Input *in, float dt)
+{
+    int delta = 0, act;
+    if (view_in_cockpit()) act = cockpit_touch(in->tapped, in->touching, in->tx, in->ty, dt, &delta);
+    else act = cockpit_touch(0, 0, 0, 0, dt, &delta);
+    if (act != ACT_NONE) game_action(act, delta);
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+void view_draw(void)
+{
+    Aircraft *a = &G.ac;
+    int m = g_view_mode;
+    const R3DCam *c = &G.view;
+
+    r3d_opt.affine = G.set.wobble;
+    r3d_opt.snap = G.set.jitter;
+    r3d_opt.dither = G.set.dither;
+    SceneOptions so;
+    so.view_dist = G.set.view_dist;
+    so.trees = G.set.trees;
+    so.clouds = G.set.clouds;
+    so.stars = G.set.stars;
+    so.lights = G.set.lights;
+
+    scene_light(&G.env, c->x, c->z, c->y);
+    r3d_begin(0);
+    r3d_set_camera(c);
+    scene_draw(&G.env, &so, G.time_real);
+
+    Xform xf;
+    plane_xf(a, &xf);
+    if (m == M_CABIN) {
+        r3d_flush();
+        model_draw_plane(a, &xf, 1, G.time_real);
+        r3d_flush();
+        r3d_clear_depth();
+        int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
+        model_draw_cabin(a, &xf, pax, G.cab_z);
+    } else if (m == M_FLY && G.cam_shown == CAM_COCKPIT && !a->crashed) {
+        r3d_flush();
+        model_draw_plane(a, &xf, 1, G.time_real);
+        r3d_flush();
+        r3d_clear_depth();
+        CockpitInfo ci;
+        memset(&ci, 0, sizeof ci);
+        ci.metric = G.set.units;
+        if (G.job.active) {
+            ci.has_dest = 1;
+            ci.dest_x = G.job.to_x;
+            ci.dest_z = G.job.to_z;
+            memcpy(ci.dest_code, G.job.to_code, sizeof ci.dest_code);
+            ci.dest_code[4] = 0;
+        }
+        ci.tc = game_tc();
+        ci.daylight = env_light(&G.env, a->x, a->z);
+        ci.autostart = G.autostart;
+        cockpit_draw(a, &xf, &ci, g_dt);
+    } else {
+        model_draw_plane(a, &xf, 0, G.time_real);
+        model_draw_lights(a, &xf, G.time_real);
+    }
+    r3d_finish();
+    gfx_image(r3d_pixels(), R3D_W, R3D_H);
+    (void)g_fov;
+}

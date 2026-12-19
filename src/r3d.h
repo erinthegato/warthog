@@ -1,0 +1,127 @@
+/* r3d.h - a small software 3D renderer with a PlayStation 1 look.
+ *
+ * It draws into a 480x272 picture with 15-bit colour (5 bits each for red, green, blue),
+ * which the platform then shows at double size. Like the PS1 it uses:
+ *  - textures that are not perspective corrected, so they wobble a little (can be turned off)
+ *  - corners snapped to whole pixels, so shapes jitter a little as they move (can be turned off)
+ *  - dithering when colours are shaded
+ *  - point-sampled (blocky) textures with see-through holes
+ * Triangles are collected during the frame and drawn in horizontal bands, so several CPU cores
+ * can draw at the same time (see plat_parallel). */
+#ifndef R3D_H_INCLUDED
+#define R3D_H_INCLUDED
+
+#include <stdint.h>
+
+#define R3D_W 480
+#define R3D_H 272
+
+typedef uint16_t px16;   /* red bits 0-4, green 5-9, blue 10-14, bit 15 = solid (0 = see-through) */
+#define PX16(r, g, b) ((px16)((((unsigned)(r) >> 3) & 31u) | ((((unsigned)(g) >> 3) & 31u) << 5) | ((((unsigned)(b) >> 3) & 31u) << 10) | 0x8000u))
+#define PX16_R(p) ((((p) & 31u) << 3) | (((p) & 31u) >> 2))
+#define PX16_G(p) (((((p) >> 5) & 31u) << 3) | ((((p) >> 5) & 31u) >> 2))
+#define PX16_B(p) (((((p) >> 10) & 31u) << 3) | ((((p) >> 10) & 31u) >> 2))
+
+/* a texture: width and height are powers of two, pixels with bit 15 clear are holes */
+typedef struct {
+    int w, h, wbits, hbits;
+    px16 *pix;
+} R3DTex;
+
+R3DTex *tex_new(int wbits, int hbits);
+void tex_free(R3DTex *t);
+
+/* a corner of a triangle. Positions are in the model's own space (metres).
+ * u, v are in texture repeats (1.0 = one whole texture).
+ * r, g, b: for textured triangles 128 means "texture as it is", 255 almost twice as bright;
+ * for plain triangles it is simply the colour. */
+typedef struct {
+    float x, y, z;
+    float u, v;
+    uint8_t r, g, b, a;
+} R3DVert;
+
+enum {
+    R3D_TEX = 1,        /* use the texture */
+    R3D_TWO_SIDED = 2,  /* draw the back side too */
+    R3D_HALF = 4,       /* 50% see-through */
+    R3D_ADD = 8,        /* add light (glows, lights at night) */
+    R3D_NO_ZWRITE = 16,
+    R3D_NO_ZTEST = 32,
+    R3D_NO_FOG = 64,
+    R3D_SKY = 128,      /* sky: never fogged, drawn behind everything */
+    R3D_DECAL = 256     /* painted on the ground (runways): wins against the ground just under it */
+};
+
+typedef struct {
+    double x, y, z;            /* where the eye is (world metres; x east, y up, z north) */
+    float right[3], up[3], fwd[3];
+    float fov_y;               /* radians, top to bottom */
+    float znear;
+} R3DCam;
+
+typedef struct {
+    int affine;                /* 1 = PS1 wobbly textures */
+    int snap;                  /* 1 = snap corners to whole pixels */
+    int dither;                /* 1 = dither */
+    int threads;               /* how many bands are drawn at once (set by the platform) */
+} R3DOptions;
+
+extern R3DOptions r3d_opt;
+
+void r3d_init(void);
+/* start a frame: clear colour and depth */
+void r3d_begin(px16 clear);
+void r3d_set_camera(const R3DCam *cam);
+const R3DCam *r3d_camera(void);
+/* fog: everything fades to this colour from start to end metres away */
+void r3d_set_fog(int r, int g, int b, float start, float end);
+/* where models are placed: pos is in world metres, rot holds the model's right, up and forward
+ * directions (3 floats each) in world space, scale multiplies the model's size */
+void r3d_set_model(double px, double py, double pz, const float rot[9], float scale);
+void r3d_set_model_identity(double px, double py, double pz);
+/* add triangles: idx holds 3 corner numbers per triangle */
+void r3d_draw(const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags);
+void r3d_tri(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DTex *tex, int flags);
+void r3d_quad(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags);
+/* draw everything collected so far (it is also called by r3d_finish) */
+void r3d_flush(void);
+/* draw the rest and clear the depth, so the next things (the cockpit) are always in front */
+void r3d_clear_depth(void);
+px16 *r3d_finish(void);       /* draw the rest; returns the picture */
+px16 *r3d_pixels(void);
+
+/* screen position of a world point; returns 0 if it is behind the eye.
+ * sx, sy are in 480x272 pixels; depth is metres in front of the eye */
+int r3d_project(double x, double y, double z, float *sx, float *sy, float *depth);
+/* screen position of a point in the current model's space */
+int r3d_project_model(float x, float y, float z, float *sx, float *sy, float *depth);
+
+/* stats from the last frame */
+extern int r3d_stat_tris, r3d_stat_drawn;
+
+/* ---- drawing flat 2D things into a texture (for instrument faces and screens) ---- */
+void cv_clear(R3DTex *t, px16 c);
+void cv_rect(R3DTex *t, int x, int y, int w, int h, px16 c);
+void cv_tri(R3DTex *t, float x0, float y0, float x1, float y1, float x2, float y2, px16 c);
+void cv_line(R3DTex *t, float x0, float y0, float x1, float y1, float width, px16 c);
+void cv_circle(R3DTex *t, float cx, float cy, float r, px16 c);
+void cv_ring(R3DTex *t, float cx, float cy, float r, float width, px16 c);
+/* 5x7 pixel letters, scale 1 = 6 pixels per letter */
+void cv_text(R3DTex *t, int x, int y, int scale, px16 c, const char *s);
+void cv_text_c(R3DTex *t, int cx, int y, int scale, px16 c, const char *s);
+int cv_text_w(int scale, const char *s);
+
+/* small vector helpers */
+static inline void v3_set(float *o, float x, float y, float z) { o[0] = x; o[1] = y; o[2] = z; }
+static inline float v3_dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static inline void v3_cross(float *o, const float *a, const float *b)
+{
+    float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+    o[0] = x; o[1] = y; o[2] = z;
+}
+void v3_norm(float *v);
+/* rotation from heading (0 = north, turning right), pitch (nose up) and bank (right wing down) */
+void rot_from_hpb(float *rot9, float heading, float pitch, float bank);
+
+#endif
