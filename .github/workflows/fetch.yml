@@ -1,0 +1,28 @@
+name: fetch-sounds
+on:
+  push:
+    branches: [tmp-fetch-sounds]
+permissions:
+  contents: write
+jobs:
+  fetch:
+    if: "!contains(github.event.head_commit.message, '[skip fetch]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download
+        run: |
+          mkdir -p raw
+          while IFS=$'\t' read -r name url; do
+            [ -z "$name" ] && continue
+            curl -fsSL --retry 3 -o "raw/$name.mp3" "$url"
+          done < links.tsv
+          ls -l raw
+      - name: Commit
+        run: |
+          git rm -q links.tsv
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add raw
+          git commit -q -m "Downloaded sounds [skip fetch]"
+          git push
