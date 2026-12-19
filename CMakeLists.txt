@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.16)
+
+# Use the VitaSDK compiler instead of your computer's normal one.
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  if(DEFINED ENV{VITASDK})
+    set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
+  else()
+    message(FATAL_ERROR "Please install VitaSDK and set the VITASDK environment variable (see README.md).")
+  endif()
+endif()
+
+project(WARTHOG C)
+include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
+
+set(VITA_APP_NAME "Warthog A-10")
+set(VITA_TITLEID  "WRTH00001")
+# the app version (like 00.03) comes from the build; plain builds are 00.01
+set(FS2D_APP_VER "00.01" CACHE STRING "Vita app version, NN.NN")
+set(FS2D_GAME_VER "dev" CACHE STRING "version shown on the title screen")
+set(FS2D_PAD "0" CACHE STRING "bytes of padding after the code (works around a vita-elf-create layout error)")
+set(VITA_VERSION  "${FS2D_APP_VER}")
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -ffast-math -Wall -Wno-format-truncation -DGAME_VERSION=\\\"${FS2D_GAME_VER}\\\" -DFS2D_PAD=${FS2D_PAD}")
+
+add_executable(${PROJECT_NAME}
+  src/plat_vita.c
+  src/gfx.c
+  src/world.c
+  src/planes.c
+  src/env.c
+  src/sim.c
+  src/game.c
+  src/view.c
+  src/r3d.c
+  src/tex.c
+  src/mesh.c
+  src/scene.c
+  src/model.c
+  src/cockpit.c
+  src/ui.c
+  src/audio.c
+)
+
+target_include_directories(${PROJECT_NAME} PRIVATE src)
+
+target_link_libraries(${PROJECT_NAME}
+  vita2d
+  SceDisplay_stub
+  SceGxm_stub
+  SceSysmodule_stub
+  SceCtrl_stub
+  SceTouch_stub
+  ScePgf_stub
+  ScePvf_stub
+  SceCommonDialog_stub
+  SceAppMgr_stub
+  SceAppUtil_stub
+  SceAudio_stub
+  ScePower_stub
+  SceLibKernel_stub
+  freetype
+  png
+  jpeg
+  z
+  m
+  c
+)
+
+vita_create_self(eboot.bin ${PROJECT_NAME} UNSAFE)
+vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
+  VERSION ${VITA_VERSION}
+  NAME ${VITA_APP_NAME}
+  FILE sce_sys/icon0.png sce_sys/icon0.png
+  FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
+  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+  FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE snd/airfield.ogg snd/airfield.ogg
+  FILE snd/ap_off.ogg snd/ap_off.ogg
+  FILE snd/cabin.ogg snd/cabin.ogg
+  FILE snd/cash.ogg snd/cash.ogg
+  FILE snd/click.ogg snd/click.ogg
+  FILE snd/crash.ogg snd/crash.ogg
+  FILE snd/eng_jet.ogg snd/eng_jet.ogg
+  FILE snd/eng_piston.ogg snd/eng_piston.ogg
+  FILE snd/eng_turboprop.ogg snd/eng_turboprop.ogg
+  FILE snd/footstep.ogg snd/footstep.ogg
+  FILE snd/gear.ogg snd/gear.ogg
+  FILE snd/music_title.ogg snd/music_title.ogg
+  FILE snd/rain.ogg snd/rain.ogg
+  FILE snd/stall.ogg snd/stall.ogg
+  FILE snd/thunder.ogg snd/thunder.ogg
+  FILE snd/touchdown.ogg snd/touchdown.ogg
+  FILE snd/wind.ogg snd/wind.ogg
+)

@@ -1,0 +1,38 @@
+/* tex.h - every texture in the game, drawn by code when the game starts */
+#ifndef TEX_H
+#define TEX_H
+
+#include "r3d.h"
+
+enum {
+    T_GROUND,      /* speckled detail, coloured by the terrain's corner colours */
+    T_WATER,
+    T_RUNWAY,      /* one stretch of runway: edge lines and centre dashes */
+    T_PIANO,       /* the white stripes at each runway end */
+    T_TAXI,        /* asphalt with a yellow line */
+    T_APRON,       /* concrete slabs */
+    T_TERMINAL,    /* wall with windows */
+    T_HANGAR,      /* ridged metal */
+    T_TOWER_CAB,   /* tower windows */
+    T_ROOF,
+    T_BRICK,       /* small buildings, the fuel hut */
+    T_TREE_PINE,   /* see-through tree cards */
+    T_TREE_ROUND,
+    T_CLOUD,
+    T_WINDOWS,     /* a row of passenger windows */
+    T_PANEL,       /* cockpit panel */
+    T_SEAT,
+    T_CARPET,
+    T_CABIN_WALL,
+    T_CABIN_WIN,   /* cabin wall with a see-through window in the middle */
+    T_HOUSES,      /* town blocks seen from above */
+    T_FIELDS,      /* farm fields seen from above */
+    T_COUNT
+};
+
+extern R3DTex *TEX[T_COUNT];
+void tex_init(void);
+/* the painted number at the end of a runway, e.g. 9 or 27; made when first needed */
+const R3DTex *tex_runway_number(int number);
+
+#endif

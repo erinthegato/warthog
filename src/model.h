@@ -1,0 +1,44 @@
+/* model.h - the 3D plane (the A-10), and the people walking around */
+#ifndef MODEL_H
+#define MODEL_H
+
+#include "mesh.h"
+#include "sim.h"
+
+typedef struct {
+    int built;
+    Mesh fus;          /* fuselage and tail */
+    Mesh glass;        /* passenger windows (textured) */
+    Mesh wing;         /* wings and engines: also seen from the cockpit */
+    Mesh prop;         /* one propeller, centred, turning about z */
+    Mesh disc;         /* a spinning propeller blur */
+    Mesh gear;         /* wheels that fold away (drawn moved up as they retract) */
+    Mesh ail[2], flap[2], elev, rud, rud2;
+    float ail_hinge[2][3], flap_hinge[2][3], elev_hinge[3], rud_hinge[3], rud2_hinge[3];
+    Mesh canopy;       /* the bubble canopy, hinged at the back (empty if the plane has none) */
+    float canopy_hinge[3];
+    int nprops;
+    float prop_pos[4][3];
+    float prop_r;
+    float span, wing_y;
+    float light_tip[2][3], light_tail[3], light_top[3], light_bottom[3], light_land[3];
+    /* cabin */
+    Mesh cab_floor, cab_wall, cab_plain, cab_seat;
+    int nseats;
+    float (*seat)[3];  /* where each passenger sits (plane space, hip height) */
+    float cab_floor_y, cab_eye_h, cab_half_w;
+} PlaneModel;
+
+const PlaneModel *model_plane(int type);
+/* draw the plane; inside = 1 draws only what you see from the cockpit (wings, engines, props) */
+void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time);
+/* outside lights: navigation, beacon, strobes, landing light */
+void model_draw_lights(const Aircraft *a, const Xform *xf, float time);
+/* the cabin from inside, with passengers in the first pax seats */
+void model_draw_cabin(const Aircraft *a, const Xform *xf, int pax, double eye_z);
+/* a little person standing (walk = animation phase) at a world place */
+void model_draw_person(double x, double y, double z, float heading, float walk, u32 shirt);
+/* a glowing dot at a world place (lights), size in metres */
+void model_glow(double x, double y, double z, float size, int r, int g, int b);
+
+#endif

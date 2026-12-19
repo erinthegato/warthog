@@ -1,0 +1,656 @@
+/* scene.c - the 3D world: sky, terrain in rings of chunks (finer near the eye), sea,
+ * airports, trees and clouds */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "scene.h"
+#include "tex.h"
+#include "noise.h"
+
+SceneLight SL;
+
+#define PI_F 3.14159265f
+
+/* ------------------------------------------------------------------ light */
+
+void scene_light(const Env *env, double x, double z, double alt)
+{
+    env_sun_dir(env, SL.sun);
+    float sun = env_sun(env);
+    float day = (float)smoothstep(-0.15, 0.25, sun);
+    float cover = env_cover(env, x, z);
+    SL.night = 1 - day;
+    SL.amb = 0.22f + 0.33f * day;
+    SL.dif = (0.12f + 0.68f * day) * (1 - 0.55f * cover);
+    env_tint(env, &SL.tr, &SL.tg, &SL.tb);
+    SL.flash = env->flash;
+    if (SL.flash > 0) SL.amb += SL.flash * 0.6f;
+    u32 top, bot;
+    env_sky(env, x, z, alt, &top, &bot);
+    SL.fog_r = COL_R(bot); SL.fog_g = COL_G(bot); SL.fog_b = COL_B(bot);
+}
+
+void scene_shade(const float *n, int r, int g, int b, uint8_t *out)
+{
+    float d = n[0] * SL.sun[0] + n[1] * SL.sun[1] + n[2] * SL.sun[2];
+    float k = SL.amb + SL.dif * (d > 0 ? d : 0);
+    int R = (int)(r * k * SL.tr), G = (int)(g * k * SL.tg), B = (int)(b * k * SL.tb);
+    out[0] = (uint8_t)(R > 255 ? 255 : R);
+    out[1] = (uint8_t)(G > 255 ? 255 : G);
+    out[2] = (uint8_t)(B > 255 ? 255 : B);
+}
+
+static inline R3DVert vtx(float x, float y, float z, float u, float v, const uint8_t *c)
+{
+    R3DVert q = {x, y, z, u, v, c[0], c[1], c[2], 255};
+    return q;
+}
+
+/* ------------------------------------------------------------------ sky */
+
+static void draw_sky(const Env *env, const SceneOptions *opt, float time_real)
+{
+    const R3DCam *cam = r3d_camera();
+    u32 top, bot;
+    env_sky(env, cam->x, cam->z, cam->y, &top, &bot);
+    uint8_t ct[3] = {(uint8_t)COL_R(top), (uint8_t)COL_G(top), (uint8_t)COL_B(top)};
+    uint8_t cb[3] = {(uint8_t)COL_R(bot), (uint8_t)COL_G(bot), (uint8_t)COL_B(bot)};
+    /* rings of the dome, from below the horizon to straight up */
+    static const float elev[] = {-1.2f, -0.08f, 0.0f, 0.18f, 0.55f, 1.5707f};
+    const int NR = 6, NS = 12;
+    uint8_t rc[6][3];
+    for (int i = 0; i < NR; i++) {
+        float t = elev[i] <= 0 ? 0 : elev[i] >= 0.55f ? 1 : (elev[i] / 0.55f);
+        t = sqrtf(t);
+        for (int k = 0; k < 3; k++) rc[i][k] = (uint8_t)(cb[k] + (ct[k] - cb[k]) * t);
+    }
+    r3d_set_model_identity(cam->x, cam->y, cam->z);
+    const float R = 1000;
+    for (int i = 0; i + 1 < NR; i++)
+        for (int s = 0; s < NS; s++) {
+            float a0 = s * 2 * PI_F / NS, a1 = (s + 1) * 2 * PI_F / NS;
+            float e0 = elev[i], e1 = elev[i + 1];
+            R3DVert q[4] = {
+                vtx(R * cosf(e0) * sinf(a0), R * sinf(e0), R * cosf(e0) * cosf(a0), 0, 0, rc[i]),
+                vtx(R * cosf(e0) * sinf(a1), R * sinf(e0), R * cosf(e0) * cosf(a1), 0, 0, rc[i]),
+                vtx(R * cosf(e1) * sinf(a1), R * sinf(e1), R * cosf(e1) * cosf(a1), 0, 0, rc[i + 1]),
+                vtx(R * cosf(e1) * sinf(a0), R * sinf(e1), R * cosf(e1) * cosf(a0), 0, 0, rc[i + 1]),
+            };
+            r3d_quad(&q[0], &q[1], &q[2], &q[3], NULL, R3D_SKY | R3D_TWO_SIDED);
+        }
+    float cover = env_cover(env, cam->x, cam->z);
+    /* stars */
+    float dark = 1 - (float)smoothstep(-0.25, 0.02, env_sun(env));
+    if (opt->stars && dark > 0.05f && cover < 0.9f) {
+        int b = (int)(dark * (1 - cover) * 200);
+        for (int i = 0; i < 160; i++) {
+            uint32_t h = hash32(i * 977u + 5u);
+            float az = (h & 0xffff) / 65536.0f * 2 * PI_F + env->time * 7.27e-5f;
+            float el = ((h >> 16) & 0x3ff) / 1024.0f * 1.45f + 0.05f;
+            float tw = 0.7f + 0.3f * sinf(time_real * (1 + (h & 7)) + i);
+            uint8_t c[3] = {(uint8_t)(b * tw), (uint8_t)(b * tw), (uint8_t)(b * tw * 0.9f)};
+            float x = R * cosf(el) * sinf(az), y = R * sinf(el), z = R * cosf(el) * cosf(az);
+            float s = (h >> 28) == 0 ? 3.0f : 1.8f;
+            R3DVert a = vtx(x - s, y - s, z, 0, 0, c), bb = vtx(x + s, y - s, z, 0, 0, c), cc = vtx(x + s, y + s, z, 0, 0, c), d = vtx(x - s, y + s, z, 0, 0, c);
+            r3d_quad(&a, &bb, &cc, &d, NULL, R3D_SKY | R3D_ADD | R3D_TWO_SIDED);
+        }
+    }
+    /* sun or moon */
+    float sd[3];
+    env_sun_dir(env, sd);
+    float sun = env_sun(env);
+    float vis = 1 - cover * 0.85f;
+    if (vis > 0.05f) {
+        int is_sun = sun > -0.1f;
+        float size = is_sun ? 45 : 30;
+        uint8_t c[3];
+        if (is_sun) { c[0] = (uint8_t)(255 * vis); c[1] = (uint8_t)((200 + 50 * fminf(sun * 3, 1)) * vis); c[2] = (uint8_t)((120 + 120 * fminf(sun * 3, 1)) * vis); }
+        else { c[0] = c[1] = (uint8_t)(170 * vis); c[2] = (uint8_t)(150 * vis); }
+        float cx = sd[0] * R * 0.95f, cy = sd[1] * R * 0.95f, cz = sd[2] * R * 0.95f;
+        /* a square facing the eye */
+        float up[3] = {0, 1, 0}, rt[3];
+        v3_cross(rt, up, sd); v3_norm(rt);
+        float u2[3];
+        v3_cross(u2, sd, rt);
+        for (int ring = 0; ring < (is_sun ? 2 : 1); ring++) {
+            float s = ring ? size * 2.6f : size;
+            uint8_t cc[3] = {(uint8_t)(c[0] >> ring), (uint8_t)(c[1] >> (ring * 2)), (uint8_t)(c[2] >> (ring * 2))};
+            if (ring) { cc[0] = (uint8_t)(c[0] * 0.35f); cc[1] = (uint8_t)(c[1] * 0.25f); cc[2] = (uint8_t)(c[2] * 0.15f); }
+            R3DVert q[8];
+            for (int k = 0; k < 8; k++) {
+                float a = k * PI_F / 4;
+                float ox = cosf(a) * s, oy = sinf(a) * s;
+                q[k] = vtx(cx + rt[0] * ox + u2[0] * oy, cy + rt[1] * ox + u2[1] * oy, cz + rt[2] * ox + u2[2] * oy, 0, 0, cc);
+            }
+            for (int k = 1; k < 7; k++) r3d_tri(&q[0], &q[k], &q[k + 1], NULL, R3D_SKY | R3D_ADD | R3D_TWO_SIDED);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ terrain */
+
+#define CR 8                       /* cells along each side of a chunk */
+#define CV (CR + 1)
+#define BASE 256.0                 /* size of the finest chunks (m) */
+#define MAX_TREES 48
+#define CACHE 1024
+
+typedef struct { float x, y, z; uint8_t kind, size; } Tree;
+
+typedef struct {
+    int used, level;
+    int32_t ix, iz;
+    uint32_t stamp;
+    float h[CV * CV];
+    int8_t n[CV * CV][3];
+    uint8_t alb[CV * CV][3];
+    float hmin, hmax;
+    int ntree;
+    Tree tree[MAX_TREES];
+} Chunk;
+
+static Chunk *g_chunks;
+static uint32_t g_stamp = 1;
+
+void scene_reset(void)
+{
+    if (g_chunks) memset(g_chunks, 0, sizeof(Chunk) * CACHE);
+}
+
+static double cell_size(int level) { return BASE / CR * (double)(1 << level); }
+
+static void albedo(double h, float slope, double x, double z, uint8_t *c)
+{
+    if (h < 0) {
+        float d = (float)(-h);
+        float t = d > 60 ? 1 : d / 60;
+        c[0] = (uint8_t)(70 - 45 * t); c[1] = (uint8_t)(140 - 70 * t); c[2] = (uint8_t)(155 - 40 * t);
+        return;
+    }
+    float n = (float)vnoise2(x / 3500.0, z / 3500.0, world_seed() ^ 0x5151u);   /* -1..1 */
+    float r, g, b;
+    if (h < 5 + n * 3) { r = 205; g = 192; b = 145; }                 /* beach */
+    else {
+        /* grass: greener where it is wetter, browner where dry and high */
+        float dry = 0.5f + 0.5f * n;
+        r = 70 + 45 * dry; g = 128 + 20 * (1 - dry); b = 52 + 10 * dry;
+        float hi = (float)smoothstep(600, 1600, h);
+        r += (95 - r) * hi * 0.6f; g += (100 - g) * hi * 0.6f; b += (70 - b) * hi * 0.6f;
+        /* bare rock on cliffs and high up */
+        float rock = (float)smoothstep(0.55, 0.9, slope) + (float)smoothstep(1700, 2300, h + n * 200);
+        if (rock > 1) rock = 1;
+        r += (125 - r) * rock; g += (118 - g) * rock; b += (108 - b) * rock;
+        float snow = (float)smoothstep(2150, 2450, h + n * 250) * (1 - (float)smoothstep(0.9, 1.3, slope));
+        r += (240 - r) * snow; g += (242 - g) * snow; b += (248 - b) * snow;
+    }
+    c[0] = (uint8_t)r; c[1] = (uint8_t)g; c[2] = (uint8_t)b;
+}
+
+static void build_chunk(Chunk *c, int level, int32_t ix, int32_t iz)
+{
+    double cs = cell_size(level);
+    double ox = ix * BASE * (1 << level), oz = iz * BASE * (1 << level);
+    float hb[(CV + 2) * (CV + 2)];
+    for (int j = 0; j < CV + 2; j++)
+        for (int i = 0; i < CV + 2; i++)
+            hb[j * (CV + 2) + i] = (float)world_height(ox + (i - 1) * cs, oz + (j - 1) * cs);
+    c->hmin = 1e9f; c->hmax = -1e9f;
+    for (int j = 0; j < CV; j++)
+        for (int i = 0; i < CV; i++) {
+            float h = hb[(j + 1) * (CV + 2) + i + 1];
+            c->h[j * CV + i] = h;
+            float hs = h > 0 ? h : 0;
+            if (hs < c->hmin) c->hmin = hs;
+            if (hs > c->hmax) c->hmax = hs;
+            #define HS(a, b) fmaxf(hb[(b) * (CV + 2) + (a)], 0.0f)
+            float dx = (HS(i + 2, j + 1) - HS(i, j + 1)) / (float)(2 * cs);
+            float dz = (HS(i + 1, j + 2) - HS(i + 1, j)) / (float)(2 * cs);
+            #undef HS
+            float nv[3] = {-dx, 1, -dz};
+            v3_norm(nv);
+            c->n[j * CV + i][0] = (int8_t)(nv[0] * 127);
+            c->n[j * CV + i][1] = (int8_t)(nv[1] * 127);
+            c->n[j * CV + i][2] = (int8_t)(nv[2] * 127);
+            float slope = sqrtf(dx * dx + dz * dz);
+            albedo(h, slope, ox + i * cs, oz + j * cs, c->alb[j * CV + i]);
+        }
+    c->ntree = 0;
+    if (level == 0) {
+        uint32_t s = world_seed() ^ 0x7EE5u;
+        double cx0 = ox, cz0 = oz;
+        float forest = 0.5f + 0.5f * (float)fbm2(cx0 / 2500.0, cz0 / 2500.0, s, 2);
+        float want = forest > 0.55f ? 0.75f : forest > 0.4f ? 0.2f : 0.04f;
+        for (int k = 0; k < 64 && c->ntree < MAX_TREES; k++) {
+            int ci = k % 8, cj = k / 8;
+            int32_t gx = ix * 8 + ci, gz = iz * 8 + cj;
+            if (hash2i(gx, gz, s) > want) continue;
+            float fx = ci + 0.15f + 0.7f * hash2i(gx, gz, s + 1), fz = cj + 0.15f + 0.7f * hash2i(gx, gz, s + 2);
+            int i0 = (int)fx, j0 = (int)fz;
+            float h = c->h[j0 * CV + i0];
+            const uint8_t *a = c->alb[j0 * CV + i0];
+            if (h < 8 || a[1] < a[0] + 25 || a[2] > 150) continue;   /* only on grass */
+            double wx = ox + fx * cs, wz = oz + fz * cs;
+            Airport ap;
+            if (airport_at(wx, wz, &ap)) continue;
+            Tree *t = &c->tree[c->ntree++];
+            t->x = (float)(fx * cs); t->z = (float)(fz * cs);
+            t->y = (float)scene_ground(wx, wz);
+            t->kind = (uint8_t)(hash2i(gx, gz, s + 3) < (h > 500 ? 0.8f : 0.35f) ? 0 : 1);
+            t->size = (uint8_t)(10 + hash2i(gx, gz, s + 4) * 10);
+        }
+    }
+    c->level = level; c->ix = ix; c->iz = iz; c->used = 1;
+}
+
+static Chunk *get_chunk(int level, int32_t ix, int32_t iz)
+{
+    if (!g_chunks) g_chunks = calloc(CACHE, sizeof(Chunk));
+    if (!g_chunks) return NULL;
+    uint32_t h = hash32((uint32_t)ix * 73856093u ^ (uint32_t)iz * 19349663u ^ (uint32_t)level * 83492791u);
+    Chunk *victim = NULL;
+    for (int p = 0; p < 12; p++) {
+        Chunk *c = &g_chunks[(h + p) & (CACHE - 1)];
+        if (c->used && c->level == level && c->ix == ix && c->iz == iz) { c->stamp = g_stamp; return c; }
+        if (!victim || !c->used || (victim->used && c->stamp < victim->stamp)) victim = c;
+    }
+    build_chunk(victim, level, ix, iz);
+    victim->stamp = g_stamp;
+    return victim;
+}
+
+/* height of the ground the way the finest terrain draws it: flat triangles between 32 m points */
+static float grid_h(int32_t gx, int32_t gz)
+{
+    static struct { int32_t x, z; float h; int ok; } cache[512];
+    uint32_t k = hash32((uint32_t)gx * 2654435761u ^ (uint32_t)gz) & 511u;
+    if (cache[k].ok && cache[k].x == gx && cache[k].z == gz) return cache[k].h;
+    float h = (float)world_height(gx * cell_size(0), gz * cell_size(0));
+    if (h < 0) h = 0;
+    cache[k].x = gx; cache[k].z = gz; cache[k].h = h; cache[k].ok = 1;
+    return h;
+}
+
+double scene_ground(double x, double z)
+{
+    double cs = cell_size(0);
+    double fx = x / cs, fz = z / cs;
+    int32_t gx = (int32_t)floor(fx), gz = (int32_t)floor(fz);
+    float tx = (float)(fx - gx), tz = (float)(fz - gz);
+    float h00 = grid_h(gx, gz), h10 = grid_h(gx + 1, gz), h01 = grid_h(gx, gz + 1), h11 = grid_h(gx + 1, gz + 1);
+    if (((gx + gz) & 1) == 0) {
+        /* split from (0,0) to (1,1) */
+        if (tx > tz) return h00 + (h10 - h00) * tx + (h11 - h10) * tz;
+        return h00 + (h11 - h01) * tx + (h01 - h00) * tz;
+    }
+    /* split from (1,0) to (0,1) */
+    if (tx + tz < 1) return h00 + (h10 - h00) * tx + (h01 - h00) * tz;
+    return h11 + (h01 - h11) * (1 - tx) + (h10 - h11) * (1 - tz);
+}
+
+/* is a box (in world space) wholly outside the view? */
+static int box_hidden(double x0, double y0, double z0, double x1, double y1, double z1)
+{
+    const R3DCam *cam = r3d_camera();
+    float th = tanf(cam->fov_y * 0.5f) * 1.05f, tw = th * (float)R3D_W / R3D_H;
+    int out[5] = {1, 1, 1, 1, 1};
+    for (int k = 0; k < 8; k++) {
+        float p[3] = {(float)(((k & 1) ? x1 : x0) - cam->x), (float)(((k & 2) ? y1 : y0) - cam->y), (float)(((k & 4) ? z1 : z0) - cam->z)};
+        float cx = v3_dot(cam->right, p), cy = v3_dot(cam->up, p), cz = v3_dot(cam->fwd, p);
+        if (cz > 0.5f) out[0] = 0;
+        if (cx > -cz * tw) out[1] = 0;
+        if (cx < cz * tw) out[2] = 0;
+        if (cy > -cz * th) out[3] = 0;
+        if (cy < cz * th) out[4] = 0;
+    }
+    return out[0] || out[1] || out[2] || out[3] || out[4];
+}
+
+static R3DVert g_tv[CV * CV];
+static double g_ox, g_oz;   /* one origin for all terrain this frame, so shared corners match exactly */
+static uint16_t g_land[CR * CR * 6], g_sea[CR * CR * 6];
+
+/* edges: bit 0 = west, 1 = east, 2 = south, 3 = north borders a coarser ring */
+static void draw_chunk(Chunk *c, int edges, float time_real)
+{
+    int L = c->level;
+    double cs = cell_size(L);
+    double ox = c->ix * BASE * (1 << L), oz = c->iz * BASE * (1 << L);
+    if (box_hidden(ox, c->hmin - 1, oz, ox + CR * cs, c->hmax + 1, oz + CR * cs)) return;
+    int textured = L <= 2;
+    float tscale = (float)(cs / 64.0);       /* ground texture repeats every 64 m */
+    float wscale = (float)(cs / 48.0);
+    float wave = time_real * 0.02f;
+    for (int j = 0; j < CV; j++)
+        for (int i = 0; i < CV; i++) {
+            int k = j * CV + i;
+            float h = c->h[k];
+            float n[3] = {c->n[k][0] / 127.0f, c->n[k][1] / 127.0f, c->n[k][2] / 127.0f};
+            uint8_t col[3];
+            const uint8_t *a = c->alb[k];
+            int r = a[0], g = a[1], b = a[2];
+            if (textured) { r = r * 128 / 160; g = g * 128 / 160; b = b * 128 / 160; }
+            scene_shade(n, r, g, b, col);
+            R3DVert *v = &g_tv[k];
+            v->x = (float)(ox + i * cs - g_ox); v->z = (float)(oz + j * cs - g_oz); v->y = h > 0 ? h : 0;
+            v->u = i * tscale; v->v = j * tscale;
+            v->r = col[0]; v->g = col[1]; v->b = col[2]; v->a = 255;
+            if (h <= 0 && textured) { v->u = i * wscale + wave; v->v = j * wscale; }
+        }
+    /* where a coarser ring is next door, fold the in-between corners onto their neighbours,
+       so this edge matches the coarser one exactly and no gaps show */
+    for (int m = 1; m < CR; m += 2) {
+        if (edges & 1) g_tv[m * CV] = g_tv[(m - 1) * CV];
+        if (edges & 2) g_tv[m * CV + CR] = g_tv[(m - 1) * CV + CR];
+        if (edges & 4) g_tv[m] = g_tv[m - 1];
+        if (edges & 8) g_tv[CR * CV + m] = g_tv[CR * CV + m - 1];
+    }
+    int nl = 0, ns = 0;
+    for (int j = 0; j < CR; j++)
+        for (int i = 0; i < CR; i++) {
+            uint16_t a = (uint16_t)(j * CV + i), b = (uint16_t)(a + 1), cc = (uint16_t)(a + CV), d = (uint16_t)(a + CV + 1);
+            uint16_t t[6];
+            if (((i + j) & 1) == 0) { t[0] = a; t[1] = d; t[2] = b; t[3] = a; t[4] = cc; t[5] = d; }
+            else { t[0] = a; t[1] = cc; t[2] = b; t[3] = b; t[4] = cc; t[5] = d; }
+            for (int q = 0; q < 2; q++) {
+                int sea = c->h[t[q * 3]] <= 0 && c->h[t[q * 3 + 1]] <= 0 && c->h[t[q * 3 + 2]] <= 0;
+                uint16_t *dst = sea ? &g_sea[ns] : &g_land[nl];
+                dst[0] = t[q * 3]; dst[1] = t[q * 3 + 1]; dst[2] = t[q * 3 + 2];
+                if (sea) ns += 3; else nl += 3;
+            }
+        }
+    r3d_set_model_identity(g_ox, 0, g_oz);
+    if (nl) r3d_draw(g_tv, CV * CV, g_land, nl / 3, textured ? TEX[T_GROUND] : NULL, textured ? R3D_TEX : 0);
+    if (ns) r3d_draw(g_tv, CV * CV, g_sea, ns / 3, textured ? TEX[T_WATER] : NULL, textured ? R3D_TEX : 0);
+}
+
+static void draw_trees_of(Chunk *c, float range)
+{
+    const R3DCam *cam = r3d_camera();
+    double ox = c->ix * BASE, oz = c->iz * BASE;
+    r3d_set_model_identity(ox, 0, oz);
+    float up[3] = {0, 1, 0};
+    uint8_t col[3];
+    scene_shade(up, 128, 128, 128, col);
+    for (int i = 0; i < c->ntree; i++) {
+        Tree *t = &c->tree[i];
+        float dx = (float)(ox + t->x - cam->x), dz = (float)(oz + t->z - cam->z);
+        float d2 = dx * dx + dz * dz;
+        if (d2 > range * range) continue;
+        float d = sqrtf(d2) + 0.01f;
+        /* a flat card that always turns to face the eye */
+        float rx = dz / d, rz = -dx / d;
+        float h = t->size * (t->kind == 0 ? 1.0f : 0.8f), w = t->kind == 0 ? h * 0.25f : h * 0.5f;
+        R3DVert q[4] = {
+            vtx(t->x - rx * w, t->y - 0.5f, t->z - rz * w, 0, 1, col),
+            vtx(t->x + rx * w, t->y - 0.5f, t->z + rz * w, 1, 1, col),
+            vtx(t->x + rx * w, t->y + h, t->z + rz * w, 1, 0, col),
+            vtx(t->x - rx * w, t->y + h, t->z - rz * w, 0, 0, col),
+        };
+        r3d_quad(&q[0], &q[1], &q[2], &q[3], TEX[t->kind == 0 ? T_TREE_PINE : T_TREE_ROUND], R3D_TEX | R3D_TWO_SIDED);
+    }
+}
+
+static int g_levels = 5;
+
+/* how many rings: more when high up, so the ground reaches the horizon */
+static int scene_levels(const SceneOptions *opt, double alt)
+{
+    int n = opt->view_dist == 0 ? 4 : opt->view_dist == 1 ? 5 : 6;
+    double range = BASE * (1 << (n - 1)) * 4;
+    double ground = scene_ground(r3d_camera()->x, r3d_camera()->z);
+    double h = alt - ground;
+    while (n < 9 && range < h * 6) { n++; range *= 2; }
+    return n;
+}
+
+static void draw_terrain(const SceneOptions *opt, float time_real)
+{
+    const R3DCam *cam = r3d_camera();
+    g_levels = scene_levels(opt, cam->y);
+    g_stamp++;
+    g_ox = floor(cam->x / 4096) * 4096;
+    g_oz = floor(cam->z / 4096) * 4096;
+    float tree_range = opt->trees == 0 ? 0 : opt->trees == 1 ? 900 : 1600;
+    /* draw from the finest ring outward so the near ground fills the depth first */
+    for (int L = 0; L < g_levels; L++) {
+        double s = BASE * (1 << L);
+        int32_t ci = (int32_t)floor(cam->x / s), cj = (int32_t)floor(cam->z / s);
+        /* this ring is 8 x 8 chunks, made to line up with the next ring's chunks */
+        int32_t pi = (int32_t)floor(cam->x / (2 * s)), pj = (int32_t)floor(cam->z / (2 * s));
+        int32_t i0 = 2 * pi - 4, j0 = 2 * pj - 4;
+        int top = L == g_levels - 1;
+        for (int32_t j = j0; j < j0 + 8; j++)
+            for (int32_t i = i0; i < i0 + 8; i++) {
+                if (L > 0 && i >= ci - 2 && i < ci + 2 && j >= cj - 2 && j < cj + 2) continue;  /* finer ring is here */
+                (void)top;
+                int edges = 0;
+                if (!top) {
+                    if (i == i0) edges |= 1;
+                    if (i == i0 + 7) edges |= 2;
+                    if (j == j0) edges |= 4;
+                    if (j == j0 + 7) edges |= 8;
+                }
+                Chunk *c = get_chunk(L, i, j);
+                if (!c) continue;
+                draw_chunk(c, edges, time_real);
+                if (L == 0 && tree_range > 0) draw_trees_of(c, tree_range);
+            }
+    }
+}
+
+/* ------------------------------------------------------------------ airports */
+
+static const R3DTex *g_tex;
+static int g_flags;
+
+/* a flat rectangle on the ground in airport space (x across, z along) */
+static void ground_rect(float x0, float z0, float x1, float z1, float y, float u0, float v0, float u1, float v1, const uint8_t *c)
+{
+    R3DVert q[4] = {vtx(x0, y, z0, u0, v0, c), vtx(x0, y, z1, u0, v1, c), vtx(x1, y, z1, u1, v1, c), vtx(x1, y, z0, u1, v0, c)};
+    r3d_quad(&q[0], &q[1], &q[2], &q[3], g_tex, g_flags);
+}
+
+/* a box: x, z are the centre of its floor, sx sz its size, h its height */
+static void box(float x, float y, float z, float sx, float h, float sz, int wall_tex, int roof_tex, int r, int g, int b, float tex_m)
+{
+    float x0 = x - sx / 2, x1 = x + sx / 2, z0 = z - sz / 2, z1 = z + sz / 2, y1 = y + h;
+    static const float N[5][3] = {{0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    /* face normals are in airport space; turn them into the world for lighting */
+    const float *rot = NULL;
+    (void)rot;
+    float P[5][4][3] = {
+        {{x1, y, z0}, {x0, y, z0}, {x0, y1, z0}, {x1, y1, z0}},
+        {{x0, y, z1}, {x1, y, z1}, {x1, y1, z1}, {x0, y1, z1}},
+        {{x0, y, z0}, {x0, y, z1}, {x0, y1, z1}, {x0, y1, z0}},
+        {{x1, y, z1}, {x1, y, z0}, {x1, y1, z0}, {x1, y1, z1}},
+        {{x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}},
+    };
+    float W[5] = {sx, sx, sz, sz, sx};
+    for (int f = 0; f < 5; f++) {
+        extern float g_ap_rot[9];
+        float n[3] = {N[f][0] * g_ap_rot[0] + N[f][1] * g_ap_rot[3] + N[f][2] * g_ap_rot[6],
+                      N[f][0] * g_ap_rot[1] + N[f][1] * g_ap_rot[4] + N[f][2] * g_ap_rot[7],
+                      N[f][0] * g_ap_rot[2] + N[f][1] * g_ap_rot[5] + N[f][2] * g_ap_rot[8]};
+        int t = f == 4 ? roof_tex : wall_tex;
+        uint8_t c[3];
+        if (t >= 0) scene_shade(n, 128, 128, 128, c);
+        else scene_shade(n, r, g, b, c);
+        float us = W[f] / tex_m, vs = f == 4 ? sz / tex_m : h / tex_m;
+        if (t == T_TERMINAL || t == T_TOWER_CAB) vs = 1;
+        R3DVert q[4] = {
+            vtx(P[f][0][0], P[f][0][1], P[f][0][2], 0, vs, c), vtx(P[f][1][0], P[f][1][1], P[f][1][2], us, vs, c),
+            vtx(P[f][2][0], P[f][2][1], P[f][2][2], us, 0, c), vtx(P[f][3][0], P[f][3][1], P[f][3][2], 0, 0, c),
+        };
+        r3d_quad(&q[0], &q[1], &q[2], &q[3], t >= 0 ? TEX[t] : NULL, t >= 0 ? R3D_TEX : 0);
+    }
+}
+
+float g_ap_rot[9];
+
+static void light_dot(float x, float y, float z, float s, int r, int g, int b)
+{
+    uint8_t c[3] = {(uint8_t)r, (uint8_t)g, (uint8_t)b};
+    R3DVert q[4] = {vtx(x - s, y, z, 0, 0, c), vtx(x, y + s, z, 0, 0, c), vtx(x + s, y, z, 0, 0, c), vtx(x, y - s, z, 0, 0, c)};
+    R3DVert p[4] = {vtx(x, y, z - s, 0, 0, c), vtx(x, y + s, z, 0, 0, c), vtx(x, y, z + s, 0, 0, c), vtx(x, y - s, z, 0, 0, c)};
+    r3d_quad(&q[0], &q[1], &q[2], &q[3], NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE | R3D_NO_FOG);
+    r3d_quad(&p[0], &p[1], &p[2], &p[3], NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE | R3D_NO_FOG);
+}
+
+static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
+{
+    rot_from_hpb(g_ap_rot, a->hdg, 0, 0);
+    r3d_set_model(a->x, a->elev, a->z, g_ap_rot, 1);
+    float up[3] = {0, 1, 0};
+    uint8_t c128[3];
+    scene_shade(up, 128, 128, 128, c128);
+    float L = (float)a->len, W = (float)a->width;
+    /* runway */
+    if (a->size == AP_STRIP) {
+        uint8_t dirt[3];
+        scene_shade(up, 110, 100, 72, dirt);
+        g_tex = TEX[T_GROUND]; g_flags = R3D_TEX | R3D_DECAL;
+        for (float z = -L / 2; z < L / 2; z += 60)
+            ground_rect(-W / 2, z, W / 2, fminf(z + 60, L / 2), 0.08f, 0, 0, W / 64, 60 / 64.0f, dirt);
+    } else {
+        g_tex = TEX[T_RUNWAY]; g_flags = R3D_TEX | R3D_DECAL;
+        float ends = 70;
+        for (float z = -L / 2 + ends; z < L / 2 - ends; z += 60)
+            ground_rect(-W / 2, z, W / 2, fminf(z + 60, L / 2 - ends), 0.12f, 0, 0, 1, fminf(60, L / 2 - ends - z) / 60, c128);
+        /* both ends: stripes then the number */
+        int num = (int)floorf(a->hdg * 57.29578f / 10 + 0.5f);
+        num = ((num - 1) % 36 + 36) % 36 + 1;
+        int num2 = (num + 17) % 36 + 1;
+        g_tex = TEX[T_PIANO];
+        ground_rect(-W / 2, -L / 2, W / 2, -L / 2 + 30, 0.12f, 0, 0, 1, 1, c128);
+        ground_rect(W / 2, L / 2, -W / 2, L / 2 - 30, 0.12f, 0, 0, 1, 1, c128);
+        g_tex = tex_runway_number(num);
+        ground_rect(-W / 2, -L / 2 + 30, W / 2, -L / 2 + ends, 0.12f, 0, 0, 1, 1, c128);
+        g_tex = tex_runway_number(num2);
+        ground_rect(W / 2, L / 2 - 30, -W / 2, L / 2 - ends, 0.12f, 0, 0, 1, 1, c128);
+    }
+    /* apron */
+    float far = (float)airport_apron_far(a), alen = (float)airport_apron_len(a);
+    g_tex = TEX[T_APRON]; g_flags = R3D_TEX | R3D_DECAL;
+    float az0 = -L / 2 + 20, az1 = -L / 2 + alen;
+    for (float z = az0; z < az1; z += 64)
+        ground_rect(W / 2 + 12, z, far, fminf(z + 64, az1), 0.1f, 0, 0, (far - W / 2 - 12) / 32, fminf(64, az1 - z) / 32, c128);
+    /* runway lights at night (seen from far away too) */
+    if (opt->lights && SL.night > 0.3f && a->size != AP_STRIP) {
+        int k = (int)(200 * SL.night);
+        for (float z = -L / 2; z <= L / 2 + 0.1f; z += 60) {
+            light_dot(-W / 2 - 1, 0.6f, z, 1.0f, k, k, k * 9 / 10);
+            light_dot(W / 2 + 1, 0.6f, z, 1.0f, k, k, k * 9 / 10);
+        }
+        for (float x = -W / 2; x <= W / 2; x += 6) {
+            light_dot(x, 0.6f, -L / 2 - 2, 1.0f, k / 5, k, k / 4);
+            light_dot(x, 0.6f, L / 2 + 2, 1.0f, k, k / 6, k / 6);
+        }
+    }
+    if (dist > 7000) return;
+    /* buildings */
+    AirportSpot t = airport_spot_terminal(a), h = airport_spot_hangar(a), tw = airport_spot_tower(a), f = airport_spot_fuel(a);
+    float tl = a->size == AP_STRIP ? 18 : a->size == AP_REGIONAL ? 70 : 140;
+    float th = a->size == AP_STRIP ? 4 : a->size == AP_REGIONAL ? 9 : 14;
+    float td = a->size == AP_STRIP ? 10 : 30;
+    box((float)t.across + td / 2 - 6, 0, (float)t.along, td, th, tl, a->size == AP_STRIP ? T_BRICK : T_TERMINAL, T_ROOF, 0, 0, 0, a->size == AP_STRIP ? 4 : 16);
+    float hs = a->size == AP_STRIP ? 18 : 40;
+    box((float)h.across, 0, (float)h.along, hs * 0.8f, hs * 0.35f, hs, T_HANGAR, T_ROOF, 0, 0, 0, 8);
+    if (a->size != AP_STRIP) {
+        float tht = a->size == AP_REGIONAL ? 18 : 32;
+        box((float)tw.across, 0, (float)tw.along, 5, tht, 5, -1, -1, 190, 188, 180, 8);
+        box((float)tw.across, tht, (float)tw.along, 9, 4, 9, T_TOWER_CAB, T_ROOF, 0, 0, 0, 9);
+        box((float)tw.across, tht + 4, (float)tw.along, 10, 0.6f, 10, -1, -1, 80, 80, 85, 8);
+    }
+    /* fuel: a small hut and a tank */
+    box((float)f.across + 14, 0, (float)f.along, 5, 3, 4, T_BRICK, T_ROOF, 0, 0, 0, 4);
+    box((float)f.across + 14, 0, (float)f.along + 8, 4, 3.5f, 9, -1, -1, 220, 60, 50, 4);
+    /* windsock pole */
+    box(-W / 2 - 25, 0, -L / 2 + 150, 0.3f, 6, 0.3f, -1, -1, 200, 200, 200, 4);
+    box(-W / 2 - 25, 5.2f, -L / 2 + 151.5f, 0.9f, 0.9f, 3, -1, -1, 255, 120, 30, 4);
+    if (opt->lights && SL.night > 0.3f) {
+        int k = (int)(180 * SL.night);
+        light_dot((float)t.across - 7, th + 1, (float)t.along - tl / 3, 2, k, k * 8 / 10, k / 2);
+        light_dot((float)t.across - 7, th + 1, (float)t.along + tl / 3, 2, k, k * 8 / 10, k / 2);
+        light_dot((float)h.across - hs * 0.4f - 1, hs * 0.35f, (float)h.along, 2, k, k * 8 / 10, k / 2);
+    }
+}
+
+static void draw_airports(const SceneOptions *opt)
+{
+    const R3DCam *cam = r3d_camera();
+    double range = opt->view_dist == 0 ? 12000 : opt->view_dist == 1 ? 22000 : 34000;
+    Airport list[24];
+    int n = airport_list(cam->x, cam->z, range, list, 24);
+    for (int i = 0; i < n; i++) {
+        const Airport *a = &list[i];
+        float d = (float)world_dist(cam->x, cam->z, a->x, a->z);
+        float ext = (float)(a->len * 0.5 + 400);
+        if (box_hidden(a->x - ext, a->elev - 5, a->z - ext, a->x + ext, a->elev + 50, a->z + ext)) continue;
+        draw_airport(a, d, opt);
+    }
+}
+
+/* ------------------------------------------------------------------ clouds */
+
+static void draw_clouds(const Env *env, const SceneOptions *opt)
+{
+    if (!opt->clouds) return;
+    const R3DCam *cam = r3d_camera();
+    const double CELL = 3000;
+    int R = opt->clouds == 1 ? 4 : 6;
+    int32_t ci = (int32_t)floor(cam->x / CELL), cj = (int32_t)floor(cam->z / CELL);
+    double drift = env->time * 2.0;
+    uint32_t s = world_seed() ^ 0xC10Du;
+    float down[3] = {0, -1, 0}, upn[3] = {0, 1, 0};
+    uint8_t top[3], bot[3];
+    scene_shade(upn, 150, 150, 150, top);
+    scene_shade(down, 150, 150, 150, bot);
+    bot[0] = (uint8_t)(bot[0] * 0.75f + top[0] * 0.25f); bot[1] = (uint8_t)(bot[1] * 0.75f + top[1] * 0.25f); bot[2] = (uint8_t)(bot[2] * 0.75f + top[2] * 0.25f);
+    for (int32_t j = cj - R; j <= cj + R; j++)
+        for (int32_t i = ci - R; i <= ci + R; i++) {
+            double cx = (i + hash2i(i, j, s)) * CELL + fmod(drift, CELL), cz = (j + hash2i(i, j, s + 1)) * CELL;
+            float cover = env_cover(env, cx, cz);
+            float chance = cover * (opt->clouds == 1 ? 0.8f : 1.1f);
+            if (hash2i(i, j, s + 2) > chance) continue;
+            int puffs = 1 + (int)(hash2i(i, j, s + 3) * (1 + cover * 4));
+            float base = 900 + hash2i(i, j, s + 4) * 1400 - cover * 400;
+            for (int p = 0; p < puffs; p++) {
+                float px = (float)(cx + (hash2i(i * 7 + p, j, s + 5) - 0.5f) * 1400);
+                float pz = (float)(cz + (hash2i(i, j * 7 + p, s + 6) - 0.5f) * 1400);
+                float w = 500 + hash2i(i + p, j - p, s + 7) * 900 * (0.6f + cover);
+                float hh = w * 0.5f;
+                float py = base + (hash2i(i - p, j + p, s + 8) - 0.5f) * 150;
+                float dx = (float)(px - cam->x), dz = (float)(pz - cam->z), d = sqrtf(dx * dx + dz * dz) + 0.01f;
+                float dy = (float)(py - cam->y);
+                if (d * d + dy * dy < w * w * 0.8f) continue; /* inside the puff: skip it */
+                float rx = dz / d, rz = -dx / d;
+                r3d_set_model_identity(px, py, pz);
+                R3DVert q[4] = {
+                    vtx(-rx * w, -hh * 0.2f, -rz * w, 0, 1, bot), vtx(rx * w, -hh * 0.2f, rz * w, 1, 1, bot),
+                    vtx(rx * w, hh * 0.8f, rz * w, 1, 0, top), vtx(-rx * w, hh * 0.8f, -rz * w, 0, 0, top),
+                };
+                r3d_quad(&q[0], &q[1], &q[2], &q[3], TEX[T_CLOUD], R3D_TEX | R3D_TWO_SIDED);
+            }
+        }
+}
+
+/* ------------------------------------------------------------------ all of it */
+
+void scene_draw(const Env *env, const SceneOptions *opt, float time_real)
+{
+    tex_init();
+    const R3DCam *cam = r3d_camera();
+    float range = (float)(BASE * (1 << (scene_levels(opt, cam->y) - 1)) * 4);
+    float fog = env_fog(env, cam->x, cam->z);
+    float end = range * 0.92f * (1 - 0.8f * fog);
+    float rain = env_rain(env, cam->x, cam->z);
+    end *= 1 - 0.45f * rain;
+    SL.fog_end = end;
+    SL.fog_start = end * (0.25f + 0.2f * (1 - fog));
+    r3d_set_fog(SL.fog_r, SL.fog_g, SL.fog_b, SL.fog_start, SL.fog_end);
+    draw_sky(env, opt, time_real);
+    r3d_flush();
+    draw_terrain(opt, time_real);
+    draw_airports(opt);
+    draw_clouds(env, opt);
+}

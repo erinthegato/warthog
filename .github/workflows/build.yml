@@ -1,0 +1,148 @@
+name: Build VPK
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # the version this build gets: the latest release plus one (v0.1 -> v0.2).
+  # The Vita app version follows it: v0.2 -> 00.02
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      app: ${{ steps.v.outputs.app }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api repos/${{ github.repository }}/releases/latest -q .tag_name 2>/dev/null) || last=
+          echo "$last" | grep -qE '^v[0-9]+\.[0-9]+$' || last=
+          if [ -z "$last" ]; then tag=v0.1; else
+            maj=$(echo "${last#v}" | cut -d. -f1); min=$(echo "${last#v}" | cut -d. -f2)
+            tag="v$maj.$((min + 1))"
+          fi
+          maj=$(echo "${tag#v}" | cut -d. -f1); min=$(echo "${tag#v}" | cut -d. -f2)
+          app=$(printf "%02d.%02d" "$maj" "$min")
+          echo "last release '$last', this build $tag (app $app)"
+          echo "tag=$tag" >> $GITHUB_OUTPUT; echo "app=$app" >> $GITHUB_OUTPUT
+
+  vita:
+    needs: version
+    runs-on: ubuntu-latest
+    container: vitasdk/vitasdk:latest
+    steps:
+      - name: Tools
+        run: apk add --no-cache cmake make git || (apt-get update && apt-get install -y cmake make git)
+      - uses: actions/checkout@v5
+      - name: Build VPK
+        run: |
+          ver=${{ needs.version.outputs.tag }}
+          [ "${{ github.ref }}" = "refs/heads/main" ] || ver="$ver-preview"
+          # vita-elf-create sometimes fails when the code ends right where the data starts;
+          # a little padding moves the boundary, so try a few sizes
+          for pad in 0 3000 9000 20000; do
+            rm -rf build
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFS2D_APP_VER=${{ needs.version.outputs.app }} -DFS2D_GAME_VER=$ver -DFS2D_PAD=$pad
+            if cmake --build build -j4; then break; fi
+            echo "build failed with padding $pad, trying more"
+          done
+          ls -la build/*.vpk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: warthog-vpk
+          path: build/warthog.vpk
+          compression-level: 0
+
+  # the same game code on Linux: a robot pilot flies every plane and the test saves screenshots
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Robot test flight
+        run: |
+          make -C tests
+          ./tests/warthog_test shots
+      - name: Screenshots to PNG
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 -c "import glob; from PIL import Image; [Image.open(f).save(f[:-4] + '.png') for f in glob.glob('shots/*.ppm')]"
+          rm -f shots/*.ppm
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: test-screenshots
+          path: shots
+
+  # pushes to main publish a numbered release with warthog.vpk (the file VitaDrop sends to the Vita)
+  release:
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.vita.result == 'success' && needs.test.result == 'success' }}
+    needs: [version, vita, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api repos/${{ github.repository }}/releases/latest -q .tag_name 2>/dev/null) || last=
+          {
+            echo "## Warthog A-10 ${{ needs.version.outputs.tag }}"; echo
+            echo "### Changes"
+            if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then
+              git log --no-merges --format='- %s' "$last..HEAD"
+            else
+              git log --no-merges --format='- %s' -1
+            fi
+            echo; echo "### Install"
+            echo "Download warthog.vpk, send it to the Vita with VitaDrop, then install it with VitaShell (see the README)."
+          } > notes.md
+      - uses: actions/download-artifact@v6
+        with:
+          name: warthog-vpk
+          path: out
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Warthog ${{ needs.version.outputs.tag }}
+          body_path: notes.md
+          make_latest: true
+          files: out/warthog.vpk
+
+  # other branches update one "preview" pre-release, so a new build can be tried before it is merged
+  preview:
+    if: ${{ !cancelled() && github.ref != 'refs/heads/main' && github.event_name == 'push' && needs.vita.result == 'success' }}
+    needs: [vita]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: warthog-vpk
+          path: out
+      - name: Replace the preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete preview --yes --cleanup-tag -R ${{ github.repository }} 2>/dev/null || true
+          git push origin :refs/tags/preview 2>/dev/null || true
+          {
+            echo "Test build from the branch **${{ github.ref_name }}** (commit ${GITHUB_SHA::7})."
+            echo
+            echo "Download warthog.vpk, send it to the Vita with VitaDrop, then install it with VitaShell."
+          } > notes.md
+          gh release create preview out/warthog.vpk -R ${{ github.repository }} --target ${{ github.sha }} \
+            --prerelease --title "Warthog preview (${{ github.ref_name }})" --notes-file notes.md
