@@ -457,6 +457,7 @@ void game_action(int act, int delta)
 {
     Aircraft *a = &G.ac;
     const PlaneSpec *s = &PLANES[a->type];
+    int flaps_before = a->flaps, canopy_before = a->canopy_open;
     switch (act) {
     case ACT_THROTTLE:
         a->throttle = fminf(1, fmaxf(0, a->throttle + delta * 0.05f));
@@ -547,7 +548,20 @@ void game_action(int act, int delta)
         break;
     }
     }
-    audio_play(SND_CLICK, 0.5f, 1.0f);
+    /* each kind of control has its own click */
+    switch (act) {
+    case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
+    case ACT_HDG: case ACT_ALT: case ACT_SPD:
+        audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
+    case ACT_THROTTLE:
+        audio_play(SND_CLICK_KNOB, 0.25f, 0.8f); break;
+    default:
+        audio_play(SND_CLICK, 0.5f, 1.0f); break;
+    }
+    /* the flap motor and the canopy motor run when they actually move */
+    if (a->flaps != flaps_before) audio_play(SND_FLAPS, 0.5f, 1.0f);
+    if (a->canopy_open != canopy_before) audio_play(SND_CANOPY, 0.6f, 1.0f);
 }
 
 /* ------------------------------------------------------------------ starting the engines */
@@ -1046,7 +1060,7 @@ static void title_update(float dt)
 /* every frame: say how loud each looping sound should be, and spot moments that make a noise */
 static void sounds_update(float dt)
 {
-    static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1;
+    static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1, prev_eng[2];
     static float prev_flash, run, thr;
     static int prev_step;
     Aircraft *a = &G.ac;
@@ -1073,13 +1087,11 @@ static void sounds_update(float dt)
             run += (on - run) * fminf(1.0f, dt * (jet ? 0.7f : 2.0f));
             thr += (a->throttle * on - thr) * fminf(1.0f, dt * (jet ? 0.8f : 3.0f));
         }
-        int eng = s->engines == ENG_NOSE_PROP ? SND_ENG_PISTON : s->engines == ENG_WING_PROPS ? SND_ENG_TURBOPROP : SND_ENG_JET;
+        /* one engine loop (both TF34s at idle), played faster as the cores speed up */
+        int eng = SND_ENGINE;
         float ev = run * (0.25f + 0.55f * thr);
         float spd = fminf(1.0f, a->ias / 250.0f);
-        if (eng == SND_ENG_PISTON) pitch[eng] = 0.75f + 0.5f * thr + 0.05f * spd;
-        else if (eng == SND_ENG_TURBOPROP) pitch[eng] = 0.85f + 0.3f * thr + 0.05f * spd;
-        else pitch[eng] = 0.7f + 0.45f * thr + 0.05f * spd;
-        pitch[eng] *= 0.3f + 0.7f * run;
+        pitch[eng] = (0.85f + 0.4f * thr + 0.05f * spd) * (0.3f + 0.7f * run);
 
         double x = m == M_WALK ? G.walk_x : a->x, z = m == M_WALK ? G.walk_z : a->z;
         float rain = env_rain(&G.env, x, z);
@@ -1113,11 +1125,11 @@ static void sounds_update(float dt)
             if (a->stall && !a->on_ground && !a->crashed) want[SND_STALL] = 0.55f;
         }
         if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; }
-        /* the APU: a small whine (a placeholder until the real sounds) */
-        if (a->apu_rpm > 0.02f && eng != SND_ENG_TURBOPROP && !a->crashed) {
+        /* the APU: a small turbine whine that rises as it spins up */
+        if (a->apu_rpm > 0.02f && !a->crashed) {
             float d = m == M_WALK ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
-            want[SND_ENG_TURBOPROP] = a->apu_rpm * 0.22f * d;
-            pitch[SND_ENG_TURBOPROP] = 0.5f + 0.9f * a->apu_rpm;
+            want[SND_APU] = a->apu_rpm * 0.35f * d;
+            pitch[SND_APU] = 0.45f + 0.55f * a->apu_rpm;
         }
 
         /* thunder when lightning flashes */
@@ -1130,6 +1142,12 @@ static void sounds_update(float dt)
         if (prev_type == a->type && prev_mode != M_TITLE && !a->crashed) {
             if (a->gear_down != prev_gear && s->retract) audio_play(SND_GEAR, 0.6f, 1.0f);
             if (prev_ap && !a->ap_on) audio_play(SND_AP_OFF, 0.6f, 1.0f);
+            /* engine starter and shutdown, heard less from outside */
+            float ed = m == M_WALK ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
+            for (int e = 0; e < 2; e++) {
+                if (a->eng_state[e] == SYS_STARTING && prev_eng[e] == SYS_OFF) audio_play(SND_ENG_START, 0.55f * ed, 1.0f);
+                if (a->eng_state[e] == SYS_OFF && prev_eng[e] == SYS_RUN) audio_play(SND_ENG_STOP, 0.55f * ed, 1.0f);
+            }
         }
 
         /* footsteps: one for each half swing of the legs */
@@ -1145,6 +1163,8 @@ static void sounds_update(float dt)
     prev_flash = G.env.flash;
     prev_ap = a->ap_on;
     prev_gear = a->gear_down;
+    prev_eng[0] = a->eng_state[0];
+    prev_eng[1] = a->eng_state[1];
     prev_type = a->type;
     prev_mode = title ? M_TITLE : m;
 }
