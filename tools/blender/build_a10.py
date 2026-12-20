@@ -452,12 +452,17 @@ def build_body(col):
     # anti-glare panel on top of the nose in front of the windscreen
     p.prism([(-0.30, NOSE_Y - 1.95, 0.70), (0.30, NOSE_Y - 1.95, 0.70), (0.22, NOSE_Y - 0.95, 0.55), (-0.22, NOSE_Y - 0.95, 0.55)],
             (0, 0, 0.045), "AntiGlare")
-    # windscreen: three flat glass panels in front of the canopy
-    ws_y0, ws_y1 = NOSE_Y - 2.0, NOSE_Y - 1.86
-    p.poly([(-0.48, ws_y0 + 0.02, 0.74), (0.48, ws_y0 + 0.02, 0.74), (0.30, ws_y0 - 0.34, 1.16), (-0.30, ws_y0 - 0.34, 1.16)], "Glass")
-    p.poly([(-0.30, ws_y0 - 0.34, 1.16), (0.30, ws_y0 - 0.34, 1.16), (0.32, ws_y0 - 0.42, 1.18), (-0.32, ws_y0 - 0.42, 1.18)], "Dark")
-    # frame bow behind the pilot's head and the hump behind the canopy
-    p.prism([(-0.56, 3.72, 0.66), (0.56, 3.72, 0.66), (0.46, 3.72, 1.22), (-0.46, 3.72, 1.22)], (0, -0.14, 0), "Dark")
+    # windscreen: a flat front panel and two side panels, leaning back up to the bubble canopy
+    sill = 0.76
+    fb, ft = (6.18, sill), (5.80, 1.25)          # (y, z) at the bottom and top of the windscreen
+    p.poly([(-0.26, fb[0], fb[1]), (0.26, fb[0], fb[1]), (0.20, ft[0], ft[1]), (-0.20, ft[0], ft[1])], "Glass")
+    for sg in (-1, 1):
+        p.poly([(sg * 0.26, fb[0], fb[1]), (sg * 0.50, 5.80, sill), (sg * 0.40, ft[0] + 0.02, 1.08), (sg * 0.20, ft[0], ft[1])], "Glass")
+    # the windscreen frame at the top, where the canopy starts
+    p.prism([(-0.42, 5.82, 1.08), (-0.20, 5.80, 1.25), (0.20, 5.80, 1.25), (0.42, 5.82, 1.08), (0.50, 5.80, sill), (-0.50, 5.80, sill)],
+            (0, -0.06, 0), "Dark")
+    # frame behind the pilot's head
+    p.prism([(-0.40, 3.74, sill), (0.40, 3.74, sill), (0.30, 3.74, 1.08), (-0.30, 3.74, 1.08)], (0, -0.10, 0), "Dark")
     p.box_loft([(3.7, 0.80, 0.44, 0.36, 0.16, 0.05), (3.1, 0.84, 0.44, 0.34, 0.16, 0.05), (1.0, 0.82, 0.38, 0.30, 0.14, 0.05),
                 (-1.4, 0.76, 0.26, 0.20, 0.09, 0.04), (-2.3, 0.70, 0.10, 0.08, 0.03, 0.02)], "Body")
     # gun housing under the nose (the gun drum sits in the body; this is the fairing round the barrels)
@@ -512,9 +517,11 @@ def build_body(col):
 
 def build_canopy(col):
     p = Part()
-    rings = [(6.25, 0.70, 0.36, 0.04, 2.0), (5.98, 0.72, 0.50, 0.36, 2.0), (5.3, 0.74, 0.56, 0.56, 2.2),
-             (4.5, 0.74, 0.56, 0.58, 2.2), (3.95, 0.74, 0.50, 0.46, 2.1), (3.66, 0.74, 0.32, 0.14, 2.0)]
-    p.loft(rings, 8, "Glass", half=True, smooth=True)
+    # a tall bubble: a half dome sitting on the cockpit sill, from the windscreen frame back to the hump
+    sill = 0.76
+    rings = [(5.76, sill, 0.50, 0.50, 2.0), (5.50, sill, 0.57, 0.64, 2.0), (5.05, sill, 0.60, 0.71, 2.0),
+             (4.50, sill, 0.59, 0.70, 2.0), (4.05, sill, 0.53, 0.60, 2.0), (3.74, sill, 0.40, 0.36, 2.0)]
+    p.loft(rings, 12, "Glass", half=True, smooth=True)
     return p.to_object("A10_Canopy", col)
 
 

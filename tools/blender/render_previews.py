@@ -74,7 +74,7 @@ def main():
         ("a10_rear_quarter", (-13.0, -15.0, 5.5), (0, -1.0, 0.3), 40, True),
         ("a10_underside_weapons", (9.0, 9.0, -1.2), (0, 0.5, -0.8), 45, True),
         ("a10_top", (0.0, 0.0, 34.0), (0, 0, 0), 38, True),
-        ("a10_nose", (5.2, 11.6, 0.9), (0, 6.6, -0.15), 55, True),
+        ("a10_nose", (5.6, 11.4, 1.5), (0, 6.2, 0.1), 46, True),
     ]
     for name, loc, target, lens, hide in shots:
         hide_weapon_masters(hide)
