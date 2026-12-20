@@ -27,8 +27,10 @@ Open it in Blender (version 4.2 or newer) to look at it or change it.
 
 Blender's axes here: X is right, Y is forward (the nose), Z is up. One unit is one metre.
 
-The plane is painted with `a10/a10_skin_512.png` (material `A10_Skin`). The weapons and the glass use
-plain colours from their materials. Smooth faces are drawn smooth in the game, flat faces flat.
+The plane has plain colours, no texture: each part's materials (`LP Olive`, `LP Grey`, `LP Dark`,
+`LP Tyre`, `Glass`) give its colour, from their `game_colour` property. Its faces are flat, so each
+face is one shade in the game too (smooth faces would be drawn smooth). The weapons use plain
+colours as well.
 
 ## Putting your changes in the game
 
@@ -36,9 +38,9 @@ After you save the .blend, run this from the repository folder:
 
     blender --background models/a10/a10.blend --python tools/blender/export_a10.py
 
-It writes `src/a10_data.c`, `src/a10_data.h` and the paint the game loads, `tex/a10_skin.bin`,
-and prints how many triangles each part has. Keep the whole plane near 4,000 triangles so it runs
-well on the Vita.
+It writes `src/a10_data.c` and `src/a10_data.h` and prints how many triangles each part has.
+(A part with a `game_texture` material would also write the paint the game loads, `tex/a10_skin.bin`.)
+Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 2,700.
 
 To render the preview pictures again:
 
@@ -48,8 +50,10 @@ To render the preview pictures again:
 
 `tools/blender/convert_bohmerang_a10.py` made `a10/a10.blend` from the original `A-10.blend`
 (not in this repository: download it from the link above and put it at `models/a10/source/A-10.blend`).
-It cuts the triangles down part by part, shrinks the texture, splits off the moving parts and adds the
-hardpoints and weapons. Running it again overwrites `a10/a10.blend`.
+It splits off the moving parts, paints each piece olive, grey or dark, and makes the low-poly shapes:
+the fuselage, engines, gear pods, gun and canopy become 8-sided (or 6-sided) tubes that follow the
+original's outline slice by slice, and the rest is cut down part by part. It adds the hardpoints and
+weapons. Running it again overwrites `a10/a10.blend`.
 
 `tools/blender/build_a10.py` made the first, all-made-by-script A-10; the converter still uses its weapons.
 

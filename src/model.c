@@ -256,7 +256,7 @@ static void mesh_from_data(Mesh *m, const A10Mesh *d)
 {
     if (d->textured) {
         /* the plane's paint; a see-through part keeps its own flags */
-        m->tex = TEX[T_A10_SKIN];
+        m->tex = tex_a10_skin();
         m->flags |= R3D_TEX;
     }
     for (int i = 0; i < d->nv; i++) {

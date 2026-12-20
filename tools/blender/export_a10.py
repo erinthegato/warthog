@@ -1,5 +1,5 @@
-"""export_a10.py - turns models/a10/a10.blend into src/a10_data.c, src/a10_data.h and the
-plane's paint, tex/a10_skin.bin, for the game.
+"""export_a10.py - turns models/a10/a10.blend into src/a10_data.c and src/a10_data.h for the game
+(and, only if the model uses a paint texture, tex/a10_skin.bin).
 
 Run it from the repository folder after changing the model in Blender:
     blender --background models/a10/a10.blend --python tools/blender/export_a10.py
@@ -145,7 +145,11 @@ def write_skin(obj):
     """The paint PNG -> tex/a10_skin.bin: 16-bit little-endian pixels, top row first, red in bits 0-4,
     green 5-9, blue 10-14, bit 15 set (solid). The size is in the game (A10_SKIN_BITS in tex.c)."""
     pngs = {m["game_texture"] for m in bpy.data.materials if "game_texture" in m}
+    old = os.path.join(REPO, "tex", "a10_skin.bin")
     if not pngs:
+        # plain colours only (the low-poly look): no paint file
+        if os.path.exists(old):
+            os.remove(old)
         return
     if len(pngs) > 1:
         raise SystemExit("more than one paint texture: %s" % ", ".join(sorted(pngs)))

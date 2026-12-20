@@ -1,14 +1,15 @@
 """convert_bohmerang_a10.py - makes the game's A-10 (models/a10/a10.blend) from bohmerang's
 "A-10 Thunderbolt II - Free" model (https://skfb.ly/oLXBn, CC BY-NC-SA 4.0; see models/a10/LICENSE.md).
 
-The original is far too detailed for the PS Vita (about 48,000 triangles and 4096 x 4096 textures),
-so this script:
+The original is far too detailed for the PS Vita (about 48,000 triangles and 4096 x 4096 textures).
+The game draws it in a flat, low-poly style (plain olive and grey, each face one shade), so this script:
   - turns it to the game's axes and size (metres, X right, Y forward, Z up, wheels 1.7 m below the origin)
   - drops the tiny parts nobody can see on a 480 x 272 screen
   - splits off the parts that move (ailerons, flaps, elevators, rudders, canopy, gun barrels, gear)
-  - cuts each part down to a few hundred triangles
-  - shrinks the colour texture to 512 x 512 (the Vita renderer has no normal or shine maps)
+  - paints each piece one plain colour: olive airframe, grey engines, tails and pylons, dark gun
+  - cuts each part down to a few dozen or a few hundred triangles, with flat faces
   - adds our weapons, the 11 hardpoints (on the model's own pylons), hinges and lights
+The shapes all come from bohmerang's model; only the wheels are rebuilt (as plain 8-sided tyres).
 
 Run it from the repository folder with the original .blend (with its textures packed) at
 models/a10/source/A-10.blend, or give its path in A10_SOURCE:
@@ -23,8 +24,6 @@ import sys
 import bpy
 import bmesh
 from mathutils import Matrix, Vector
-from mathutils.bvhtree import BVHTree
-from mathutils.geometry import barycentric_transform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -33,22 +32,27 @@ import build_a10 as B  # noqa: E402  (our weapons, materials and helpers)
 REPO = B.REPO
 OUT_DIR = os.path.join(REPO, "models", "a10")
 OUT_BLEND = os.path.join(OUT_DIR, "a10.blend")
-SKIN_PNG = os.path.join(OUT_DIR, "a10_skin_512.png")
 SRC = os.environ.get("A10_SOURCE", os.path.join(OUT_DIR, "source", "A-10.blend"))
-SKIN_SIZE = 512
 
 GEAR_H = 1.7          # the game's wheels are this far below the plane's origin
 TINY = 0.15           # parts smaller than this (metres, corner to corner) are dropped
 
 # how many triangles each game part may keep
 BUDGET = {
-    "A10_Body": 1250, "A10_Wing": 820, "A10_Pylons": 150, "A10_Gun": 48,
-    "A10_Aileron_L": 60, "A10_Aileron_R": 60, "A10_Flap_L": 50, "A10_Flap_R": 50,
-    "A10_Elevator": 120, "A10_Rudder_L": 56, "A10_Rudder_R": 56,
-    "A10_Canopy": 90, "A10_Glass": 30, "A10_Gear": 340, "A10_Cockpit": 180,
+    "A10_Body": 300, "A10_Wing": 420, "A10_Pylons": 120, "A10_Gun": 30,
+    "A10_Aileron_L": 30, "A10_Aileron_R": 30, "A10_Flap_L": 24, "A10_Flap_R": 24,
+    "A10_Elevator": 60, "A10_Rudder_L": 26, "A10_Rudder_R": 26,
+    "A10_Canopy": 100, "A10_Glass": 30, "A10_Gear": 160,
+}
+# the plain colours (sRGB), picked from the reference pictures
+PAINT = {
+    "LP Olive": (122, 128, 96),    # fuselage, wings and moving surfaces
+    "LP Grey":  (122, 124, 128),   # engines, fins and rudders, pylons, gear legs
+    "LP Dark":  (58, 60, 62),      # gun, intakes and exhausts, the cockpit under the canopy
+    "LP Tyre":  (32, 32, 34),
 }
 # fewest triangles a loose piece keeps (struts, doors and pylon blades are many small pieces)
-FLOOR = {"A10_Gear": 6, "A10_Pylons": 6, "A10_Cockpit": 6}
+FLOOR = {"A10_Gear": 4, "A10_Pylons": 4}
 SYMMETRIC = {"A10_Body", "A10_Wing", "A10_Pylons", "A10_Elevator", "A10_Canopy", "A10_Glass"}
 
 # the outer flaps: between the gear pod and the aileron, the back of the wing
@@ -64,7 +68,7 @@ def to_game_matrix():
 def load_source():
     if not os.path.exists(SRC):
         raise SystemExit("put the original A-10.blend at %s (or set A10_SOURCE)" % SRC)
-    names = ["A-10-airframe", "A-10-canopy", "A-10-cockpit", "A-10-landingOn"]
+    names = ["A-10-airframe", "A-10-canopy", "A-10-landingOn"]
     with bpy.data.libraries.load(SRC, link=False) as (src, dst):
         dst.objects = [n for n in src.objects if n in names]
     obs = {}
@@ -247,10 +251,10 @@ def drop_tiny(ob, size=TINY):
     bm.free()
 
 
-def simple_tyres(ob, sides=12):
+def simple_tyres(ob, sides=8):
     """Takes each big wheel (a round piece turning about X) out of the gear and returns plain
-    12-sided ones in an object of their own, with the texture copied over from the original wheels.
-    Cutting down a detailed tyre leaves a diamond, so the new tyres skip the cut-down."""
+    8-sided ones in an object of their own, the same size and place. Cutting down a detailed tyre
+    leaves a diamond, so the new tyres skip the cut-down."""
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     wheels, gone = [], []
@@ -259,10 +263,6 @@ def simple_tyres(ob, sides=12):
         if tri_count(group) >= 500 and d.x < d.y * 0.7 and abs(d.y - d.z) < 0.2 * d.y:
             wheels.append(((mn + mx) / 2, d))
             gone += group
-    # the original wheels, to copy the texture from
-    src = ob.copy()
-    src.data = ob.data.copy()
-    bpy.context.scene.collection.objects.link(src)
     bmesh.ops.delete(bm, geom=gone, context="FACES")
     bm.to_mesh(ob.data)
     bm.free()
@@ -275,7 +275,7 @@ def simple_tyres(ob, sides=12):
         for sx in (-1, 1):
             ring = []
             for k in range(sides):
-                a = 2 * math.pi * k / sides
+                a = 2 * math.pi * (k + 0.5) / sides
                 ring.append(bm.verts.new((c.x + sx * w, c.y + r * math.cos(a), c.z + r * math.sin(a))))
             rings.append(ring)
         for k in range(sides):
@@ -288,14 +288,170 @@ def simple_tyres(ob, sides=12):
     me = bpy.data.meshes.new("A10_Tyres")
     bm.to_mesh(me)
     bm.free()
-    me.uv_layers.new(name=src.data.uv_layers.active.name)
-    for mat in src.data.materials:
-        me.materials.append(mat)
     tyres = bpy.data.objects.new("A10_Tyres", me)
     bpy.context.scene.collection.objects.link(tyres)
-    copy_uvs(tyres, src)
-    bpy.data.objects.remove(src)
     return tyres, len(me.polygons)
+
+
+def hull_2d(pts):
+    """The convex outline of some (x, z) points, counter-clockwise."""
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def ray_to_outline(o, d, outline):
+    """How far from o, along d, the ray leaves the outline (the farthest crossing)."""
+    best = 0.0
+    n = len(outline)
+    for k in range(n):
+        ax, az = outline[k]
+        bx, bz = outline[(k + 1) % n]
+        ex, ez = bx - ax, bz - az
+        den = d[0] * ez - d[1] * ex
+        if abs(den) < 1e-9:
+            continue
+        t = ((ax - o[0]) * ez - (az - o[1]) * ex) / den
+        u = ((ax - o[0]) * d[1] - (az - o[1]) * d[0]) / den
+        if t > best and -1e-6 <= u <= 1 + 1e-6:
+            best = t
+    return best
+
+
+def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=0, cap_mat=0, half=False):
+    """Adds to bm_out a low-poly tube (running along Y) that follows the outside of src_faces.
+    At each station (a y position) the original is sliced, and the outline of that slice (without
+    its hollows, such as the open cockpit) gets a ring of `sides` corners, each where a ray from
+    the middle of the slice leaves the outline. So the shape is the original's, only with fewer,
+    flat faces. The ends are closed with flat caps.
+    With `half`, only the top half is made (a dome, like the canopy): the rays fan out from the
+    bottom of each slice, `sides` faces from one side over the top to the other."""
+    edges = set()
+    for f in src_faces:
+        for e in f.edges:
+            edges.add((e.verts[0].co.copy().freeze(), e.verts[1].co.copy().freeze()))
+    rings = []
+    for y in stations:
+        # where the surface crosses this slice
+        near = []
+        for p, q in edges:
+            if (p.y - y) * (q.y - y) <= 0 and p.y != q.y:
+                c = p.lerp(q, (y - p.y) / (q.y - p.y))
+                near.append((round(c.x, 5), round(c.z, 5)))
+        outline = hull_2d(near)
+        cx = (min(c[0] for c in near) + max(c[0] for c in near)) / 2
+        cz = min(c[1] for c in near) + 0.005 if half else (min(c[1] for c in near) + max(c[1] for c in near)) / 2
+        ring = []
+        for k in range(sides + 1 if half else sides):
+            a = math.pi * k / sides if half else 2 * math.pi * (k + 0.5) / sides
+            d = (math.cos(a), math.sin(a))
+            t = ray_to_outline((cx, cz), d, outline)
+            ring.append(bm_out.verts.new((cx + d[0] * t, y, cz + d[1] * t)))
+        rings.append(ring)
+    for r0, r1 in zip(rings, rings[1:]):
+        for k in range(sides):
+            k1 = k + 1 if half else (k + 1) % sides
+            f = bm_out.faces.new((r0[k], r0[k1], r1[k1], r1[k]))
+            f.material_index = mat
+    for ring, cap, rev in ((rings[0], cap_back, True), (rings[-1], cap_front, False)):
+        f = bm_out.faces.new(list(reversed(ring)) if rev else ring)
+        f.material_index = cap_mat if cap else mat
+    # a dome is open underneath: close it for now, so its faces can be turned the right way out,
+    # and give back those bottom faces to be removed again
+    bottom = []
+    if half:
+        for r0, r1 in zip(rings, rings[1:]):
+            bottom.append(bm_out.faces.new((r0[-1], r0[0], r1[0], r1[-1])))
+    return bottom
+
+
+def tube_object(ob, n_stations, sides, half=False, cap_mat=0):
+    """Replaces all of ob with one low-poly tube that follows its outside."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    ys = [v.co.y for v in bm.verts]
+    y0, y1 = min(ys), max(ys)
+    e = min(0.05, (y1 - y0) / 20)
+    st = [y0 + e + (y1 - y0 - 2 * e) * i / (n_stations - 1) for i in range(n_stations)]
+    out = bmesh.new()
+    bottom = tube(out, list(bm.faces), st, sides, mat=0, cap_mat=cap_mat, half=half)
+    bm.free()
+    bmesh.ops.recalc_face_normals(out, faces=out.faces[:])
+    bmesh.ops.delete(out, geom=bottom, context="FACES_ONLY")
+    bmesh.ops.triangulate(out, faces=out.faces[:])
+    out.to_mesh(ob.data)
+    out.free()
+    for p in ob.data.polygons:
+        p.use_smooth = False
+    return ob, len(ob.data.polygons)
+
+
+def take_tubes(ob, specs, mats):
+    """Takes the round pieces named in specs out of ob and returns one object with their low-poly
+    tubes. specs: [(test(min, max), sides, stations per metre, material, cap material)]. Pieces
+    inside a tube (intakes, exhausts) go too: the tube's dark caps stand for them."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    isl = islands(bm)
+    out = bmesh.new()
+    gone, boxes = [], []
+    swallow = []
+    for test, sides, per_m, mat, cap_mat in specs:
+        for group, mn, mx in isl:
+            if not test(mn, mx):
+                continue
+            n = max(3, int(round((mx.y - mn.y) * per_m)) + 1)
+            e = min(0.15, (mx.y - mn.y) / 20)   # keep the end rings off the rounded lips
+            st = [mn.y + e + (mx.y - mn.y - 2 * e) * i / (n - 1) for i in range(n)]
+            tube(out, group, st, sides, cap_front=cap_mat != mat, cap_back=cap_mat != mat,
+                 mat=mat, cap_mat=cap_mat)
+            gone += group
+            if cap_mat != mat:
+                boxes.append((mn, mx))
+    for group, mn, mx in isl:
+        if group and group[0] not in gone and any(all(b0[k] - 0.15 <= mn[k] and mx[k] <= b1[k] + 0.15 for k in range(3))
+                                                  for b0, b1 in boxes):
+            gone += group
+    gset = set(gone)
+    bmesh.ops.delete(bm, geom=list(gset), context="FACES")
+    bm.to_mesh(ob.data)
+    bm.free()
+    bmesh.ops.recalc_face_normals(out, faces=out.faces[:])
+    bmesh.ops.triangulate(out, faces=out.faces[:])
+    me = bpy.data.meshes.new(ob.name + "_tubes")
+    out.to_mesh(me)
+    out.free()
+    for m in mats:
+        me.materials.append(m)
+    for p in me.polygons:
+        p.use_smooth = False
+    t = bpy.data.objects.new(ob.name + "_tubes", me)
+    bpy.context.scene.collection.objects.link(t)
+    return t, len(me.polygons)
+
+
+def join_into(main, other):
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    if other.name not in bpy.context.view_layer.objects:
+        main.users_collection[0].objects.link(other)
+    other.select_set(True)
+    main.select_set(True)
+    bpy.context.view_layer.objects.active = main
+    bpy.ops.object.join()
 
 
 def decimate(ob, ratio, symmetric):
@@ -315,76 +471,14 @@ def centre(o):
     return sum((v.co for v in vs), Vector()) / max(1, len(vs))
 
 
-def copy_uvs(dst, src, mirrored=False):
-    """Gives each triangle of `dst` the texture of `src` (the same surface before it was cut down).
-    With `mirrored`, dst is a mirror copy of the other side that still has that side's texture places:
-    the original model maps most of its left side as a mirror image (across the texture) of the right,
-    so where that holds the mirrored places are used as they are. Elsewhere each corner is placed in
-    the piece of the texture of the nearest source triangle facing the same way (a triangle never
-    spreads across two pieces of the texture, which smears it)."""
-    sbm = bmesh.new()
-    sbm.from_mesh(src.data)
-    bmesh.ops.triangulate(sbm, faces=sbm.faces[:])
-    sbm.faces.ensure_lookup_table()
-    suv = sbm.loops.layers.uv.active
-    tree = BVHTree.FromBMesh(sbm)
-    dbm = bmesh.new()
-    dbm.from_mesh(dst.data)
-    duv = dbm.loops.layers.uv.active or dbm.loops.layers.uv.new()
-
-    def source_face(c, n):
-        # thin wings have their top and bottom close together: look along the face's own normal
-        for d in (0.03, 0.1):
-            hit = tree.ray_cast(c + n * d, -n, 2 * d + 0.05)
-            if hit[2] is not None and sbm.faces[hit[2]].normal.dot(n) > 0.3:
-                return sbm.faces[hit[2]], hit[0]
-        hit = tree.find_nearest(c)
-        return (sbm.faces[hit[2]], hit[0]) if hit[2] is not None else (None, None)
-
-    def uv_on(sf, p):
-        a, b, c = (l.vert.co for l in sf.loops)
-        ua, ub, uc = (l[suv].uv.to_3d() for l in sf.loops)
-        q = p - sf.normal * (p - a).dot(sf.normal)
-        return barycentric_transform(q, a, b, c, ua, ub, uc).to_2d()
-
-    found = []
-    for f in dbm.faces:
-        sf, hit = source_face(f.calc_center_median(), f.normal)
-        found.append((f, sf, uv_on(sf, hit) if sf else None))
-    if mirrored and found:
-        ks = sorted(want.x + sum(l[duv].uv.x for l in f.loops) / len(f.loops)
-                    for f, sf, want in found if sf)
-        k = ks[len(ks) // 2]
-        # the whole piece is mapped as a mirror image if most of its faces agree (a single face's
-        # check is not reliable: the look-up can land on a nearby part)
-        errs = sorted((Vector((k - sum(l[duv].uv.x for l in f.loops) / len(f.loops),
-                               sum(l[duv].uv.y for l in f.loops) / len(f.loops))) - want).length
-                      for f, sf, want in found if sf)
-        if errs[len(errs) // 2] < 0.05:
-            for f, sf, want in found:
-                for l in f.loops:
-                    l[duv].uv = Vector((k - l[duv].uv.x, l[duv].uv.y))
-            found = []
-    for f, sf, want in found:
-        if sf is None:
-            continue
-        for l in f.loops:
-            l[duv].uv = uv_on(sf, l.vert.co)
-    dbm.to_mesh(dst.data)
-    dbm.free()
-    sbm.free()
-
-
 def mirror_of(right, left_original):
-    """A mirror copy of `right` for the left side, with the texture taken from the left original
-    (the two sides have their own markings), which it replaces."""
+    """A mirror copy of `right` for the left side, which replaces the left original."""
     me = right.data.copy()
     me.transform(Matrix.Scale(-1, 4, (1, 0, 0)))
     me.flip_normals()
     ob = bpy.data.objects.new(left_original.name + "_m", me)
     for col in right.users_collection:
         col.objects.link(ob)
-    copy_uvs(ob, left_original, mirrored=True)
     bpy.data.objects.remove(left_original)
     return ob
 
@@ -453,52 +547,39 @@ def cut_down(ob, target, floor=8):
     bmesh.ops.dissolve_degenerate(bm, edges=bm.edges[:], dist=1e-5)
     bm.to_mesh(main.data)
     bm.free()
-    # smooth shading, with sharp edges kept sharp
+    # flat shading: each face one shade, the low-poly look
     for p in main.data.polygons:
-        p.use_smooth = True
-    try:
-        bpy.ops.object.shade_smooth_by_angle(angle=math.radians(40))
-    except Exception:
-        pass
+        p.use_smooth = False
     main.data.calc_loop_triangles()
     return main, len(main.data.loop_triangles)
 
 
-def make_skin_material():
-    """The 512 x 512 colour texture, made from the original 4096 x 4096 one."""
-    src_img = None
-    for im in bpy.data.images:
-        if im.name.startswith("BaseColor"):
-            src_img = im
-    if src_img is None:
-        raise SystemExit("no BaseColor image in the source file")
-    os.makedirs(OUT_DIR, exist_ok=True)
-    tmp = os.path.join(OUT_DIR, "_basecolor_full.png")
-    src_img.filepath_raw = tmp
-    src_img.file_format = "PNG"
-    src_img.save()
-    try:
-        from PIL import Image
-        Image.open(tmp).convert("RGB").resize((SKIN_SIZE, SKIN_SIZE), Image.LANCZOS).save(SKIN_PNG)
-    except ImportError:
-        img = bpy.data.images.load(tmp)
-        img.scale(SKIN_SIZE, SKIN_SIZE)
-        img.filepath_raw = SKIN_PNG
-        img.save()
-    os.remove(tmp)
-    img = bpy.data.images.load(SKIN_PNG, check_existing=True)
-    img.filepath = "//a10_skin_512.png"
-    m = bpy.data.materials.new("A10_Skin")
-    m.use_nodes = True
-    nt = m.node_tree
-    tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = img
-    tex.interpolation = "Closest"
-    bsdf = nt.nodes["Principled BSDF"]
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    bsdf.inputs["Roughness"].default_value = 0.6
-    m["game_texture"] = "a10_skin_512.png"
+def paint_material(name):
+    B.COLOURS[name] = PAINT[name]
+    m = B.mat(name)
+    m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.8
     return m
+
+
+def paint_islands(ob, pick):
+    """Gives each separate piece of ob the material pick(min corner, max corner) returns."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    isl = islands(bm)
+    mats = []
+    for group, mn, mx in isl:
+        m = pick(mn, mx)
+        if m not in mats:
+            mats.append(m)
+    ob.data.materials.clear()
+    for m in mats:
+        ob.data.materials.append(m)
+    for group, mn, mx in isl:
+        i = mats.index(pick(mn, mx))
+        for f in group:
+            f.material_index = i
+    bm.to_mesh(ob.data)
+    bm.free()
 
 
 def set_material(ob, m):
@@ -524,7 +605,7 @@ def main():
     c_misc = coll("Hinges and lights")
 
     src, dz = load_source()
-    skin = make_skin_material()
+    olive, grey, dark, tyre = (paint_material(n) for n in ("LP Olive", "LP Grey", "LP Dark", "LP Tyre"))
     glass = B.mat("Glass")
 
     parts, hp, (gun_x, gun_z) = split_airframe(src["A-10-airframe"], c_plane)
@@ -543,13 +624,6 @@ def main():
     bm.free()
     cmn, cmx = bbox(parts["A10_Canopy"])
 
-    # the cockpit tub (seen through the canopy from outside) goes with the body
-    ck = src["A-10-cockpit"]
-    ck.name = "A10_Cockpit"
-    ck.users_collection[0].objects.unlink(ck)
-    c_plane.objects.link(ck)
-    drop_tiny(ck, 0.3)
-    parts["A10_Cockpit"] = ck
     gear = src["A-10-landingOn"]
     gear.name = "A10_Gear"
     gear.users_collection[0].objects.unlink(gear)
@@ -559,17 +633,71 @@ def main():
     parts["A10_Gear"] = gear
 
     drop_tiny(parts["A10_Pylons"], 0.3)
+    # the low-poly look has no room for small bits (aerials, lights, actuators, vortex vanes):
+    # cut down to a few faces they turn into slivers
+    drop_tiny(parts["A10_Wing"], 0.6)
+    drop_tiny(parts["A10_Body"], 0.5)
     drop_tiny(parts["A10_Gun"], 0.12)
+    # plain colours, as in the reference pictures
+    def engine(mn, mx):
+        # the engines and their pylons: beside the back of the fuselage, above the wing
+        c = (mn + mx) / 2
+        return 0.3 < abs(c.x) < 2.3 and -4.3 < c.y < -0.6 and mn.z > 0.3
     for name, ob in parts.items():
-        set_material(ob, glass if name in ("A10_Canopy", "A10_Glass") else skin)
+        if name in ("A10_Canopy", "A10_Glass"):
+            set_material(ob, glass)
+        elif name == "A10_Gun":
+            set_material(ob, dark)
+        elif name in ("A10_Rudder_L", "A10_Rudder_R", "A10_Pylons", "A10_Gear"):
+            set_material(ob, grey)
+        elif name == "A10_Body":
+            # the fins are grey, like the engines
+            paint_islands(ob, lambda mn, mx: grey if abs((mn.x + mx.x) / 2) > 2.5 or engine(mn, mx) else olive)
+        elif name == "A10_Wing":
+            paint_islands(ob, lambda mn, mx: grey if engine(mn, mx) else olive)
+        else:
+            set_material(ob, olive)
+
+    # the round parts (fuselage, engines, gear pods) become plain 8-sided tubes that follow the
+    # original's outside; cutting a round shape down to a few faces crumples it
+    tube_mats = [olive, grey, dark]
+
+    def is_fuselage(mn, mx):
+        return mx.y - mn.y > 12 and abs(mn.x + mx.x) < 0.1
+
+    def is_nacelle(mn, mx):
+        return engine(mn, mx) and mx.y - mn.y > 3.0 and mx.x - mn.x > 1.2
+
+    def is_pod(mn, mx):
+        return 2.0 < abs(mn.x + mx.x) / 2 < 3.0 and mx.y - mn.y > 3.5 and mx.z < 0.5
+    tubes = {"A10_Body": take_tubes(parts["A10_Body"], [(is_fuselage, 8, 1.1, 0, 0)], tube_mats),
+             "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 8, 1.6, 1, 2), (is_pod, 8, 1.4, 0, 0)],
+                                    tube_mats)}
+    # the fuselage's top under the canopy is the dark cockpit, seen through the glass
+    fus = tubes["A10_Body"][0]
+    for p in fus.data.polygons:
+        if cmn.y < p.center.y < cmx.y - 0.2 and p.normal.z > 0.7 and abs(p.center.x) < 0.5:
+            p.material_index = 2
 
     total = 0
+    # the gun, the canopy bubble and the windscreen are simple round shapes: one tube each
+    shaped = {"A10_Gun": (5, 8, False), "A10_Canopy": (9, 6, True), "A10_Glass": (4, 6, True)}
+    for name, (n_st, sides, half) in shaped.items():
+        parts[name], n = tube_object(parts[name], n_st, sides, half)
+        total += n
+        print("%-14s %5d triangles (tube)" % (name, n))
     for name in sorted(parts):
+        if name in shaped:
+            continue
         parts[name], n = cut_down(parts[name], BUDGET[name], FLOOR.get(name, 8))
         total += n
         print("%-14s %5d triangles" % (name, n))
+    for name, (t, n) in tubes.items():
+        join_into(parts[name], t)
+        total += n
+        print("%-14s %5d triangles (tubes)" % (name, n))
     # the plain tyres join the gear after its cut-down
-    set_material(tyres, skin)
+    set_material(tyres, tyre)
     tyres.users_collection[0].objects.unlink(tyres)
     c_plane.objects.link(tyres)
     for o in bpy.context.view_layer.objects:
@@ -581,14 +709,6 @@ def main():
     total += n_tyres
     print("%-14s %5d triangles (plain tyres)" % ("A10_Gear", n_tyres))
 
-    # the cockpit tub is drawn with the body
-    tub = parts.pop("A10_Cockpit")
-    for o in bpy.context.view_layer.objects:
-        o.select_set(False)
-    tub.select_set(True)
-    parts["A10_Body"].select_set(True)
-    bpy.context.view_layer.objects.active = parts["A10_Body"]
-    bpy.ops.object.join()
     print("plane total %d triangles" % total)
 
     # remove what is left of the original
@@ -644,8 +764,7 @@ def main():
 
     # remove data the game file doesn't need (the 4096 textures, the original meshes)
     for im in list(bpy.data.images):
-        if im.users == 0 or im.name.startswith(("BaseColor", "Normal", "Metallic", "Roughness")):
-            bpy.data.images.remove(im)
+        bpy.data.images.remove(im)
     bpy.ops.outliner.orphans_purge(do_recursive=True)
 
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND, compress=True, relative_remap=True)

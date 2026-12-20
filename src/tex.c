@@ -318,7 +318,16 @@ static void load_bin(R3DTex *t, const char *name)
     for (size_t i = got; i < n; i++) t->pix[i] = PX16(196, 200, 204);
 }
 
-static void make_a10_skin(R3DTex *t) { load_bin(t, "tex/a10_skin.bin"); }
+/* the A-10's paint, made the first time a textured part asks for it (today's low-poly A-10 has
+ * plain colours only, so it is never made and its 512 KB stay free) */
+R3DTex *tex_a10_skin(void)
+{
+    if (!TEX[T_A10_SKIN]) {
+        TEX[T_A10_SKIN] = tex_new(9, 9);
+        if (TEX[T_A10_SKIN]) load_bin(TEX[T_A10_SKIN], "tex/a10_skin.bin");
+    }
+    return TEX[T_A10_SKIN];
+}
 
 void tex_init(void)
 {
@@ -330,7 +339,6 @@ void tex_init(void)
         {T_TREE_ROUND, 5, 5, make_round}, {T_CLOUD, 6, 5, make_cloud}, {T_WINDOWS, 5, 3, make_windows},
         {T_PANEL, 5, 5, make_panel}, {T_SEAT, 4, 4, make_seat}, {T_CARPET, 4, 4, make_carpet},
         {T_CABIN_WALL, 4, 4, make_cabin_wall}, {T_CABIN_WIN, 4, 4, make_cabin_win}, {T_HOUSES, 6, 6, make_houses}, {T_FIELDS, 6, 6, make_fields},
-        {T_A10_SKIN, 9, 9, make_a10_skin},
     };
     for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
         if (TEX[L[i].id]) continue;

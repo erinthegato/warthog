@@ -1114,7 +1114,7 @@ static void help_draw(void)
         "Left stick: walk   Right stick: look   R: run   Circle: jump   X: climb back in",
         "CREDITS",
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
-        "License: CC BY-NC-SA 4.0, cut down for the Vita. Warthog is free and not for sale.",
+        "License: CC BY-NC-SA 4.0, remade low-poly for the Vita. Warthog is free and not for sale.",
         };
     for (unsigned i = 0; i < sizeof lines / sizeof lines[0]; i++) {
         int head = !strchr(lines[i], ':') && lines[i][0] && lines[i][1] && lines[i][0] >= 'A' && lines[i][0] <= 'Z' && lines[i][1] >= 'A' && lines[i][1] <= 'Z';

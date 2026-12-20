@@ -13,6 +13,6 @@ The A-10 is in Blender: see [models/README.md](models/README.md) for how to open
 
 - A-10 model: ["A-10 Thunderbolt II - Free"](https://skfb.ly/oLXBn) by bohmerang, licensed under
   [CC Attribution-NonCommercial-ShareAlike 4.0](http://creativecommons.org/licenses/by-nc-sa/4.0/).
-  Cut down for the PS Vita (fewer triangles, smaller texture, split into moving parts).
+  Remade for the PS Vita in a flat, low-poly style from its shapes (plain colours, split into moving parts).
   See [models/a10/LICENSE.md](models/a10/LICENSE.md) for what was changed and which files it covers.
   Because of that license, Warthog must not be sold.

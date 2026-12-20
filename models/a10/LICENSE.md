@@ -10,13 +10,16 @@ http://creativecommons.org/licenses/by-nc-sa/4.0/
 
 ## What was changed
 
-The original was cut down to run on the PS Vita:
+The original was remade in a flat, low-poly style to run on the PS Vita, by
+`tools/blender/convert_bohmerang_a10.py`:
 
-- 47,944 triangles were cut to about 3,900 (the plane with its gear down), by
-  `tools/blender/convert_bohmerang_a10.py`. Small detail pieces were left out, the wheels were
-  replaced with plain 12-sided ones, and the left side was made a mirror copy of the cut-down right side.
-- The 4096 x 4096 paint texture was shrunk to 512 x 512 (`a10_skin_512.png`). The normal, metal and
-  roughness maps are not used.
+- 47,944 triangles were cut to about 2,700 (the plane with its gear down). The fuselage, engines,
+  gear pods, gun and canopy were rebuilt as plain 8-sided (or 6-sided) tubes that follow the
+  original's outline slice by slice; the other parts were cut down. Small detail pieces and the
+  cockpit interior were left out, the wheels were replaced with plain 8-sided ones, and the left
+  side was made a mirror copy of the cut-down right side.
+- The paint texture and its normal, metal and roughness maps are not used: the plane has plain
+  olive, grey and dark colours instead.
 - The plane was split into its moving parts (flaps, ailerons, elevators, rudders, canopy, gun, gear),
   and the hardpoint points, hinges and lights were added.
 - The weapons hung on the pylons are our own (made by `tools/blender/build_a10.py`), not part of
@@ -27,9 +30,8 @@ The original was cut down to run on the PS Vita:
 These files are adapted from bohmerang's model, so they are shared under the same license,
 CC BY-NC-SA 4.0:
 
-- `models/a10/a10.blend` and `models/a10/a10_skin_512.png`
+- `models/a10/a10.blend`
 - the A-10 parts in `src/a10_data.c` (made from `a10.blend` by `tools/blender/export_a10.py`)
-- `tex/a10_skin.bin` (the paint, as the game loads it)
 - the preview pictures of the plane in `models/previews/`
 
 That means: give credit as above, **don't use them to make money** (nothing that uses this model may be
