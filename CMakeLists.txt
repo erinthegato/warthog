@@ -76,14 +76,24 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
   FILE snd/airfield.ogg snd/airfield.ogg
+  FILE snd/apu.ogg snd/apu.ogg
+  FILE snd/canopy.ogg snd/canopy.ogg
+  FILE snd/click_button.ogg snd/click_button.ogg
+  FILE snd/click_knob.ogg snd/click_knob.ogg
+  FILE snd/click_toggle.ogg snd/click_toggle.ogg
+  FILE snd/eng_start.ogg snd/eng_start.ogg
+  FILE snd/eng_stop.ogg snd/eng_stop.ogg
+  FILE snd/engine.ogg snd/engine.ogg
+  FILE snd/engine_ext.ogg snd/engine_ext.ogg
+  FILE snd/caution.ogg snd/caution.ogg
+  FILE snd/v_stall.ogg snd/v_stall.ogg
+  FILE snd/v_pull_up.ogg snd/v_pull_up.ogg
+  FILE snd/v_low_fuel.ogg snd/v_low_fuel.ogg
+  FILE snd/v_engine_out.ogg snd/v_engine_out.ogg
+  FILE snd/flaps.ogg snd/flaps.ogg
   FILE snd/ap_off.ogg snd/ap_off.ogg
   FILE snd/cabin.ogg snd/cabin.ogg
-  FILE snd/cash.ogg snd/cash.ogg
-  FILE snd/click.ogg snd/click.ogg
   FILE snd/crash.ogg snd/crash.ogg
-  FILE snd/eng_jet.ogg snd/eng_jet.ogg
-  FILE snd/eng_piston.ogg snd/eng_piston.ogg
-  FILE snd/eng_turboprop.ogg snd/eng_turboprop.ogg
   FILE snd/footstep.ogg snd/footstep.ogg
   FILE snd/gear.ogg snd/gear.ogg
   FILE snd/music_title.ogg snd/music_title.ogg

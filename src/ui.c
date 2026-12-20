@@ -533,7 +533,7 @@ static int move_cursor(const Input *in, int cur, int n)
     }
     if (cur < 0) cur = n - 1;
     if (cur >= n) cur = 0;
-    if (cur != before) audio_play(SND_CLICK, 0.5f, 1.0f);
+    if (cur != before) audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f);
     return cur;
 }
 
@@ -1048,7 +1048,7 @@ static void setting_change(int i, int d)
     }
     #undef CYC
     audio_volumes(s->sound_vol / 10.0f, s->music_vol / 10.0f);
-    audio_play(SND_CLICK, 0.5f, 1.1f);
+    audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f);
 }
 
 #define SET_Y 74
