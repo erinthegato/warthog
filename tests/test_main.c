@@ -11,6 +11,7 @@
 #include "../src/game.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
+#include "../src/r3d.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw;
@@ -252,6 +253,24 @@ int main(int argc, char **argv)
         snprintf(nm, sizeof nm, "07_cam_%d_%s", c, game_cam_name(c));
         CHECK(G.cam == c, "CAM button should go to camera %d (is %d)", c, G.cam);
         snap(nm);
+    }
+    /* the weapons on the 11 hardpoints: taking them off should take them off the model */
+    {
+        int loaded = 0;
+        for (int i = 0; i < AC_STATIONS; i++) loaded += G.ac.stores[i] != 0;
+        CHECK(loaded == 10, "the starting loadout should fill 10 of the 11 hardpoints (has %d)", loaded);
+        G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT; run(0.5f);
+        snap("08_loadout");
+        int with = r3d_stat_tris;
+        unsigned char keep[AC_STATIONS];
+        memcpy(keep, G.ac.stores, sizeof keep);
+        memset(G.ac.stores, 0, sizeof G.ac.stores);
+        snap("08b_no_weapons");
+        int without = r3d_stat_tris;
+        printf("  triangles drawn: %d with weapons, %d without\n", with, without);
+        CHECK(without < with, "unloading the weapons should draw fewer triangles (%d, %d)", with, without);
+        memcpy(G.ac.stores, keep, sizeof keep);
+        G.cam = CAM_CINEMA; G.cam_shown = CAM_CINEMA;
     }
     press(BTN_SELECT);
     CHECK(G.cam == CAM_COCKPIT, "SELECT should go round to the cockpit");

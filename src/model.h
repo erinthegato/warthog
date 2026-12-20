@@ -17,6 +17,10 @@ typedef struct {
     float ail_hinge[2][3], flap_hinge[2][3], elev_hinge[3], rud_hinge[3], rud2_hinge[3];
     Mesh canopy;       /* the bubble canopy, hinged at the back (empty if the plane has none) */
     float canopy_hinge[3];
+    Mesh gun;          /* the GAU-8's barrels (empty on the simple far-away model) */
+    float gun_hinge[3];
+    Mesh pylons;       /* the 11 weapon pylons (on the simple model they are part of the wing) */
+    int has_stores;    /* 1 = weapons are drawn on the hardpoints */
     int nprops;
     float prop_pos[4][3];
     float prop_r;
@@ -30,6 +34,10 @@ typedef struct {
 } PlaneModel;
 
 const PlaneModel *model_plane(int type);
+/* the simple model, drawn when the plane is far from the camera */
+const PlaneModel *model_plane_far(int type);
+/* the mesh of a weapon or pod (STORE_* from a10_data.h), hanging from its (0,0,0) */
+const Mesh *model_store(int store);
 /* draw the plane; inside = 1 draws only what you see from the cockpit (wings, engines, props) */
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time);
 /* outside lights: navigation, beacon, strobes, landing light */

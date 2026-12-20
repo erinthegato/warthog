@@ -40,6 +40,7 @@ add_executable(${PROJECT_NAME}
   src/cockpit.c
   src/ui.c
   src/audio.c
+  src/a10_data.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)

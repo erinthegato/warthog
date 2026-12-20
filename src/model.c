@@ -5,8 +5,17 @@
 #include "model.h"
 #include "tex.h"
 #include "scene.h"
+#include "a10_data.h"
 
-static PlaneModel g_models[NUM_PLANES];
+static PlaneModel g_models[NUM_PLANES];   /* the detailed model, made in Blender (models/a10.blend) */
+static PlaneModel g_far[NUM_PLANES];      /* the simple model built from shapes in code, for far away */
+static Mesh g_stores[NUM_STORES];
+static int g_stores_built;
+
+/* beyond this distance from the camera the simple model is drawn (metres) */
+#define FAR_MODEL_DIST 140.0f
+
+typedef char a10_stations_match[(AC_STATIONS == A10_NUM_STATIONS) ? 1 : -1];
 
 static u32 shade_col(u32 c, float k)
 {
@@ -243,10 +252,57 @@ static void build_a10(PlaneModel *pm, const PlaneSpec *s)
     pm->nprops = 0;
 }
 
-static void build(PlaneModel *pm, int type)
+static void mesh_from_data(Mesh *m, const A10Mesh *d)
 {
-    const PlaneSpec *s = &PLANES[type];
-    tex_init();
+    for (int i = 0; i < d->nv; i++) {
+        const A10Vert *v = &d->v[i];
+        mesh_vert(m, v->p[0], v->p[1], v->p[2], v->n, 0, 0, RGB(v->c[0], v->c[1], v->c[2]));
+    }
+    for (int i = 0; i + 2 < d->ni; i += 3) mesh_tri(m, d->idx[i], d->idx[i + 1], d->idx[i + 2]);
+}
+
+static void copy3(float *o, const float *p) { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; }
+
+/* the detailed A-10 from src/a10_data.c (made by tools/blender/export_a10.py) */
+static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
+{
+    mesh_from_data(&pm->fus, &A10_PARTS[A10_BODY]);
+    mesh_from_data(&pm->wing, &A10_PARTS[A10_WING]);
+    mesh_from_data(&pm->pylons, &A10_PARTS[A10_PYLONS]);
+    mesh_from_data(&pm->gun, &A10_PARTS[A10_GUN]);
+    mesh_from_data(&pm->flap[0], &A10_PARTS[A10_FLAP_L]);
+    mesh_from_data(&pm->flap[1], &A10_PARTS[A10_FLAP_R]);
+    mesh_from_data(&pm->ail[0], &A10_PARTS[A10_AIL_L]);
+    mesh_from_data(&pm->ail[1], &A10_PARTS[A10_AIL_R]);
+    mesh_from_data(&pm->elev, &A10_PARTS[A10_ELEV]);
+    mesh_from_data(&pm->rud, &A10_PARTS[A10_RUD_L]);
+    mesh_from_data(&pm->rud2, &A10_PARTS[A10_RUD_R]);
+    mesh_init(&pm->canopy, NULL, R3D_HALF | R3D_TWO_SIDED);
+    mesh_from_data(&pm->canopy, &A10_PARTS[A10_CANOPY]);
+    mesh_from_data(&pm->gear, &A10_PARTS[A10_GEAR]);
+    copy3(pm->flap_hinge[0], A10_HINGES[A10_H_FLAP_L]);
+    copy3(pm->flap_hinge[1], A10_HINGES[A10_H_FLAP_R]);
+    copy3(pm->ail_hinge[0], A10_HINGES[A10_H_AIL_L]);
+    copy3(pm->ail_hinge[1], A10_HINGES[A10_H_AIL_R]);
+    copy3(pm->elev_hinge, A10_HINGES[A10_H_ELEV]);
+    copy3(pm->rud_hinge, A10_HINGES[A10_H_RUD_L]);
+    copy3(pm->rud2_hinge, A10_HINGES[A10_H_RUD_R]);
+    copy3(pm->canopy_hinge, A10_HINGES[A10_H_CANOPY]);
+    copy3(pm->gun_hinge, A10_HINGES[A10_H_GUN]);
+    copy3(pm->light_tip[0], A10_LIGHTS[A10_L_TIP_L]);
+    copy3(pm->light_tip[1], A10_LIGHTS[A10_L_TIP_R]);
+    copy3(pm->light_tail, A10_LIGHTS[A10_L_TAIL]);
+    copy3(pm->light_top, A10_LIGHTS[A10_L_TOP]);
+    copy3(pm->light_bottom, A10_LIGHTS[A10_L_BOTTOM]);
+    copy3(pm->light_land, A10_LIGHTS[A10_L_LANDING]);
+    pm->span = s->wing_area / s->chord;
+    pm->wing_y = -0.5f;
+    pm->nprops = 0;
+    pm->has_stores = 1;
+}
+
+static void init_meshes(PlaneModel *pm)
+{
     mesh_init(&pm->fus, NULL, 0);
     mesh_init(&pm->glass, TEX[T_WINDOWS], R3D_TEX);
     mesh_init(&pm->wing, NULL, 0);
@@ -258,10 +314,25 @@ static void build(PlaneModel *pm, int type)
     mesh_init(&pm->rud, NULL, 0);
     mesh_init(&pm->rud2, NULL, 0);
     mesh_init(&pm->canopy, NULL, 0);
+    mesh_init(&pm->gun, NULL, 0);
+    mesh_init(&pm->pylons, NULL, 0);
+}
+
+static void build(PlaneModel *pm, int type)
+{
+    const PlaneSpec *s = &PLANES[type];
+    tex_init();
+    init_meshes(pm);
     if (s->engines == ENG_REAR_PODS) {
-        build_a10(pm, s);
+        build_a10_blender(pm, s);
         build_cabin(pm, s);
         pm->built = 1;
+        /* and the simple one for far away */
+        PlaneModel *fm = &g_far[type];
+        init_meshes(fm);
+        build_a10(fm, s);
+        build_cabin(fm, s);
+        fm->built = 1;
         return;
     }
 
@@ -688,6 +759,43 @@ const PlaneModel *model_plane(int type)
     return &g_models[type];
 }
 
+const PlaneModel *model_plane_far(int type)
+{
+    const PlaneModel *pm = model_plane(type);
+    if (type < 0 || type >= NUM_PLANES) type = 0;
+    return g_far[type].built ? &g_far[type] : pm;
+}
+
+const Mesh *model_store(int store)
+{
+    if (store <= STORE_NONE || store >= NUM_STORES) return NULL;
+    if (!g_stores_built) {
+        for (int i = 1; i < NUM_STORES; i++) {
+            mesh_init(&g_stores[i], NULL, 0);
+            mesh_from_data(&g_stores[i], &A10_STORES[i].mesh);
+        }
+        g_stores_built = 1;
+    }
+    return &g_stores[store];
+}
+
+/* pylons and the weapons hanging on them (also seen from the cockpit, under the wings) */
+static void draw_stores(const PlaneModel *pm, const Aircraft *a, const Xform *xf)
+{
+    if (!pm->has_stores) return;
+    mesh_draw(&pm->pylons, xf);
+    for (int i = 0; i < A10_NUM_STATIONS; i++) {
+        const Mesh *m = model_store(a->stores[i]);
+        if (!m) continue;
+        const float *p = A10_STATIONS[i];
+        Xform t = *xf;
+        t.x = xf->x + xf->rot[0] * p[0] + xf->rot[3] * p[1] + xf->rot[6] * p[2];
+        t.y = xf->y + xf->rot[1] * p[0] + xf->rot[4] * p[1] + xf->rot[7] * p[2];
+        t.z = xf->z + xf->rot[2] * p[0] + xf->rot[5] * p[1] + xf->rot[8] * p[2];
+        mesh_draw(m, &t);
+    }
+}
+
 /* ---------------------------------------------------------------- drawing */
 
 void model_glow(double x, double y, double z, float size, int r, int g, int b)
@@ -711,8 +819,14 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
     const PlaneSpec *s = &PLANES[a->type];
     (void)time;
     if (!inside) {
+        const R3DCam *cam = r3d_camera();
+        double dx = xf->x - cam->x, dy = xf->y - cam->y, dz = xf->z - cam->z;
+        if (dx * dx + dy * dy + dz * dz > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) pm = model_plane_far(a->type);
+    }
+    if (!inside) {
         mesh_draw(&pm->fus, xf);
         mesh_draw(&pm->glass, xf);
+        if (pm->gun.nv) mesh_draw(&pm->gun, xf);
         Xform t;
         xf_local(&t, xf, pm->elev_hinge[0], pm->elev_hinge[1], pm->elev_hinge[2], 0, -a->elev * 0.35f);
         mesh_draw(&pm->elev, &t);
@@ -734,6 +848,7 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
         }
     }
     mesh_draw(&pm->wing, xf);
+    draw_stores(pm, a, xf);
     for (int side = 0; side < 2; side++) {
         Xform t;
         float sg = side ? 1.0f : -1.0f;
