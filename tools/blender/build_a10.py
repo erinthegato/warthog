@@ -132,6 +132,28 @@ class Part:
             pass
         return loops
 
+    def box_loft(self, rings, m, x=0.0, cap0=True, cap1=True, mat_fn=None, smooth=False):
+        """A boxy tube: each ring is a rectangle with its corners cut off (8 sides).
+        Ring: (y, zc, half_width, half_height, top_chamfer, bottom_chamfer).
+        mat_fn(ring_index, side_index): sides 0 right, 1-2-3 top, 4 left, 5-6-7 bottom."""
+        loops = []
+        for (y, zc, hw, hh, ct, cb) in rings:
+            lim = 0.95 * min(hw, hh)
+            ct, cb = min(ct, lim), min(cb, lim)
+            pts = [(hw, zc - hh + cb), (hw, zc + hh - ct), (hw - ct, zc + hh), (-hw + ct, zc + hh),
+                   (-hw, zc + hh - ct), (-hw, zc - hh + cb), (-hw + cb, zc - hh), (hw - cb, zc - hh)]
+            loops.append([self.vert((x + px, y, pz)) for px, pz in pts])
+        for i in range(len(loops) - 1):
+            a, b = loops[i], loops[i + 1]
+            for k in range(8):
+                k1 = (k + 1) % 8
+                self.face([a[k], a[k1], b[k1], b[k]], mat_fn(i, k) if mat_fn else m, smooth)
+        if cap0:
+            self.face(list(reversed(loops[0])), m)
+        if cap1:
+            self.face(loops[-1], m)
+        return loops
+
     def box(self, c, h, m):
         cx, cy, cz = c
         hx, hy, hz = h
@@ -210,8 +232,9 @@ def empty(name, loc, collection, size=0.15, kind="PLAIN_AXES", **props):
 
 # ---------------------------------------------------------------- airfoil wing panels
 # an airfoil outline: (chord fraction, height as a share of thickness) top then bottom
-AF_TOP = [(0.0, 0.0), (0.04, 0.55), (0.25, 1.0), (0.6, 0.7), (1.0, 0.05)]
-AF_BOT = [(1.0, -0.05), (0.6, -0.35), (0.25, -0.55), (0.04, -0.4)]
+# a blocky airfoil: a flat-faced front edge, flat top and bottom, a thin back edge
+AF_TOP = [(0.0, 0.3), (0.05, 0.85), (0.6, 0.85), (1.0, 0.08)]
+AF_BOT = [(1.0, -0.08), (0.6, -0.55), (0.05, -0.55), (0.0, -0.3)]
 
 
 def section(x, le_y, chord, z, t, c0=0.0, c1=1.0):
@@ -308,29 +331,28 @@ DEFAULT_LOADOUT = ["AIM9X2", "LAU68", "AGM65", "GBU12", "MK82", "", "MK82", "GBU
 
 def build_body(col):
     p = Part()
-    # fuselage: slab-sided like the real one, a round nose, tapering to the tail
+    # fuselage: a box with cut-off corners and flat sides, like the real one.
+    # (y, centre height, half width, half height, top corner cut, bottom corner cut)
     rings = [
-        (NOSE_Y + 0.02, -0.16, 0.10, 0.10, 2.0),
-        (NOSE_Y - 0.25, -0.13, 0.40, 0.38, 2.2),
-        (NOSE_Y - 0.85, -0.06, 0.62, 0.62, 2.4),
-        (NOSE_Y - 1.75, 0.00, 0.72, 0.76, 2.7),
-        (NOSE_Y - 2.8, 0.00, 0.77, 0.83, 3.0),
-        (NOSE_Y - 4.3, 0.00, 0.79, 0.86, 3.2),
-        (NOSE_Y - 5.8, 0.00, 0.80, 0.86, 3.2),
-        (0.8, 0.02, 0.80, 0.84, 3.2),
-        (-1.0, 0.05, 0.74, 0.78, 3.0),
-        (-2.8, 0.10, 0.62, 0.66, 2.8),
-        (-4.6, 0.18, 0.47, 0.50, 2.6),
-        (-6.2, 0.25, 0.33, 0.36, 2.4),
-        (-7.5, 0.30, 0.20, 0.22, 2.2),
-        (TAIL_Y, 0.32, 0.08, 0.10, 2.0),
+        (NOSE_Y + 0.02, -0.16, 0.20, 0.17, 0.08, 0.08),
+        (NOSE_Y - 0.30, -0.12, 0.48, 0.42, 0.22, 0.18),
+        (NOSE_Y - 0.90, -0.06, 0.64, 0.62, 0.26, 0.22),
+        (NOSE_Y - 1.75, -0.02, 0.73, 0.78, 0.26, 0.22),
+        (NOSE_Y - 2.8, -0.04, 0.77, 0.80, 0.26, 0.22),
+        (NOSE_Y - 4.3, -0.05, 0.79, 0.82, 0.26, 0.22),
+        (NOSE_Y - 5.8, 0.00, 0.80, 0.86, 0.26, 0.22),
+        (0.8, 0.02, 0.80, 0.84, 0.26, 0.22),
+        (-1.0, 0.05, 0.74, 0.78, 0.24, 0.20),
+        (-2.8, 0.10, 0.62, 0.66, 0.20, 0.18),
+        (-4.6, 0.18, 0.47, 0.50, 0.15, 0.14),
+        (-6.2, 0.25, 0.33, 0.36, 0.10, 0.10),
+        (-7.5, 0.30, 0.20, 0.22, 0.06, 0.06),
+        (TAIL_Y, 0.32, 0.08, 0.10, 0.02, 0.02),
     ]
-    sides = 12
 
     def body_mat(i, k):
-        # faces 6..11 are the lower half (angles past 180 degrees)
-        return "Belly" if 7 <= k <= 10 else "Body"
-    p.loft(rings, sides, "Body", mat_fn=body_mat)
+        return "Belly" if k in (5, 6, 7) else "Body"
+    p.box_loft(rings, "Body", mat_fn=body_mat)
 
     # anti-glare panel on top of the nose in front of the windscreen
     p.prism([(-0.30, NOSE_Y - 1.95, 0.70), (0.30, NOSE_Y - 1.95, 0.70), (0.22, NOSE_Y - 0.95, 0.55), (-0.22, NOSE_Y - 0.95, 0.55)],
@@ -341,19 +363,19 @@ def build_body(col):
     p.poly([(-0.30, ws_y0 - 0.34, 1.16), (0.30, ws_y0 - 0.34, 1.16), (0.32, ws_y0 - 0.42, 1.18), (-0.32, ws_y0 - 0.42, 1.18)], "Dark")
     # frame bow behind the pilot's head and the hump behind the canopy
     p.prism([(-0.56, 3.72, 0.66), (0.56, 3.72, 0.66), (0.46, 3.72, 1.22), (-0.46, 3.72, 1.22)], (0, -0.14, 0), "Dark")
-    p.loft([(3.7, 0.80, 0.44, 0.36, 2.4), (3.1, 0.84, 0.44, 0.34, 2.4), (1.0, 0.82, 0.38, 0.30, 2.4),
-            (-1.4, 0.76, 0.26, 0.20, 2.2), (-2.3, 0.70, 0.10, 0.08, 2.0)], 10, "Body")
+    p.box_loft([(3.7, 0.80, 0.44, 0.36, 0.16, 0.05), (3.1, 0.84, 0.44, 0.34, 0.16, 0.05), (1.0, 0.82, 0.38, 0.30, 0.14, 0.05),
+                (-1.4, 0.76, 0.26, 0.20, 0.09, 0.04), (-2.3, 0.70, 0.10, 0.08, 0.03, 0.02)], "Body")
     # gun housing under the nose (the gun drum sits in the body; this is the fairing round the barrels)
-    p.loft([(NOSE_Y + 0.05, -0.30, 0.17, 0.16, 2.0), (NOSE_Y - 0.6, -0.36, 0.22, 0.2, 2.0),
-            (NOSE_Y - 1.4, -0.5, 0.22, 0.24, 2.0)], 8, "Body", x=-0.06)
+    p.box_loft([(NOSE_Y + 0.05, -0.30, 0.17, 0.16, 0.06, 0.06), (NOSE_Y - 0.6, -0.36, 0.22, 0.2, 0.07, 0.07),
+                (NOSE_Y - 1.4, -0.5, 0.22, 0.24, 0.07, 0.07)], "Body", x=-0.06)
     # nose gear doors (a dark strip, off to the right like the real nose wheel)
     p.prism([(0.2, 6.0, -0.84), (0.46, 6.0, -0.80), (0.46, 4.8, -0.84), (0.2, 4.8, -0.86)], (0, 0, -0.03), "Dark")
 
     # main wheel pods under the centre wing
     for sg in (-1, 1):
         x = sg * 2.25
-        p.loft([(3.25, -0.62, 0.10, 0.08, 2.0), (2.75, -0.68, 0.34, 0.32, 2.2), (1.4, -0.74, 0.40, 0.40, 2.4),
-                (0.2, -0.70, 0.38, 0.36, 2.4), (-0.95, -0.60, 0.20, 0.16, 2.0)], 8, "Body", x=x)
+        p.box_loft([(3.25, -0.62, 0.12, 0.08, 0.03, 0.03), (2.75, -0.68, 0.34, 0.32, 0.10, 0.10), (1.4, -0.74, 0.40, 0.40, 0.12, 0.12),
+                    (0.2, -0.70, 0.38, 0.36, 0.11, 0.11), (-0.95, -0.60, 0.20, 0.16, 0.05, 0.05)], "Body", x=x)
         p.prism([(x - 0.22, 1.9, -1.08), (x + 0.22, 1.9, -1.08), (x + 0.22, 0.55, -1.08), (x - 0.22, 0.55, -1.08)],
                 (0, 0, -0.02), "Dark")
 
@@ -370,8 +392,8 @@ def build_body(col):
         p.loft([(-4.95, ez, 0.42, 0.42, 2.0), (-4.85, ez, 0.34, 0.34, 2.0)], 10, "Exhaust", x=ex, cap0=False, cap1=False)
         p.disc_y((ex, -4.85, ez), 0.34, 10, "Black", facing=-1)
         # pylon from the body to the engine
-        p.prism([(sg * 0.35, -1.7, 0.62), (sg * 0.35, -3.9, 0.55), (sg * 1.05, -3.6, 0.72), (sg * 1.05, -2.0, 0.76)],
-                (0, 0, 0.16), "Body")
+        px = sg * 0.62 - 0.12
+        p.prism([(px, -1.45, 0.60), (px, -1.85, 1.02), (px, -3.75, 1.02), (px, -4.2, 0.52)], (0.24, 0, 0), "Body")
 
     # horizontal tail (fixed front part) and the two fins
     hz, hle, hc, hs = 0.35, -5.95, 1.95, 2.95
@@ -383,7 +405,7 @@ def build_body(col):
     for sg in (-1, 1):
         x = sg * hs
         # fin: a thick slab with a rounded top, front 64% fixed (the rudder is its own part)
-        outline = [(x, -5.72, fin_lo), (x, -6.0, fin_hi - 0.15), (x, -6.25, fin_hi), (x, -6.75, fin_hi), (x, -6.88, fin_hi - 0.06),
+        outline = [(x, -5.72, fin_lo), (x, -6.02, fin_hi), (x, -6.88, fin_hi),
                    (x, -6.88, fin_lo + 0.02), (x, -6.6, fin_lo - 0.12)]
         p.prism([(o[0] - 0.07, o[1], o[2]) for o in outline], (0.14, 0, 0), "Body")
         # a dark stripe near the top of each fin (generic marking)
@@ -466,7 +488,7 @@ def build_surfaces(col):
     for sg, side in ((-1, "L"), (1, "R")):
         x = sg * hs
         p = Part()
-        outline = [(x, -6.9, fin_lo + 0.02), (x, -6.9, fin_hi - 0.08), (x, -7.55, fin_hi - 0.2), (x, -7.62, fin_lo + 0.12)]
+        outline = [(x, -6.9, fin_lo + 0.02), (x, -6.9, fin_hi), (x, -7.55, fin_hi), (x, -7.62, fin_lo + 0.12)]
         p.prism([(o[0] - 0.05, o[1], o[2]) for o in outline], (0.10, 0, 0), "Body")
         obs.append(p.to_object("A10_Rudder_" + side, col))
         hinges["Rudder_" + side] = (x, -6.9, (fin_lo + fin_hi) / 2)
