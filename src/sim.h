@@ -23,6 +23,7 @@ enum { AP_HDG, AP_NAV };
 /* off, spinning up, running (APU and engines) */
 enum { SYS_OFF, SYS_STARTING, SYS_RUN };
 #define FLAP_STEPS 2
+#define AC_STATIONS 11           /* weapon hardpoints */
 #define ENG_IDLE_N 0.6f
 
 typedef struct {
@@ -77,6 +78,9 @@ typedef struct {
     int touchdown;
     float touchdown_vs;
     int fuel_out;            /* set once when the tanks run dry */
+    /* what hangs on each of the 11 hardpoints (STORE_* from a10_data.h, 0 = nothing).
+     * Station 1 is the left wing tip, 6 the middle of the body, 11 the right wing tip. */
+    unsigned char stores[AC_STATIONS];
 } Aircraft;
 
 /* park the plane on the ground at x, z facing heading hdg, engines running */

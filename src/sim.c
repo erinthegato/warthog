@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "sim.h"
+#include "a10_data.h"
 #include "world.h"
 #include "scene.h"
 #include "r3d.h"
@@ -81,6 +82,7 @@ void ac_init(Aircraft *a, int type, double x, double z, float hdg)
     a->ap_spd = ac_default_ap_spd(type);
     a->ap_hdg = hdg;
     a->ap_mode = AP_HDG;
+    memcpy(a->stores, A10_DEFAULT_LOADOUT, sizeof a->stores);
     ac_place(a, x, z, hdg);
 }
 
