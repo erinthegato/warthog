@@ -254,10 +254,12 @@ void ac_eye(int type, float *eye)
 {
     const PlaneSpec *s = &PLANES[type];
     if (s->engines == ENG_REAR_PODS) {
-        /* the A-10 pilot sits high, in the middle, under the bubble canopy */
+        /* the A-10 pilot sits high, in the middle, under the bubble canopy
+         * (the seat in bohmerang's model: its back at 5.15 m in front of the middle, the canopy
+         * from 1.73 to 2.41 m up) */
         eye[0] = 0;
-        eye[1] = 0.98f;
-        eye[2] = s->length * 0.5f - 3.35f;
+        eye[1] = 2.08f;
+        eye[2] = s->length * 0.5f - 2.63f;
         return;
     }
     int jet = s->power == 0;

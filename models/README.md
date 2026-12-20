@@ -1,18 +1,21 @@
 # The A-10 model
 
-`a10.blend` is the A-10 the game draws, with its 11 weapon pylons (hardpoints) and the starter weapons.
+`a10/a10.blend` is the A-10 the game draws, with its 11 weapon pylons (hardpoints) and the starter weapons.
+It is based on "A-10 Thunderbolt II - Free" by bohmerang (https://skfb.ly/oLXBn), CC BY-NC-SA 4.0,
+cut down for the PS Vita: see [a10/LICENSE.md](a10/LICENSE.md).
 Open it in Blender (version 4.2 or newer) to look at it or change it.
 
 ![front](previews/a10_front_quarter.jpg)
 ![weapons underneath](previews/a10_underside_weapons.jpg)
+![from above](previews/a10_top.jpg)
 ![the weapon set](previews/weapons.jpg)
 
 ## What is in the file
 
 - **A10** collection: the plane, in parts that move on their own in the game:
-  `A10_Body`, `A10_Wing`, `A10_Pylons`, `A10_Gun` (the GAU-8's 7 barrels), `A10_Flap_L/R`,
-  `A10_Aileron_L/R`, `A10_Elevator`, `A10_Rudder_L/R`, `A10_Canopy`, `A10_Gear`.
-  Keep these names: the exporter looks for them.
+  `A10_Body` (with the cockpit inside), `A10_Wing` (with the engines), `A10_Pylons`, `A10_Gun`,
+  `A10_Flap_L/R`, `A10_Aileron_L/R`, `A10_Elevator`, `A10_Rudder_L/R`, `A10_Canopy` (the part that opens),
+  `A10_Glass` (the windscreen), `A10_Gear`. Keep these names: the exporter looks for them.
 - **Hardpoints**: `HP_01` to `HP_11`, the arrows under each pylon where a weapon hangs.
   Station 1 is the left wing tip, 6 is under the middle of the body, 11 is the right wing tip.
   Each has a `store` property (in the Object properties, Custom Properties) that says what hangs there
@@ -23,24 +26,32 @@ Open it in Blender (version 4.2 or newer) to look at it or change it.
 - **Hinges and lights**: the points the moving parts turn about, and where the outside lights are.
 
 Blender's axes here: X is right, Y is forward (the nose), Z is up. One unit is one metre.
-Colours come from the materials, so give new faces one of the existing materials (or a new material
-with a plain colour). Smooth faces are drawn smooth in the game, flat faces are drawn flat.
+
+The plane is painted with `a10/a10_skin_512.png` (material `A10_Skin`). The weapons and the glass use
+plain colours from their materials. Smooth faces are drawn smooth in the game, flat faces flat.
 
 ## Putting your changes in the game
 
 After you save the .blend, run this from the repository folder:
 
-    blender --background models/a10.blend --python tools/blender/export_a10.py
+    blender --background models/a10/a10.blend --python tools/blender/export_a10.py
 
-It writes `src/a10_data.c` and `src/a10_data.h` and prints how many triangles each part has.
-Keep the whole plane near 2,500 triangles so it runs well on the Vita.
+It writes `src/a10_data.c`, `src/a10_data.h` and the paint the game loads, `tex/a10_skin.bin`,
+and prints how many triangles each part has. Keep the whole plane near 4,000 triangles so it runs
+well on the Vita.
 
 To render the preview pictures again:
 
-    blender --background models/a10.blend --python tools/blender/render_previews.py
+    blender --background models/a10/a10.blend --python tools/blender/render_previews.py
 
-`tools/blender/build_a10.py` is the script that made the model from scratch. Running it again
-overwrites `a10.blend`, so only use it if you want to start over.
+## Making it again from bohmerang's original
 
-(If you don't have Blender, `pip install bpy` gives you Blender as a Python module, and
-`python tools/blender/export_a10.py` works the same.)
+`tools/blender/convert_bohmerang_a10.py` made `a10/a10.blend` from the original `A-10.blend`
+(not in this repository: download it from the link above and put it at `models/a10/source/A-10.blend`).
+It cuts the triangles down part by part, shrinks the texture, splits off the moving parts and adds the
+hardpoints and weapons. Running it again overwrites `a10/a10.blend`.
+
+`tools/blender/build_a10.py` made the first, all-made-by-script A-10; the converter still uses its weapons.
+
+(If you don't have Blender, `pip install bpy` gives you Blender as a Python module, and the scripts
+work the same with `python tools/blender/<script>.py`.)

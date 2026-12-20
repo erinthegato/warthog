@@ -76,6 +76,7 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE tex/a10_skin.bin tex/a10_skin.bin
   FILE snd/airfield.ogg snd/airfield.ogg
   FILE snd/apu.ogg snd/apu.ogg
   FILE snd/canopy.ogg snd/canopy.ogg

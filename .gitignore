@@ -3,3 +3,6 @@ tests/warthog_test
 shots/
 *.ppm
 *.blend1
+models/a10/source/
+models/a10_scripted.blend
+__pycache__/

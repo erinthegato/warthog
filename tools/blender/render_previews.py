@@ -1,6 +1,6 @@
-"""render_previews.py - renders a few pictures of models/a10.blend into models/previews/.
+"""render_previews.py - renders a few pictures of models/a10/a10.blend into models/previews/.
 
-    blender --background models/a10.blend --python tools/blender/render_previews.py
+    blender --background models/a10/a10.blend --python tools/blender/render_previews.py
 (or with the "bpy" Python module:  python tools/blender/render_previews.py)
 """
 import math
@@ -22,7 +22,7 @@ def look_at(cam, target):
 
 def main():
     if not bpy.data.filepath:
-        bpy.ops.wm.open_mainfile(filepath=os.path.join(REPO, "models", "a10.blend"))
+        bpy.ops.wm.open_mainfile(filepath=os.path.join(REPO, "models", "a10", "a10.blend"))
     scene = bpy.context.scene
     os.makedirs(OUT, exist_ok=True)
 

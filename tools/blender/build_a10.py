@@ -1,12 +1,12 @@
-"""build_a10.py - builds the A-10 model, its 11 hardpoints and the starter weapons in Blender,
-then saves models/a10.blend.
+"""build_a10.py - the first, all-made-by-script A-10 with its 11 hardpoints and the starter weapons.
+Run on its own it saves models/a10_scripted.blend (not used by the game any more).
+
+The game's A-10 now comes from bohmerang's model (see models/a10/LICENSE.md and
+convert_bohmerang_a10.py). That script still uses this one's weapons, materials and helpers.
 
 Run it from the repository folder:
     blender --background --python tools/blender/build_a10.py
 (or with the "bpy" Python module:  python tools/blender/build_a10.py)
-
-This makes the .blend from scratch and overwrites it. If you have changed models/a10.blend by hand
-in Blender, don't run this: just run export_a10.py to put your changes in the game.
 
 Blender space here: X = right, Y = forward (nose points to +Y), Z = up, metres.
 Everything is low-poly and coloured by materials, because the game draws it on a PS Vita
@@ -21,7 +21,7 @@ import bmesh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-OUT_BLEND = os.path.join(REPO, "models", "a10.blend")
+OUT_BLEND = os.path.join(REPO, "models", "a10_scripted.blend")  # the old all-made-by-script A-10
 
 # ---------------------------------------------------------------- colours (sRGB 0-255)
 COLOURS = {

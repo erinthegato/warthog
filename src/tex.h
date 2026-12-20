@@ -27,6 +27,7 @@ enum {
     T_CABIN_WIN,   /* cabin wall with a see-through window in the middle */
     T_HOUSES,      /* town blocks seen from above */
     T_FIELDS,      /* farm fields seen from above */
+    T_A10_SKIN,    /* the A-10's paint, loaded from tex/a10_skin.bin */
     T_COUNT
 };
 

@@ -1112,12 +1112,15 @@ static void help_draw(void)
         "Landing: gear down, flaps DN, about 130 knots, nose slightly up, then hold X to brake.",
         "WALKING  (tap WALK when stopped)",
         "Left stick: walk   Right stick: look   R: run   Circle: jump   X: climb back in",
+        "CREDITS",
+        "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
+        "License: CC BY-NC-SA 4.0, cut down for the Vita. Warthog is free and not for sale.",
         };
     for (unsigned i = 0; i < sizeof lines / sizeof lines[0]; i++) {
         int head = !strchr(lines[i], ':') && lines[i][0] && lines[i][1] && lines[i][0] >= 'A' && lines[i][0] <= 'Z' && lines[i][1] >= 'A' && lines[i][1] <= 'Z';
         float size = head ? 18 : 15, w = gfx_text_width(size, lines[i]), room = SCREEN_W - 48 - 50;
         if (w > room) size *= room / w; /* shrink a long line so it fits */
-        gfx_text(48, 62 + i * 28, size, head ? C_ACC : C_TEXT, lines[i]);
+        gfx_text(48, 56 + i * 25, size, head ? C_ACC : C_TEXT, lines[i]);
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "O: back");
 }

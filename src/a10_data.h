@@ -1,15 +1,17 @@
-/* a10_data.h - the A-10 model, made by tools/blender/export_a10.py from models/a10.blend.
+/* a10_data.h - the A-10 model, made by tools/blender/export_a10.py from models/a10/a10.blend.
  * Do not edit by hand: change the .blend in Blender and run the exporter again. */
 #ifndef A10_DATA_H
 #define A10_DATA_H
 
 #include <stdint.h>
 
-/* one corner: position and normal in plane space (x right, y up, z forward, metres), colour */
-typedef struct { float p[3], n[3]; uint8_t c[3]; } A10Vert;
-typedef struct { const A10Vert *v; int nv; const uint16_t *idx; int ni; } A10Mesh;
+/* one corner: position and normal in plane space (x right, y up, z forward, metres),
+ * place in the paint texture (0..1 across, 0..1 down) and colour */
+typedef struct { float p[3], n[3], t[2]; uint8_t c[3]; } A10Vert;
+/* textured = 1: drawn with the plane's paint, tex/a10_skin.bin */
+typedef struct { const A10Vert *v; int nv; const uint16_t *idx; int ni; int textured; } A10Mesh;
 
-enum { A10_BODY, A10_WING, A10_PYLONS, A10_GUN, A10_FLAP_L, A10_FLAP_R, A10_AIL_L, A10_AIL_R, A10_ELEV, A10_RUD_L, A10_RUD_R, A10_CANOPY, A10_GEAR, A10_NUM_PARTS };
+enum { A10_BODY, A10_WING, A10_PYLONS, A10_GUN, A10_FLAP_L, A10_FLAP_R, A10_AIL_L, A10_AIL_R, A10_ELEV, A10_RUD_L, A10_RUD_R, A10_CANOPY, A10_GEAR, A10_GLASS, A10_NUM_PARTS };
 extern const A10Mesh A10_PARTS[A10_NUM_PARTS];
 
 /* points that moving parts turn about */

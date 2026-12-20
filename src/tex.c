@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tex.h"
+#include "platform.h"
 #include "noise.h"
 
 R3DTex *TEX[T_COUNT];
@@ -297,6 +298,28 @@ static void make_fields(R3DTex *t)
         }
 }
 
+/* a picture made by tools/blender/export_a10.py: 2 bytes a pixel (little-endian px16), top row first.
+ * When the file is missing the plane is plain light grey. */
+static void load_bin(R3DTex *t, const char *name)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s%s", plat_asset_dir(), name);
+    FILE *f = fopen(p, "rb");
+    size_t n = (size_t)t->w * t->h, got = 0;
+    if (f) {
+        unsigned char *b = (unsigned char *)t->pix;
+        got = fread(b, 2, n, f);
+        fclose(f);
+        /* the file is little-endian, like the Vita and PCs; fix it up anywhere else */
+        const unsigned one = 1;
+        if (!*(const unsigned char *)&one)
+            for (size_t i = 0; i < got; i++) t->pix[i] = (px16)(b[2 * i] | (b[2 * i + 1] << 8));
+    }
+    for (size_t i = got; i < n; i++) t->pix[i] = PX16(196, 200, 204);
+}
+
+static void make_a10_skin(R3DTex *t) { load_bin(t, "tex/a10_skin.bin"); }
+
 void tex_init(void)
 {
     static const struct { int id, wb, hb; void (*fn)(R3DTex *); } L[] = {
@@ -307,6 +330,7 @@ void tex_init(void)
         {T_TREE_ROUND, 5, 5, make_round}, {T_CLOUD, 6, 5, make_cloud}, {T_WINDOWS, 5, 3, make_windows},
         {T_PANEL, 5, 5, make_panel}, {T_SEAT, 4, 4, make_seat}, {T_CARPET, 4, 4, make_carpet},
         {T_CABIN_WALL, 4, 4, make_cabin_wall}, {T_CABIN_WIN, 4, 4, make_cabin_win}, {T_HOUSES, 6, 6, make_houses}, {T_FIELDS, 6, 6, make_fields},
+        {T_A10_SKIN, 9, 9, make_a10_skin},
     };
     for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
         if (TEX[L[i].id]) continue;
