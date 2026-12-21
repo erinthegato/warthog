@@ -52,7 +52,7 @@ BUDGET = {
 PAINT = {"LP Grey": (122, 124, 128), "LP Black": (22, 22, 24), "LP Glass": (170, 200, 220)}
 # clear glass: almost fully see-through in Blender; in the game it is drawn by adding this faint
 # colour to what is behind it, a small shine with the cockpit showing through
-GLASS = {"LP Glass": {"alpha": 0.12, "game_colour": (34, 44, 54)}}
+GLASS = {"LP Glass": {"alpha": 0.3, "game_colour": (44, 56, 68)}}
 KINDS = {"olive": "LP Grey",   # fuselage, wings and moving surfaces
          "grey": "LP Grey",    # engines, fins and rudders, pylons, gear legs
          "dark": "LP Grey",    # gun and engine exhausts
@@ -367,11 +367,24 @@ def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=
         cx = (min(c[0] for c in near) + max(c[0] for c in near)) / 2
         cz = min(c[1] for c in near) + 0.005 if half else (min(c[1] for c in near) + max(c[1] for c in near)) / 2
         ring = []
-        for k in range(sides + 1 if half else sides):
-            a = math.pi * k / sides if half else 2 * math.pi * (k + 0.5) / sides
-            d = (math.cos(a), math.sin(a))
-            t = ray_to_outline((cx, cz), d, outline)
-            ring.append(bm_out.verts.new((cx + d[0] * t, y, cz + d[1] * t)))
+        if half:
+            for k in range(sides + 1):
+                a = math.pi * k / sides
+                d = (math.cos(a), math.sin(a))
+                t = ray_to_outline((cx, cz), d, outline)
+                ring.append(bm_out.verts.new((cx + d[0] * t, y, cz + d[1] * t)))
+        else:
+            # a ring whose flat sides touch the outline (top, bottom, left, right and the
+            # diagonals), so the tube keeps the slice's full height and width. (Corners placed on
+            # the outline would cut off its top and bottom and make the shape look squashed.)
+            nrm = [(math.cos(2 * math.pi * j / sides), math.sin(2 * math.pi * j / sides)) for j in range(sides)]
+            h = [max((px - cx) * n[0] + (pz - cz) * n[1] for px, pz in outline) for n in nrm]
+            for k in range(sides):
+                (a0, b0), (a1, b1) = nrm[k], nrm[(k + 1) % sides]
+                det = a0 * b1 - a1 * b0
+                dx = (h[k] * b1 - h[(k + 1) % sides] * b0) / det
+                dzz = (a0 * h[(k + 1) % sides] - a1 * h[k]) / det
+                ring.append(bm_out.verts.new((cx + dx, y, cz + dzz)))
         rings.append(ring)
     for r0, r1 in zip(rings, rings[1:]):
         for k in range(sides):
@@ -681,7 +694,7 @@ def main():
         else:
             set_material(ob, olive)
 
-    # the round parts (fuselage, engines, gear pods) become plain 8-sided tubes that follow the
+    # the round parts (fuselage, engines, gear pods) become plain 8- to 12-sided tubes that follow the
     # original's outside; cutting a round shape down to a few faces crumples it
     tube_mats = [olive, grey, dark, black]
 
@@ -694,7 +707,7 @@ def main():
     def is_pod(mn, mx):
         return 2.0 < abs(mn.x + mx.x) / 2 < 3.0 and mx.y - mn.y > 3.5 and mx.z < 0.5
     tubes = {"A10_Body": take_tubes(parts["A10_Body"], [(is_fuselage, 8, 1.1, 0, 0)], tube_mats),
-             "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 8, 1.6, 1, (2, 3)), (is_pod, 8, 1.4, 0, 0)],
+             "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 12, 1.6, 1, (2, 3)), (is_pod, 10, 1.4, 0, 0)],
                                     tube_mats)}
     # the fuselage's top under the canopy is the black cockpit, seen through the glass
     fus = tubes["A10_Body"][0]

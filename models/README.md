@@ -42,7 +42,7 @@ After you save the .blend, run this from the repository folder:
 
 It writes `src/a10_data.c` and `src/a10_data.h` and prints how many triangles each part has.
 (A part with a `game_texture` material would also write the paint the game loads, `tex/a10_skin.bin`.)
-Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 3,100.
+Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 3,250.
 
 To render the preview pictures again:
 
@@ -53,7 +53,7 @@ To render the preview pictures again:
 `tools/blender/convert_bohmerang_a10.py` made `a10/a10.blend` from the original `A-10.blend`
 (not in this repository: download it from the link above and put it at `models/a10/source/A-10.blend`).
 It splits off the moving parts, paints the pieces (grey, with clear glass and black wheels and intakes), smooths the wings, and makes the low-poly shapes:
-the fuselage, engines, gear pods, gun and canopy become 8-sided (or 6-sided) tubes that follow the
+the fuselage, engines, gear pods, gun and canopy become 6- to 12-sided tubes that follow the
 original's outline slice by slice, and the rest is cut down part by part. It adds the hardpoints and
 weapons. Running it again overwrites `a10/a10.blend`.
 
