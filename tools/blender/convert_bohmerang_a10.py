@@ -6,7 +6,8 @@ The game draws it in a flat, low-poly style (one uniform grey, each face one sha
   - turns it to the game's axes and size (metres, X right, Y forward, Z up, wheels 1.7 m below the origin)
   - drops the tiny parts nobody can see on a 480 x 272 screen
   - splits off the parts that move (ailerons, flaps, elevators, rudders, canopy, gun barrels, gear)
-  - paints every piece the same plain grey (KINDS below can give a kind of piece its own colour)
+  - paints the plane one plain grey, with clear glass, black wheels, cockpit and intakes (KINDS)
+  - gives the wings more triangles and smooth shading (SMOOTH below)
   - cuts each part down to a few dozen or a few hundred triangles, with flat faces
   - adds our weapons, the 11 hardpoints (on the model's own pylons), hinges and lights
 The shapes all come from bohmerang's model; only the wheels are rebuilt (as plain 8-sided tyres).
@@ -39,20 +40,29 @@ TINY = 0.15           # parts smaller than this (metres, corner to corner) are d
 
 # how many triangles each game part may keep
 BUDGET = {
-    "A10_Body": 300, "A10_Wing": 420, "A10_Pylons": 120, "A10_Gun": 30,
-    "A10_Aileron_L": 30, "A10_Aileron_R": 30, "A10_Flap_L": 24, "A10_Flap_R": 24,
+    "A10_Body": 300, "A10_Wing": 800, "A10_Pylons": 120, "A10_Gun": 30,
+    "A10_Aileron_L": 60, "A10_Aileron_R": 60, "A10_Flap_L": 40, "A10_Flap_R": 40,
     "A10_Elevator": 60, "A10_Rudder_L": 26, "A10_Rudder_R": 26,
     "A10_Canopy": 100, "A10_Glass": 30, "A10_Gear": 160,
 }
 # the plain colours (sRGB), picked from the reference pictures
-# Odie wants the whole plane one uniform grey: every part, the glass, gun and tyres too.
+# Odie wants the plane one uniform grey, except: the canopy and windscreen are clear glass (the
+# cockpit under them is black, so it reads as a dark inside), and the engine intakes are black.
 # (The script still sorts the pieces by kind, so a part can get its own colour again here.)
-PAINT = {"LP Grey": (122, 124, 128)}
+PAINT = {"LP Grey": (122, 124, 128), "LP Black": (22, 22, 24), "LP Glass": (170, 200, 220)}
+# clear glass: almost fully see-through in Blender; in the game it is drawn by adding this faint
+# colour to what is behind it, a small shine with the cockpit showing through
+GLASS = {"LP Glass": {"alpha": 0.12, "game_colour": (34, 44, 54)}}
 KINDS = {"olive": "LP Grey",   # fuselage, wings and moving surfaces
          "grey": "LP Grey",    # engines, fins and rudders, pylons, gear legs
-         "dark": "LP Grey",    # gun, intakes and exhausts, the cockpit under the canopy
-         "tyre": "LP Grey",
-         "glass": "LP Grey"}   # canopy and windscreen
+         "dark": "LP Grey",    # gun and engine exhausts
+         "tyre": "LP Black",   # the wheels
+         "glass": "LP Glass",  # canopy and windscreen
+         "black": "LP Black"}  # the cockpit under the canopy, the engine intakes
+# Odie asked for smooth wings: these parts keep more triangles and get smooth shading, with
+# sharp corners (leading and trailing edges, wing tips) kept where faces meet at more than SHARP
+SMOOTH = {"A10_Wing", "A10_Flap_L", "A10_Flap_R", "A10_Aileron_L", "A10_Aileron_R"}
+SHARP = math.radians(35)
 # fewest triangles a loose piece keeps (struts, doors and pylon blades are many small pieces)
 FLOOR = {"A10_Gear": 4, "A10_Pylons": 4}
 SYMMETRIC = {"A10_Body", "A10_Wing", "A10_Pylons", "A10_Elevator", "A10_Canopy", "A10_Glass"}
@@ -368,9 +378,11 @@ def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=
             k1 = k + 1 if half else (k + 1) % sides
             f = bm_out.faces.new((r0[k], r0[k1], r1[k1], r1[k]))
             f.material_index = mat
-    for ring, cap, rev in ((rings[0], cap_back, True), (rings[-1], cap_front, False)):
+    # cap_mat may be (back, front) to give the two ends different colours
+    caps = cap_mat if isinstance(cap_mat, tuple) else (cap_mat, cap_mat)
+    for ring, cap, rev, cm in ((rings[0], cap_back, True, caps[0]), (rings[-1], cap_front, False, caps[1])):
         f = bm_out.faces.new(list(reversed(ring)) if rev else ring)
-        f.material_index = cap_mat if cap else mat
+        f.material_index = cm if cap else mat
     # a dome is open underneath: close it for now, so its faces can be turned the right way out,
     # and give back those bottom faces to be removed again
     bottom = []
@@ -549,9 +561,11 @@ def cut_down(ob, target, floor=8):
     bmesh.ops.dissolve_degenerate(bm, edges=bm.edges[:], dist=1e-5)
     bm.to_mesh(main.data)
     bm.free()
-    # flat shading: each face one shade, the low-poly look
+    # flat shading: each face one shade, the low-poly look (the wings are smooth, see SMOOTH)
     for p in main.data.polygons:
-        p.use_smooth = False
+        p.use_smooth = name in SMOOTH
+    if name in SMOOTH:
+        main.data.set_sharp_from_angle(angle=SHARP)
     main.data.calc_loop_triangles()
     return main, len(main.data.loop_triangles)
 
@@ -559,7 +573,14 @@ def cut_down(ob, target, floor=8):
 def paint_material(name):
     B.COLOURS[name] = PAINT[name]
     m = B.mat(name)
-    m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.8
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.8
+    if name in GLASS:
+        bsdf.inputs["Roughness"].default_value = 0.05
+        bsdf.inputs["Alpha"].default_value = GLASS[name]["alpha"]
+        m["game_colour"] = GLASS[name]["game_colour"]
+        if hasattr(m, "surface_render_method"):
+            m.surface_render_method = "BLENDED"
     return m
 
 
@@ -607,7 +628,8 @@ def main():
     c_misc = coll("Hinges and lights")
 
     src, dz = load_source()
-    olive, grey, dark, tyre, glass = (paint_material(KINDS[k]) for k in ("olive", "grey", "dark", "tyre", "glass"))
+    olive, grey, dark, tyre, glass, black = (paint_material(KINDS[k])
+                                             for k in ("olive", "grey", "dark", "tyre", "glass", "black"))
 
     parts, hp, (gun_x, gun_z) = split_airframe(src["A-10-airframe"], c_plane)
     flaps, flap_y, flap_z = cut_flaps(parts["A10_Wing"], c_plane)
@@ -661,7 +683,7 @@ def main():
 
     # the round parts (fuselage, engines, gear pods) become plain 8-sided tubes that follow the
     # original's outside; cutting a round shape down to a few faces crumples it
-    tube_mats = [olive, grey, dark]
+    tube_mats = [olive, grey, dark, black]
 
     def is_fuselage(mn, mx):
         return mx.y - mn.y > 12 and abs(mn.x + mx.x) < 0.1
@@ -672,13 +694,13 @@ def main():
     def is_pod(mn, mx):
         return 2.0 < abs(mn.x + mx.x) / 2 < 3.0 and mx.y - mn.y > 3.5 and mx.z < 0.5
     tubes = {"A10_Body": take_tubes(parts["A10_Body"], [(is_fuselage, 8, 1.1, 0, 0)], tube_mats),
-             "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 8, 1.6, 1, 2), (is_pod, 8, 1.4, 0, 0)],
+             "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 8, 1.6, 1, (2, 3)), (is_pod, 8, 1.4, 0, 0)],
                                     tube_mats)}
-    # the fuselage's top under the canopy is the dark cockpit, seen through the glass
+    # the fuselage's top under the canopy is the black cockpit, seen through the glass
     fus = tubes["A10_Body"][0]
     for p in fus.data.polygons:
         if cmn.y < p.center.y < cmx.y - 0.2 and p.normal.z > 0.7 and abs(p.center.x) < 0.5:
-            p.material_index = 2
+            p.material_index = 3
 
     total = 0
     # the gun, the canopy bubble and the windscreen are simple round shapes: one tube each

@@ -282,11 +282,12 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
     mesh_from_data(&pm->elev, &A10_PARTS[A10_ELEV]);
     mesh_from_data(&pm->rud, &A10_PARTS[A10_RUD_L]);
     mesh_from_data(&pm->rud2, &A10_PARTS[A10_RUD_R]);
-    mesh_init(&pm->canopy, NULL, R3D_HALF | R3D_TWO_SIDED);
+    /* clear glass: its faint colour is added to what is behind, so the cockpit shows through */
+    mesh_init(&pm->canopy, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
     mesh_from_data(&pm->canopy, &A10_PARTS[A10_CANOPY]);
     mesh_from_data(&pm->gear, &A10_PARTS[A10_GEAR]);
-    /* the windscreen and side panels in front of the canopy: tinted, see-through */
-    mesh_init(&pm->glass, NULL, R3D_HALF | R3D_TWO_SIDED);
+    /* the windscreen in front of the canopy: clear glass too */
+    mesh_init(&pm->glass, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
     mesh_from_data(&pm->glass, &A10_PARTS[A10_GLASS]);
     copy3(pm->flap_hinge[0], A10_HINGES[A10_H_FLAP_L]);
     copy3(pm->flap_hinge[1], A10_HINGES[A10_H_FLAP_R]);
