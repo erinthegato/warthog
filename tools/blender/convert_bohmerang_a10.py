@@ -63,6 +63,9 @@ KINDS = {"olive": "LP Grey",   # fuselage, wings and moving surfaces
 # sharp corners (leading and trailing edges, wing tips) kept where faces meet at more than SHARP
 SMOOTH = {"A10_Wing", "A10_Flap_L", "A10_Flap_R", "A10_Aileron_L", "A10_Aileron_R"}
 SHARP = math.radians(35)
+# Odie asked for a smoother front: forward of NOSE_Y the fuselage is smooth shaded, and the small
+# loose pieces there (doors, panels, frames) are left out or, for the nose gear, rebuilt plainly
+NOSE_Y = 2.4
 # fewest triangles a loose piece keeps (struts, doors and pylon blades are many small pieces)
 FLOOR = {"A10_Gear": 4, "A10_Pylons": 4}
 SYMMETRIC = {"A10_Body", "A10_Wing", "A10_Pylons", "A10_Elevator", "A10_Canopy", "A10_Glass"}
@@ -343,19 +346,38 @@ def ray_to_outline(o, d, outline):
     return best
 
 
-def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=0, cap_mat=0, half=False):
+def clip_below(poly, zc):
+    """The part of a closed (x, z) polygon at or below height zc."""
+    out = []
+    for i, p in enumerate(poly):
+        q = poly[(i + 1) % len(poly)]
+        if p[1] <= zc:
+            out.append(p)
+        if (p[1] - zc) * (q[1] - zc) < 0:
+            t = (zc - p[1]) / (q[1] - p[1])
+            out.append((p[0] + (q[0] - p[0]) * t, zc))
+    return out or poly
+
+
+def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=0, cap_mat=0, half=False,
+         smooth_from=None, clip_top=None):
     """Adds to bm_out a low-poly tube (running along Y) that follows the outside of src_faces.
     At each station (a y position) the original is sliced, and the outline of that slice (without
-    its hollows, such as the open cockpit) gets a ring of `sides` corners, each where a ray from
-    the middle of the slice leaves the outline. So the shape is the original's, only with fewer,
-    flat faces. The ends are closed with flat caps.
+    its hollows, such as the open cockpit) gets a ring of `sides` flat sides that touch it. So the
+    shape is the original's, only with fewer, flat faces. The ends are closed with flat caps.
     With `half`, only the top half is made (a dome, like the canopy): the rays fan out from the
-    bottom of each slice, `sides` faces from one side over the top to the other."""
+    bottom of each slice, `sides` faces from one side over the top to the other.
+    With `smooth_from`, the rings in front of that y are evened out with their neighbours, so
+    small bumps in the original (panels, frames) don't crumple the low-poly surface.
+    With `clip_top`, a function of y giving a height (or None), each slice is cut off above that
+    height, so the tube stays under the canopy instead of swallowing it."""
     edges = set()
     for f in src_faces:
         for e in f.edges:
             edges.add((e.verts[0].co.copy().freeze(), e.verts[1].co.copy().freeze()))
     rings = []
+    sections = []
+    clipped = []
     for y in stations:
         # where the surface crosses this slice
         near = []
@@ -363,6 +385,9 @@ def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=
             if (p.y - y) * (q.y - y) <= 0 and p.y != q.y:
                 c = p.lerp(q, (y - p.y) / (q.y - p.y))
                 near.append((round(c.x, 5), round(c.z, 5)))
+        zc = clip_top(y) if clip_top else None
+        if zc is not None and not half:
+            near = clip_below(hull_2d(near), zc)
         outline = hull_2d(near)
         cx = (min(c[0] for c in near) + max(c[0] for c in near)) / 2
         cz = min(c[1] for c in near) + 0.005 if half else (min(c[1] for c in near) + max(c[1] for c in near)) / 2
@@ -373,19 +398,39 @@ def tube(bm_out, src_faces, stations, sides, cap_front=None, cap_back=None, mat=
                 d = (math.cos(a), math.sin(a))
                 t = ray_to_outline((cx, cz), d, outline)
                 ring.append(bm_out.verts.new((cx + d[0] * t, y, cz + d[1] * t)))
+            rings.append(ring)
         else:
             # a ring whose flat sides touch the outline (top, bottom, left, right and the
             # diagonals), so the tube keeps the slice's full height and width. (Corners placed on
             # the outline would cut off its top and bottom and make the shape look squashed.)
             nrm = [(math.cos(2 * math.pi * j / sides), math.sin(2 * math.pi * j / sides)) for j in range(sides)]
             h = [max((px - cx) * n[0] + (pz - cz) * n[1] for px, pz in outline) for n in nrm]
+            sections.append((y, cx, cz, h))
+            clipped.append(zc is not None)
+    if not half:
+        nrm = [(math.cos(2 * math.pi * j / sides), math.sin(2 * math.pi * j / sides)) for j in range(sides)]
+        # the support distance of side j, measured from a fixed point (cx = 0 for a centred tube)
+        if smooth_from is not None:
+            for _ in range(2):
+                old = [(cx, cz, [hj + cx * n[0] + cz * n[1] for hj, n in zip(h, nrm)]) for _, cx, cz, h in sections]
+                for i in range(1, len(sections) - 1):
+                    y, cx, cz, h = sections[i]
+                    if y < smooth_from or clipped[i]:
+                        continue   # (a ring cut off under the canopy keeps its cut)
+                    a, b, c = old[i - 1][2], old[i][2], old[i + 1][2]
+                    w = [0.25 * a[j] + 0.5 * b[j] + 0.25 * c[j] for j in range(sides)]
+                    # never smaller than the original here: the shape may only fill in, not shrink
+                    w = [max(w[j], b[j]) for j in range(sides)]
+                    sections[i] = (y, cx, cz, [w[j] - cx * nrm[j][0] - cz * nrm[j][1] for j in range(sides)])
+        for y, cx, cz, h in sections:
+            ring = []
             for k in range(sides):
                 (a0, b0), (a1, b1) = nrm[k], nrm[(k + 1) % sides]
                 det = a0 * b1 - a1 * b0
                 dx = (h[k] * b1 - h[(k + 1) % sides] * b0) / det
                 dzz = (a0 * h[(k + 1) % sides] - a1 * h[k]) / det
                 ring.append(bm_out.verts.new((cx + dx, y, cz + dzz)))
-        rings.append(ring)
+            rings.append(ring)
     for r0, r1 in zip(rings, rings[1:]):
         for k in range(sides):
             k1 = k + 1 if half else (k + 1) % sides
@@ -428,23 +473,32 @@ def tube_object(ob, n_stations, sides, half=False, cap_mat=0):
 
 def take_tubes(ob, specs, mats):
     """Takes the round pieces named in specs out of ob and returns one object with their low-poly
-    tubes. specs: [(test(min, max), sides, stations per metre, material, cap material)]. Pieces
-    inside a tube (intakes, exhausts) go too: the tube's dark caps stand for them."""
+    tubes. specs: [(test(min, max), sides, stations per metre, material, cap material[, extra])],
+    where extra may give "front": (y, stations per metre in front of y) and "smooth_from": y (see
+    tube). Pieces inside a tube (intakes, exhausts) go too: the tube's dark caps stand for them."""
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     isl = islands(bm)
     out = bmesh.new()
     gone, boxes = [], []
     swallow = []
-    for test, sides, per_m, mat, cap_mat in specs:
+    for spec in specs:
+        test, sides, per_m, mat, cap_mat = spec[:5]
+        extra = spec[5] if len(spec) > 5 else {}
         for group, mn, mx in isl:
             if not test(mn, mx):
                 continue
             n = max(3, int(round((mx.y - mn.y) * per_m)) + 1)
             e = min(0.15, (mx.y - mn.y) / 20)   # keep the end rings off the rounded lips
             st = [mn.y + e + (mx.y - mn.y - 2 * e) * i / (n - 1) for i in range(n)]
+            if "front" in extra:
+                # more rings in front of y_from, where the shape changes quickly (the nose)
+                y_from, per_front = extra["front"]
+                y_end = mx.y - e
+                nf = max(2, int(round((y_end - y_from) * per_front)))
+                st = [y for y in st if y < y_from] + [y_from + (y_end - y_from) * i / nf for i in range(nf + 1)]
             tube(out, group, st, sides, cap_front=cap_mat != mat, cap_back=cap_mat != mat,
-                 mat=mat, cap_mat=cap_mat)
+                 mat=mat, cap_mat=cap_mat, smooth_from=extra.get("smooth_from"), clip_top=extra.get("clip_top"))
             gone += group
             if cap_mat != mat:
                 boxes.append((mn, mx))
@@ -468,6 +522,75 @@ def take_tubes(ob, specs, mats):
     t = bpy.data.objects.new(ob.name + "_tubes", me)
     bpy.context.scene.collection.objects.link(t)
     return t, len(me.polygons)
+
+
+def tri_total(faces):
+    return sum(len(f.verts) - 2 for f in faces)
+
+
+def add_rod(bm, a, b, r, sides=6, mat=0):
+    """A plain closed rod (a thin tube) from point a to point b."""
+    d = (b - a).normalized()
+    u = d.orthogonal().normalized()
+    w = d.cross(u)
+    rings = []
+    for p in (a, b):
+        rings.append([bm.verts.new(p + (u * math.cos(2 * math.pi * k / sides) + w * math.sin(2 * math.pi * k / sides)) * r)
+                      for k in range(sides)])
+    for k in range(sides):
+        k1 = (k + 1) % sides
+        bm.faces.new((rings[0][k], rings[0][k1], rings[1][k1], rings[1][k])).material_index = mat
+    bm.faces.new(list(reversed(rings[0]))).material_index = mat
+    bm.faces.new(rings[1]).material_index = mat
+
+
+def clean_front(parts):
+    """Odie asked for a smoother front. Forward of NOSE_Y: the fuselage is smooth shaded; small
+    loose pieces of the body (doors, frames, panels, the nose-wheel fairing) are left out; the nose gear keeps its wheel and gets one plain leg instead of its cut-down struts."""
+    body = parts["A10_Body"]
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    gone = []
+    for group, mn, mx in islands(bm):
+        c = (mn + mx) / 2
+        n = tri_total(group)
+        if c.y > NOSE_Y and abs(c.x) < 1.2 and n < 100:
+            gone += group
+        elif n >= 100 and mx.y - mn.y > 12:
+            # the fuselage: smooth in front, flat behind
+            for f in group:
+                f.smooth = f.calc_center_median().y > NOSE_Y
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
+    bm.to_mesh(body.data)
+    bm.free()
+    body.data.set_sharp_from_angle(angle=math.radians(40))
+
+    gear = parts["A10_Gear"]
+    bm = bmesh.new()
+    bm.from_mesh(gear.data)
+    gone, wheel = [], None
+    for group, mn, mx in islands(bm):
+        c = (mn + mx) / 2
+        if c.y > 4.5 and abs(c.x) < 1.0:
+            d = mx - mn
+            if tri_total(group) >= 20 and abs(d.y - d.z) < 0.15 and d.x < d.y:
+                wheel = (mn, mx, group[0].material_index)   # the nose wheel stays
+            else:
+                gone += group
+    bmesh.ops.delete(bm, geom=gone, context="FACES")
+    if wheel:
+        mn, mx, _ = wheel
+        c = (mn + mx) / 2
+        leg_x = mn.x - 0.06   # beside the wheel, on its inner side
+        # the leg from the axle up into the fuselage, and a short axle across to the wheel
+        grey = 0
+        top = Vector((leg_x, c.y - 0.08, 0.25))
+        add_rod(bm, Vector((leg_x, c.y, c.z)), top, 0.07, 6, grey)
+        add_rod(bm, Vector((leg_x, c.y, c.z)), Vector((c.x, c.y, c.z)), 0.04, 6, grey)
+    bm.to_mesh(gear.data)
+    bm.free()
+    for p in gear.data.polygons:
+        p.use_smooth = False
 
 
 def join_into(main, other):
@@ -706,7 +829,17 @@ def main():
 
     def is_pod(mn, mx):
         return 2.0 < abs(mn.x + mx.x) / 2 < 3.0 and mx.y - mn.y > 3.5 and mx.z < 0.5
-    tubes = {"A10_Body": take_tubes(parts["A10_Body"], [(is_fuselage, 8, 1.1, 0, 0)], tube_mats),
+    # the front (nose, cockpit, gun bay) is a smooth 12-sided shape with more rings, evened out,
+    # and under the canopy and windscreen it stops at their bottom edge (the cockpit sill)
+    glass_pts = [v.co.copy() for o in (parts["A10_Canopy"], parts["A10_Glass"]) for v in o.data.vertices]
+
+    def sill(y):
+        near = [p.z for p in glass_pts if abs(p.y - y) < 0.15]
+        return min(near) if near else None
+    tubes = {"A10_Body": take_tubes(parts["A10_Body"],
+                                    [(is_fuselage, 12, 1.1, 0, 0,
+                                      {"front": (NOSE_Y, 2.2), "smooth_from": NOSE_Y, "clip_top": sill})],
+                                    tube_mats),
              "A10_Wing": take_tubes(parts["A10_Wing"], [(is_nacelle, 12, 1.6, 1, (2, 3)), (is_pod, 10, 1.4, 0, 0)],
                                     tube_mats)}
     # the fuselage's top under the canopy is the black cockpit, seen through the glass
@@ -755,6 +888,7 @@ def main():
         ob.data.transform(Matrix.Translation((0, 0, dz)))
     flap_z += dz
     gun_z += dz
+    clean_front(parts)
     hp = [(x, y, z + dz) for x, y, z in hp]
 
     # hinges
