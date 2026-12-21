@@ -27,8 +27,8 @@ Open it in Blender (version 4.2 or newer) to look at it or change it.
 
 Blender's axes here: X is right, Y is forward (the nose), Z is up. One unit is one metre.
 
-The plane has plain colours, no texture: each part's materials (`LP Olive`, `LP Grey`, `LP Dark`,
-`LP Tyre`, `Glass`) give its colour, from their `game_colour` property. Its faces are flat, so each
+The plane is one uniform grey, no texture: every part uses the material `LP Grey`, whose
+`game_colour` property is the colour the game draws. Its faces are flat, so each
 face is one shade in the game too (smooth faces would be drawn smooth). The weapons use plain
 colours as well.
 
@@ -50,7 +50,7 @@ To render the preview pictures again:
 
 `tools/blender/convert_bohmerang_a10.py` made `a10/a10.blend` from the original `A-10.blend`
 (not in this repository: download it from the link above and put it at `models/a10/source/A-10.blend`).
-It splits off the moving parts, paints each piece olive, grey or dark, and makes the low-poly shapes:
+It splits off the moving parts, paints every piece the same grey, and makes the low-poly shapes:
 the fuselage, engines, gear pods, gun and canopy become 8-sided (or 6-sided) tubes that follow the
 original's outline slice by slice, and the rest is cut down part by part. It adds the hardpoints and
 weapons. Running it again overwrites `a10/a10.blend`.

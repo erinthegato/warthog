@@ -18,8 +18,8 @@ The original was remade in a flat, low-poly style to run on the PS Vita, by
   original's outline slice by slice; the other parts were cut down. Small detail pieces and the
   cockpit interior were left out, the wheels were replaced with plain 8-sided ones, and the left
   side was made a mirror copy of the cut-down right side.
-- The paint texture and its normal, metal and roughness maps are not used: the plane has plain
-  olive, grey and dark colours instead.
+- The paint texture and its normal, metal and roughness maps are not used: the plane is one
+  plain grey instead.
 - The plane was split into its moving parts (flaps, ailerons, elevators, rudders, canopy, gun, gear),
   and the hardpoint points, hinges and lights were added.
 - The weapons hung on the pylons are our own (made by `tools/blender/build_a10.py`), not part of

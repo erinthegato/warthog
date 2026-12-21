@@ -2,11 +2,11 @@
 "A-10 Thunderbolt II - Free" model (https://skfb.ly/oLXBn, CC BY-NC-SA 4.0; see models/a10/LICENSE.md).
 
 The original is far too detailed for the PS Vita (about 48,000 triangles and 4096 x 4096 textures).
-The game draws it in a flat, low-poly style (plain olive and grey, each face one shade), so this script:
+The game draws it in a flat, low-poly style (one uniform grey, each face one shade), so this script:
   - turns it to the game's axes and size (metres, X right, Y forward, Z up, wheels 1.7 m below the origin)
   - drops the tiny parts nobody can see on a 480 x 272 screen
   - splits off the parts that move (ailerons, flaps, elevators, rudders, canopy, gun barrels, gear)
-  - paints each piece one plain colour: olive airframe, grey engines, tails and pylons, dark gun
+  - paints every piece the same plain grey (KINDS below can give a kind of piece its own colour)
   - cuts each part down to a few dozen or a few hundred triangles, with flat faces
   - adds our weapons, the 11 hardpoints (on the model's own pylons), hinges and lights
 The shapes all come from bohmerang's model; only the wheels are rebuilt (as plain 8-sided tyres).
@@ -45,12 +45,14 @@ BUDGET = {
     "A10_Canopy": 100, "A10_Glass": 30, "A10_Gear": 160,
 }
 # the plain colours (sRGB), picked from the reference pictures
-PAINT = {
-    "LP Olive": (122, 128, 96),    # fuselage, wings and moving surfaces
-    "LP Grey":  (122, 124, 128),   # engines, fins and rudders, pylons, gear legs
-    "LP Dark":  (58, 60, 62),      # gun, intakes and exhausts, the cockpit under the canopy
-    "LP Tyre":  (32, 32, 34),
-}
+# Odie wants the whole plane one uniform grey: every part, the glass, gun and tyres too.
+# (The script still sorts the pieces by kind, so a part can get its own colour again here.)
+PAINT = {"LP Grey": (122, 124, 128)}
+KINDS = {"olive": "LP Grey",   # fuselage, wings and moving surfaces
+         "grey": "LP Grey",    # engines, fins and rudders, pylons, gear legs
+         "dark": "LP Grey",    # gun, intakes and exhausts, the cockpit under the canopy
+         "tyre": "LP Grey",
+         "glass": "LP Grey"}   # canopy and windscreen
 # fewest triangles a loose piece keeps (struts, doors and pylon blades are many small pieces)
 FLOOR = {"A10_Gear": 4, "A10_Pylons": 4}
 SYMMETRIC = {"A10_Body", "A10_Wing", "A10_Pylons", "A10_Elevator", "A10_Canopy", "A10_Glass"}
@@ -605,8 +607,7 @@ def main():
     c_misc = coll("Hinges and lights")
 
     src, dz = load_source()
-    olive, grey, dark, tyre = (paint_material(n) for n in ("LP Olive", "LP Grey", "LP Dark", "LP Tyre"))
-    glass = B.mat("Glass")
+    olive, grey, dark, tyre, glass = (paint_material(KINDS[k]) for k in ("olive", "grey", "dark", "tyre", "glass"))
 
     parts, hp, (gun_x, gun_z) = split_airframe(src["A-10-airframe"], c_plane)
     flaps, flap_y, flap_z = cut_flaps(parts["A10_Wing"], c_plane)
