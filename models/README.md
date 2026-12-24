@@ -42,7 +42,7 @@ After you save the .blend, run this from the repository folder:
 
 It writes `src/a10_data.c` and `src/a10_data.h` and prints how many triangles each part has.
 (A part with a `game_texture` material would also write the paint the game loads, `tex/a10_skin.bin`.)
-Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 3,350. The front (nose, cockpit area, gun bay and nose gear) was rebuilt as one smooth shape.
+Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 3,200. The front (nose, cockpit area, gun bay and nose gear) was rebuilt as one smooth shape, and all three wheels have plain new legs.
 
 To render the preview pictures again:
 

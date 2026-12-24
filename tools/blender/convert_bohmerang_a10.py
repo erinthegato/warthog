@@ -546,7 +546,7 @@ def add_rod(bm, a, b, r, sides=6, mat=0):
 
 def clean_front(parts):
     """Odie asked for a smoother front. Forward of NOSE_Y: the fuselage is smooth shaded; small
-    loose pieces of the body (doors, frames, panels, the nose-wheel fairing) are left out; the nose gear keeps its wheel and gets one plain leg instead of its cut-down struts."""
+    loose pieces of the body (doors, frames, panels, the nose-wheel fairing) are left out; all three wheels keep their tyres and get plain new legs instead of the cut-down struts."""
     body = parts["A10_Body"]
     bm = bmesh.new()
     bm.from_mesh(body.data)
@@ -568,25 +568,46 @@ def clean_front(parts):
     gear = parts["A10_Gear"]
     bm = bmesh.new()
     bm.from_mesh(gear.data)
-    gone, wheel = [], None
+    black = None
+    for mi, m in enumerate(gear.data.materials):
+        if m and m.name == "LP Black":
+            black = mi
+    # Odie asked for the nose wheel and the rear gear to be fixed: keep the three black wheels,
+    # leave out every cut-down strut (they came out as loose spikes) and build plain new legs.
+    gone, wheels = [], []
     for group, mn, mx in islands(bm):
-        c = (mn + mx) / 2
-        if c.y > 4.5 and abs(c.x) < 1.0:
-            d = mx - mn
-            if tri_total(group) >= 20 and abs(d.y - d.z) < 0.15 and d.x < d.y:
-                wheel = (mn, mx, group[0].material_index)   # the nose wheel stays
-            else:
-                gone += group
+        if group[0].material_index == black and tri_total(group) >= 20:
+            wheels.append((mn.copy(), mx.copy()))
+        else:
+            gone += group
     bmesh.ops.delete(bm, geom=gone, context="FACES")
-    if wheel:
-        mn, mx, _ = wheel
+    grey = 0
+    for mn, mx in wheels:
         c = (mn + mx) / 2
-        leg_x = mn.x - 0.06   # beside the wheel, on its inner side
-        # the leg from the axle up into the fuselage, and a short axle across to the wheel
-        grey = 0
-        top = Vector((leg_x, c.y - 0.08, 0.25))
-        add_rod(bm, Vector((leg_x, c.y, c.z)), top, 0.07, 6, grey)
-        add_rod(bm, Vector((leg_x, c.y, c.z)), Vector((c.x, c.y, c.z)), 0.04, 6, grey)
+        hw = (mx.x - mn.x) / 2          # half the tyre's width
+        r = (mx.z - mn.z) / 2           # tyre radius
+        if c.y > 4.5:
+            # nose gear: a shock strut straight down from the fuselage to a fork over the wheel
+            crown = c.z + r + 0.1
+            arm = hw + 0.05
+            add_rod(bm, Vector((c.x, c.y - 0.05, 0.24)), Vector((c.x, c.y - 0.02, -0.45)), 0.09, 8, grey)
+            add_rod(bm, Vector((c.x, c.y - 0.02, -0.45)), Vector((c.x, c.y, crown)), 0.065, 8, grey)
+            add_rod(bm, Vector((c.x - arm, c.y, crown)), Vector((c.x + arm, c.y, crown)), 0.05, 6, grey)
+            for sx in (-arm, arm):
+                add_rod(bm, Vector((c.x + sx, c.y, crown)), Vector((c.x + sx, c.y, c.z)), 0.04, 6, grey)
+            add_rod(bm, Vector((c.x - arm, c.y, c.z)), Vector((c.x + arm, c.y, c.z)), 0.035, 6, grey)
+            # a brace from the strut forward into the fuselage
+            add_rod(bm, Vector((c.x, c.y - 0.03, -0.25)), Vector((c.x, c.y + 0.5, 0.22)), 0.035, 6, grey)
+        else:
+            # main gear: a shock strut on the inner side of the wheel, from the wing pod to the axle
+            side = 1 if c.x > 0 else -1
+            sx = c.x - side * (hw + 0.08)
+            top = 0.12
+            add_rod(bm, Vector((sx, c.y + 0.12, top)), Vector((sx, c.y + 0.04, -0.6)), 0.1, 8, grey)
+            add_rod(bm, Vector((sx, c.y + 0.04, -0.6)), Vector((sx, c.y, c.z)), 0.07, 8, grey)
+            add_rod(bm, Vector((sx, c.y, c.z)), Vector((c.x, c.y, c.z)), 0.05, 6, grey)
+            # a drag brace from the strut forward up into the pod
+            add_rod(bm, Vector((sx, c.y + 0.07, -0.4)), Vector((sx, c.y + 0.75, 0.05)), 0.045, 6, grey)
     bm.to_mesh(gear.data)
     bm.free()
     for p in gear.data.polygons:

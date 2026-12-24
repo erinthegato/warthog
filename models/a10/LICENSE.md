@@ -13,7 +13,7 @@ http://creativecommons.org/licenses/by-nc-sa/4.0/
 The original was remade in a flat, low-poly style to run on the PS Vita, by
 `tools/blender/convert_bohmerang_a10.py`:
 
-- 47,944 triangles were cut to about 3,350 (the plane with its gear down). The fuselage, engines,
+- 47,944 triangles were cut to about 3,200 (the plane with its gear down). The fuselage, engines,
   gear pods, gun and canopy were rebuilt as plain 6- to 12-sided tubes that follow the
   original's outline slice by slice; the other parts were cut down. Small detail pieces and the
   cockpit interior were left out, the wheels were replaced with plain 8-sided ones, and the left
@@ -22,7 +22,8 @@ The original was remade in a flat, low-poly style to run on the PS Vita, by
   plain grey instead, with clear glass and black wheels and intakes. The wings are smooth shaded.
 - The front (nose, cockpit area, gun bay and nose gear) was rebuilt as one smooth, smooth-shaded
   shape following the original outline; the small broken pieces under the nose were left out and
-  the nose wheel got a plain new leg.
+  the landing gear got plain new legs: a strut and fork for the nose wheel, and a strut, axle and
+  brace for each main wheel, in place of the cut-down struts.
 - The plane was split into its moving parts (flaps, ailerons, elevators, rudders, canopy, gun, gear),
   and the hardpoint points, hinges and lights were added.
 - The weapons hung on the pylons are our own (made by `tools/blender/build_a10.py`), not part of
