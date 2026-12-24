@@ -9,6 +9,9 @@
 #include "noise.h"
 
 #define PI_V 3.14159265f
+#define SETTLE_LEN 0.8f   /* SETTLE_TIME in game.c */
+
+static float smoothf(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
 
 static float g_dt = 1.0f / 30.0f;
 static int g_view_mode = M_FLY;   /* which kind of picture: M_FLY, M_WALK, M_CABIN, M_TITLE, M_CRASH */
@@ -97,6 +100,49 @@ static void cam_cockpit(const Aircraft *a)
     xf_local(&v1, &xf, 0, 0, 0, 1, G.look_yaw);
     xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch);
     cam_from_xf(&v2, x, y, z, 1.05f, 0.05f);
+}
+
+/* boarding: a camera off the left side of the nose watches you open the ladder and climb,
+ * then you see from the seat while you strap in */
+static void cam_board(const Aircraft *a)
+{
+    static float tgt[3], look_y;
+    Xform xf, v1, v2;
+    plane_xf(a, &xf);
+    const PilotPose *p = &G.pilot;
+    if (G.board_phase >= B_STRAP) {
+        float down = G.board_phase == B_STRAP ? smoothf(G.board_t / 0.5f) : 1.0f - smoothf(G.board_t / SETTLE_LEN);
+        /* turn a little toward the strap being done: left, right, left, right */
+        float st = game_strap_t();
+        int i = (int)(st * 4);
+        float want = st > 0 && st < 1 ? ((i & 1) ? 0.16f : -0.16f) : 0;
+        look_y += (want - look_y) * fminf(1.0f, g_dt * 3);
+        float eye[3];
+        cockpit_eye(a->type, eye);
+        double x, y, z;
+        /* lean the head forward a little to see the buckle */
+        ac_to_world(a, eye[0], eye[1] - 0.04f * down, eye[2] + 0.13f * down, &x, &y, &z);
+        xf_local(&v1, &xf, 0, 0, 0, 1, look_y * down);
+        xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f - 1.05f * down);
+        cam_from_xf(&v2, x, y, z, 1.05f, 0.04f);
+        return;
+    }
+    look_y = 0;
+    float want[3] = {-1.2f, -0.4f, 5.3f};
+    if (G.board_phase == B_CLIMB || G.board_phase == B_STEPIN) {
+        want[0] = p->pos[0] * 0.6f - 0.4f;
+        want[1] = p->pos[1] + 1.0f;
+        want[2] = 5.3f;
+    }
+    if (G.board_phase == B_APPROACH && G.board_t <= 0.05f) memcpy(tgt, want, sizeof tgt);
+    float k = fminf(1.0f, g_dt * 3.0f);
+    for (int i = 0; i < 3; i++) tgt[i] += (want[i] - tgt[i]) * k;
+    double cx, cy, cz, tx, ty, tz;
+    ac_to_world(a, -5.4f, 0.2f + tgt[1] * 0.45f, 9.4f, &cx, &cy, &cz);
+    keep_above_ground(&cx, &cy, &cz);
+    ac_to_world(a, tgt[0], tgt[1], tgt[2], &tx, &ty, &tz);
+    float up[3] = {0, 1, 0};
+    cam_look_at(cx, cy, cz, tx, ty, tz, up, 1.0f);
 }
 
 static void cam_chase(const Aircraft *a)
@@ -210,7 +256,7 @@ static void cinema_pick(void)
 static int picture_mode(void)
 {
     int m = G.mode;
-    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH) return m;
+    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD) return m;
     int b = G.back_mode;
     if (b == M_WALK || b == M_CABIN) return b;
     return M_FLY;
@@ -233,6 +279,11 @@ void view_update(const Input *in, float dt)
     if (m == M_WALK) {
         float bob = G.walk_jump > 0 ? 0 : sinf(G.walk_phase * 2) * 0.035f;
         cam_yaw_pitch(G.walk_x, G.walk_y + 1.62 + G.walk_jump + bob, G.walk_z, G.walk_yaw, G.look_pitch, 1.1f, 0.1f);
+        g_fov = G.view.fov_y;
+        return;
+    }
+    if (m == M_BOARD) {
+        cam_board(a);
         g_fov = G.view.fov_y;
         return;
     }
@@ -352,7 +403,7 @@ void view_draw(void)
         r3d_clear_depth();
         int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
         model_draw_cabin(a, &xf, pax, G.cab_z);
-    } else if (m == M_FLY && G.cam_shown == CAM_COCKPIT && !a->crashed) {
+    } else if ((m == M_FLY && G.cam_shown == CAM_COCKPIT && !a->crashed) || (m == M_BOARD && G.board_phase >= B_STRAP)) {
         r3d_flush();
         model_draw_plane(a, &xf, 1, G.time_real);
         r3d_flush();
@@ -371,9 +422,11 @@ void view_draw(void)
         ci.daylight = env_light(&G.env, a->x, a->z);
         ci.autostart = G.autostart;
         cockpit_draw(a, &xf, &ci, g_dt);
+        if (m == M_BOARD) model_draw_harness(&xf, game_strap_t());
     } else {
         model_draw_plane(a, &xf, 0, G.time_real);
         model_draw_lights(a, &xf, G.time_real);
+        if (m == M_BOARD) model_draw_pilot(&xf, &G.pilot);
     }
     r3d_finish();
     gfx_image(r3d_pixels(), R3D_W, R3D_H);

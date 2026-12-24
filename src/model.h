@@ -49,4 +49,27 @@ void model_draw_person(double x, double y, double z, float heading, float walk, 
 /* a glowing dot at a world place (lights), size in metres */
 void model_glow(double x, double y, double z, float size, int r, int g, int b);
 
+/* ---- boarding the A-10: the ladder, the pilot climbing it, and strapping in ---- */
+/* how far the boarding ladder is out: 0 put away in the side of the nose .. 1 all the way down */
+void model_set_ladder(float t);
+/* the ladder all the way out, in the plane's space: a point s metres up from its foot (on the
+ * middle of the rungs), its up direction, and the way it faces (away from the plane) */
+void model_ladder_point(float s, float *p);
+void model_ladder_dirs(float *up, float *out);
+float model_ladder_length(void);
+
+/* the pilot, drawn in the plane's space. pos is the feet (the hips are 0.85 m above),
+ * yaw turns about up (0 faces forward, + to the right), lean tips the body (- forward),
+ * arm and leg swing about the shoulders and hips (0 hanging down, + forward and up) */
+typedef struct {
+    float pos[3];
+    float yaw, lean;
+    float arm[2], leg[2];   /* [0] left, [1] right */
+} PilotPose;
+void model_draw_pilot(const Xform *plane, const PilotPose *p);
+
+/* the pilot's own body seen from the seat while strapping in: t goes 0..1 through
+ * the left and right lap belts, then the left and right shoulder straps */
+void model_draw_harness(const Xform *plane, float t);
+
 #endif
