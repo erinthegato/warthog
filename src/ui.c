@@ -451,7 +451,7 @@ static void hud_walk(void)
     gfx_panel(SCREEN_W - 330, 52, 320, 30);
     gfx_text(SCREEN_W - 318, 58, 15, C_DIM, buf);
     prompt_box(G.walk_prompt);
-    gfx_text(14, SCREEN_H - 136, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
+    gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
     int on[NUM_HUD_BTN] = {0, 0, G.walk_target == 1, 1, 1};
     draw_buttons(on, "PLANE");
 }
@@ -498,7 +498,8 @@ void ui_hud(void)
     case M_CABIN: hud_cabin(); break;
     default: break;
     }
-    if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(104, 32);
+    /* in the cockpit the messages go under the box with the touched control's name (or the camera's) */
+    if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
     else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN) draw_toasts(SCREEN_H - 134, -32);
 }
 
@@ -1073,7 +1074,7 @@ static void setting_change(int i, int d)
 static void settings_draw(void)
 {
     menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
-    gfx_text(SCREEN_W / 2 - 280, 56, 13, C_DIM, "The first nine are graphics: lower settings run smoother on the Vita.");
+    gfx_text(SCREEN_W / 2 - 280, 56, 13, C_DIM, "The first nine are graphics. Lower ones run smoother.");
     for (int i = 0; i < NUM_SETTINGS; i++) {
         char name[48], val[48];
         setting_text(i, name, val, sizeof val);
@@ -1083,7 +1084,10 @@ static void settings_draw(void)
         if (val[0]) {
             char v2[64];
             snprintf(v2, sizeof v2, "<  %s  >", val);
-            gfx_text_r(SCREEN_W / 2 + 276, y + 2, 16, C_ACC, v2);
+            /* a long value gets smaller letters, so it never runs into the setting's name */
+            float vs = 16, room = 552 - gfx_text_width(16, name) - 20, vw = gfx_text_width(vs, v2);
+            if (vw > room) vs = vs * room / vw;
+            gfx_text_r(SCREEN_W / 2 + 276, y + 2 + (16 - vs) / 2, vs, C_ACC, v2);
         }
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "up/down: choose   left/right: change   O: back");
@@ -1182,8 +1186,10 @@ void ui_draw_mode(void)
     case M_CONFIRM_NEW: confirm_draw(); break;
     default: break;
     }
-    /* in menus the messages go at the very bottom so they don't cover anything */
-    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : 4, G.mode == M_MAP ? -34 : 34);
+    /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
+       until you are back. Other menus show them near the bottom so they don't cover the title or the list */
+    if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP) return;
+    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
 }
 
 void ui_input(const Input *in)

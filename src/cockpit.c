@@ -229,7 +229,8 @@ static void draw_start(R3DTex *t, const Aircraft *a)
 {
     cv_clear(t, C(40, 43, 46));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114);
-    static const char *L[6] = {"FUEL L", "FUEL R", "APU", "START L", "START R", "CANOPY"};
+    /* short enough to fit a slot: "START L" next to "START R" ran together */
+    static const char *L[6] = {"FUEL L", "FUEL R", "APU", "STRT L", "STRT R", "CANOPY"};
     for (int i = 0; i < 6; i++) {
         int cx = (int)((i + 0.5f) * 256 / 6);
         cv_text_c(t, cx, 2, 1, w, L[i]);
