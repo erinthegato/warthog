@@ -326,6 +326,21 @@ int main(int argc, char **argv)
         G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     }
 
+    /* the far end of the runway, close up: the painted lines, stripes and number must stay straight */
+    {
+        double x, z;
+        airport_point(&ap, ap.len / 2 - 90, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap.hdg);
+        run(0.2f);
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; run(1.5f);
+        snap("13b_runway_far_end");
+        airport_point(&ap, ap.len / 2 - 400, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap.hdg);
+        run(0.2f);
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; run(0.5f);
+        snap("13c_runway_far_end_cockpit");
+    }
+
     /* the autopilot holds height and heading */
     {
         double x, z;

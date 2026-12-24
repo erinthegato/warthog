@@ -194,7 +194,9 @@ static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *te
     if (g_ncmd >= MAX_CMDS) return;
     const CV *v[3] = {v0, v1, v2};
     float sx[3], sy[3], at[3][NA];
-    int persp = !r3d_opt.affine && (flags & R3D_TEX);
+    /* ground markings (runways, apron) are always perspective correct: they are big flat quads seen at a
+       low angle, where the PS1 wobble bends the painted lines into zigzags */
+    int persp = (!r3d_opt.affine || (flags & R3D_DECAL)) && (flags & R3D_TEX);
     for (int i = 0; i < 3; i++) {
         float iz = 1.0f / v[i]->p[2];
         sx[i] = R3D_W * 0.5f + v[i]->p[0] * g_f * iz;

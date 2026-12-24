@@ -305,7 +305,15 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
     copy3(pm->light_bottom, A10_LIGHTS[A10_L_BOTTOM]);
     copy3(pm->light_land, A10_LIGHTS[A10_L_LANDING]);
     pm->span = s->wing_area / s->chord;
-    pm->wing_y = -0.5f;
+    /* how high the outer wing sits (the wing camera looks from just above it) */
+    {
+        const A10Mesh *w = &A10_PARTS[A10_WING];
+        float sum = 0;
+        int n = 0;
+        for (int i = 0; i < w->nv; i++)
+            if (fabsf(w->v[i].p[0]) > pm->span * 0.42f) { sum += w->v[i].p[1]; n++; }
+        pm->wing_y = n ? sum / n : 1.1f;
+    }
     pm->nprops = 0;
     pm->has_stores = 1;
 }

@@ -1476,7 +1476,9 @@ void game_frame(const Input *in, float dt)
     G.fps_acc += dt;
     G.fps_frames++;
     if (G.fps_acc >= 0.5f) { G.fps = G.fps_frames / G.fps_acc; G.fps_acc = 0; G.fps_frames = 0; }
-    for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0) G.toast[i].t -= dt;
+    /* messages are hidden in the pause menu, settings and controls, so their time stops there too */
+    if (G.mode != M_PAUSE && G.mode != M_SETTINGS && G.mode != M_HELP)
+        for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0) G.toast[i].t -= dt;
     if (G.tc_msg_t > 0) G.tc_msg_t -= dt;
     if (G.cam_msg_t > 0) G.cam_msg_t -= dt;
     G.env.mode = G.mode == M_TITLE ? WX_DYNAMIC : G.set.weather;
