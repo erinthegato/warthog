@@ -372,12 +372,44 @@ int main(int argc, char **argv)
     G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_zoom = 2; run(0.2f); map_fill(); snap("33_map");
     G.mode = M_SETTINGS; G.cursor2 = 0; run(0.2f); snap("35_settings");
     G.mode = M_HELP; run(0.2f); snap("36_help");
-    G.mode = M_WALK;
-    G.walk_x = a->x; G.walk_z = a->z;
+    game_start_walk();   /* back at the foot of the ladder */
+    run(2.5f);
+    CHECK(G.ladder == 0, "the ladder should go back up after climbing down (%.2f)", G.ladder);
+    CHECK(strstr(G.walk_prompt, "Open the boarding ladder") != NULL, "at the ladder: '%s'", G.walk_prompt);
+
+    /* boarding: open the ladder, climb up, strap in */
+    press(BTN_CROSS);
+    CHECK(G.mode == M_BOARD, "X at the ladder should start boarding (mode %d)", G.mode);
+    for (int i = 0; i < 60 * 3 && G.mode == M_BOARD && G.board_phase < B_LADDER; i++) frame();
+    run(0.9f); snap("21_board_ladder_opening");
+    for (int i = 0; i < 60 * 4 && G.mode == M_BOARD && G.board_phase < B_CLIMB; i++) frame();
+    CHECK(G.ladder >= 1, "the ladder should be all the way down before the climb (%.2f)", G.ladder);
+    run(0.3f); snap("22_board_ladder_down");
+    run(1.4f); snap("23_board_climbing");
+    for (int i = 0; i < 60 * 4 && G.mode == M_BOARD && G.board_phase < B_STEPIN; i++) frame();
+    run(0.75f); snap("24_board_step_in");
+    for (int i = 0; i < 60 * 4 && G.mode == M_BOARD && G.board_phase < B_STRAP; i++) frame();
+    run(0.6f); snap("25_board_strap_lap");
+    run(1.9f); snap("26_board_strap_shoulder");
+    run(1.5f); snap("27_board_strapped");
+    for (int i = 0; i < 60 * 10 && G.mode == M_BOARD; i++) frame();
+    CHECK(G.mode == M_FLY && G.cam_shown == CAM_COCKPIT, "boarding should end in the cockpit view (mode %d cam %d)", G.mode, G.cam_shown);
+    run(2.5f);
+    CHECK(G.ladder == 0, "the ladder should be put away once you are in (%.2f)", G.ladder);
+    snap("28_board_in_seat");
+
+    /* the PLANE button from the far side of the jet boards too, and circle skips it */
+    tap_hud(2); run(0.5f);
+    G.walk_x = a->x + a->rot[0] * 3.0f; G.walk_z = a->z + a->rot[2] * 3.0f;
     run(0.2f);
     tap_hud(2);
     run(0.2f);
-    CHECK(G.mode == M_FLY, "back in the jet (mode %d)", G.mode);
+    CHECK(G.mode == M_BOARD, "PLANE button should start boarding (mode %d)", G.mode);
+    run(0.5f);
+    G.cam = CAM_CHASE;
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_FLY && G.cam_shown == CAM_COCKPIT, "circle should skip to the seat (mode %d)", G.mode);
+    run(2.5f);
 
     /* night and the crash screen */
     G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;

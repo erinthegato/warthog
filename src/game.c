@@ -807,6 +807,24 @@ static void flight_events(void)
 
 /* ------------------------------------------------------------------ walking */
 
+/* send the boarding ladder down (1) or back up (0); its motor whirs as it moves */
+static void set_ladder(int out)
+{
+    if (G.ladder_out == out) return;
+    G.ladder_out = out;
+    float d = G.mode == M_WALK || G.mode == M_BOARD ? 1.0f : 0.5f;
+    audio_play(SND_FLAPS, 0.5f * d, 1.3f);
+}
+
+static void ladder_update(float dt)
+{
+    float want = G.ladder_out ? 1.0f : 0.0f;
+    float step = dt * 0.5f;   /* two seconds all the way */
+    if (G.ladder < want) G.ladder = fminf(want, G.ladder + step);
+    else if (G.ladder > want) G.ladder = fmaxf(want, G.ladder - step);
+    model_set_ladder(G.ladder);
+}
+
 void game_start_walk(void)
 {
     Aircraft *a = &G.ac;
@@ -814,15 +832,23 @@ void game_start_walk(void)
     G.look_yaw = G.look_pitch = 0;
     G.tc_idx = 0;
     if (a->on_ground) {
-        /* climb out on the left side, facing away from the plane */
+        /* climb down the ladder on the left side and step away from it, facing away from the
+         * plane; the ladder goes back up behind you */
         double x, y, z;
-        float side = s->fus_h * 0.5f + 1.8f;
-        ac_to_world(a, -side, 0, s->length * 0.12f, &x, &y, &z);
-        if (world_is_water(x, z)) ac_to_world(a, side, 0, s->length * 0.12f, &x, &y, &z);
+        float foot[3], up[3], out[3];
+        model_ladder_point(0, foot);
+        model_ladder_dirs(up, out);
+        ac_to_world(a, foot[0] + out[0] * 1.1f, 0, foot[2], &x, &y, &z);
+        if (world_is_water(x, z)) {
+            float side = s->fus_h * 0.5f + 1.8f;
+            ac_to_world(a, side, 0, s->length * 0.12f, &x, &y, &z);
+        }
         G.walk_x = x; G.walk_z = z;
         G.walk_y = scene_ground(x, z);
         G.walk_yaw = a->heading - PI_F / 2;
         G.walk_jump = 0; G.walk_vy = 0;
+        G.ladder = 1;
+        set_ladder(0);
         a->throttle = 0;
         a->park_brake = 1;
         a->canopy_open = 1;   /* climbing out: the canopy goes up */
@@ -840,6 +866,7 @@ void game_start_walk(void)
 void game_back_to_cockpit(void)
 {
     G.mode = M_FLY;
+    set_ladder(0);
     G.chat_t = 0;
     G.look_yaw = G.look_pitch = 0;
     G.cam_shown = G.cam == CAM_CINEMA ? CAM_CHASE : G.cam;
@@ -865,7 +892,16 @@ static void walk_targets(void)
     if (dp < fmax(s->length * 0.6, 6.0) + 3) {
         G.walk_target = WT_PLANE;
         best = dp;
-        snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb into the %s", s->name);
+        /* standing at the ladder: open it, or climb it once it is down */
+        float foot[3], up[3], out[3];
+        double fx, fy, fz;
+        model_ladder_point(0, foot);
+        model_ladder_dirs(up, out);
+        ac_to_world(&G.ac, foot[0] + out[0] * 0.6f, 0, foot[2], &fx, &fy, &fz);
+        if (world_dist(G.walk_x, G.walk_z, fx, fz) < 2.2)
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, G.ladder > 0.5f ? "X: Climb the ladder" : "X: Open the boarding ladder");
+        else
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb into the %s", s->name);
     }
     (void)best;
     return;
@@ -894,7 +930,7 @@ static void walk_update(const Input *in, float dt)
         int b = ui_hud_touch(in->tx, in->ty);
         if (b == HB_MAP || b == HB_MENU) { hud_button(b); return; }
         if (b == HB_WALK) {
-            if (G.walk_target == WT_PLANE) game_back_to_cockpit();
+            if (G.walk_target == WT_PLANE) game_start_board();
             else toast(RGB(255, 210, 120), "Walk back to your plane to get in");
             return;
         }
@@ -932,7 +968,7 @@ static void walk_update(const Input *in, float dt)
     Airport ap;
     if (in->pressed & BTN_CROSS) {
         switch (G.walk_target) {
-        case WT_PLANE: game_back_to_cockpit(); toast(RGB(200, 230, 255), "In the cockpit. D-pad up = more power, X = brakes."); break;
+        case WT_PLANE: game_start_board(); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
         case WT_TERMINAL:
             if (airport_at(G.walk_x, G.walk_z, &ap)) game_make_board(&ap);
@@ -941,6 +977,217 @@ static void walk_update(const Input *in, float dt)
         default: break;
         }
     }
+    env_update(&G.env, dt * day_rate(), dt, G.walk_x, G.walk_z);
+}
+
+/* ------------------------------------------------------------------ boarding */
+
+#define CLIMB_TIME 3.4f
+#define CLIMB_STEPS 9
+#define STEPIN_TIME 1.9f
+#define STRAP_TIME 4.6f
+#define STRAP_FROM 0.5f      /* the straps go on from here ... */
+#define STRAP_FOR 3.5f       /* ... and take this long */
+#define SETTLE_TIME 0.8f
+
+static float ease(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+
+static void world_to_plane(const Aircraft *a, double wx, double wy, double wz, float *o)
+{
+    double d[3] = {wx - a->x, wy - a->y, wz - a->z};
+    for (int i = 0; i < 3; i++) o[i] = (float)(d[0] * a->rot[i * 3] + d[1] * a->rot[i * 3 + 1] + d[2] * a->rot[i * 3 + 2]);
+}
+
+/* where you stand at the bottom of the ladder (plane space, on the ground) */
+static void ladder_stand(float *p)
+{
+    float up[3], out[3];
+    model_ladder_point(0, p);
+    model_ladder_dirs(up, out);
+    p[0] += out[0] * 0.5f;
+}
+
+float game_strap_t(void)
+{
+    if (G.mode != M_BOARD || G.board_phase < B_STRAP) return 0;
+    if (G.board_phase > B_STRAP) return 1;
+    return fminf(1.0f, fmaxf(0.0f, (G.board_t - STRAP_FROM) / STRAP_FOR));
+}
+
+void game_start_board(void)
+{
+    Aircraft *a = &G.ac;
+    float stand[3], me[3];
+    ladder_stand(stand);
+    world_to_plane(a, G.walk_x, G.walk_y, G.walk_z, me);
+    float dx = stand[0] - me[0], dz = stand[2] - me[2], d = sqrtf(dx * dx + dz * dz);
+    PilotPose *p = &G.pilot;
+    memset(p, 0, sizeof *p);
+    p->pos[1] = stand[1];
+    G.board_t = 0;
+    G.look_yaw = G.look_pitch = 0;
+    G.autostart = 0;
+    a->canopy_open = 1;
+    if (d > 0.05f && d < 5.0f && me[0] < -0.4f) {
+        /* walk the last few steps to the ladder */
+        G.board_phase = B_APPROACH;
+        G.board_len = d / 1.5f + 0.4f;
+        G.board_from[0] = me[0]; G.board_from[1] = stand[1]; G.board_from[2] = me[2];
+        G.board_from_yaw = wrap_angle(G.walk_yaw - a->heading);
+    } else {
+        /* too far round the plane: start at the ladder */
+        G.board_phase = B_APPROACH;
+        G.board_len = 0;
+        memcpy(G.board_from, stand, sizeof stand);
+        G.board_from_yaw = PI_F / 2;
+    }
+    G.mode = M_BOARD;
+}
+
+static void board_finish(void)
+{
+    Aircraft *a = &G.ac;
+    set_ladder(0);
+    G.mode = M_FLY;
+    G.cam = G.cam_shown = CAM_COCKPIT;
+    G.look_yaw = G.look_pitch = 0;
+    G.chat_t = 0;
+    if (a->eng_state[0] == SYS_RUN || a->eng_state[1] == SYS_RUN) toast(RGB(200, 230, 255), "Strapped in.");
+    else toast(RGB(200, 230, 255), "Strapped in and ready to start the engines.");
+}
+
+static void board_next(int phase)
+{
+    G.board_phase = phase;
+    G.board_t = 0;
+    if (phase == B_LADDER) set_ladder(1);
+    /* the crew chief puts the ladder away while you strap in */
+    if (phase == B_STRAP) set_ladder(0);
+}
+
+static void lerpv(float *o, const float *a, const float *b, float t)
+{
+    for (int i = 0; i < 3; i++) o[i] = a[i] + (b[i] - a[i]) * t;
+}
+
+static void board_update(const Input *in, float dt)
+{
+    Aircraft *a = &G.ac;
+    PilotPose *p = &G.pilot;
+    /* circle, START or a tap skips straight to the seat */
+    if ((in->pressed & (BTN_CIRCLE | BTN_START)) || in->tapped) { board_finish(); return; }
+    float prev_t = G.board_t;
+    G.board_t += dt;
+    float t = G.board_t;
+    float stand[3], up[3], out[3];
+    ladder_stand(stand);
+    model_ladder_dirs(up, out);
+    float tilt = asinf(up[0]);
+    float s_top = model_ladder_length() - 0.62f;   /* feet on the top rung but one */
+    p->lean = 0;
+    p->arm[0] = p->arm[1] = 0;
+    p->leg[0] = p->leg[1] = 0;
+
+    switch (G.board_phase) {
+    case B_APPROACH: {
+        float walk = G.board_len - 0.4f;
+        if (G.board_len <= 0) { board_next(G.ladder > 0.99f ? B_CLIMB : B_LADDER); break; }
+        float k = walk > 0 ? fminf(1.0f, t / walk) : 1.0f;
+        lerpv(p->pos, G.board_from, stand, k);
+        float dx = stand[0] - G.board_from[0], dz = stand[2] - G.board_from[2];
+        float go = atan2f(dx, dz);
+        if (k < 1) {
+            /* turn toward the ladder in the first moment, then walk */
+            float tk = ease(t / 0.3f);
+            p->yaw = G.board_from_yaw + wrap_angle(go - G.board_from_yaw) * tk;
+            float sw = sinf(t * 7.0f) * 0.5f;
+            p->leg[0] = sw; p->leg[1] = -sw;
+            p->arm[0] = -sw * 0.6f; p->arm[1] = sw * 0.6f;
+            if ((int)(prev_t * 7.0f / PI_F) != (int)(t * 7.0f / PI_F)) audio_play(SND_FOOTSTEP, 0.5f, 1.0f);
+        } else {
+            /* face the plane */
+            float tk = ease((t - walk) / 0.4f);
+            p->yaw = go + wrap_angle(PI_F / 2 - go) * tk;
+        }
+        if (t >= G.board_len) board_next(G.ladder > 0.99f ? B_CLIMB : B_LADDER);
+        break;
+    }
+    case B_LADDER:
+        /* press the button on the side of the nose; the door opens and the ladder comes down */
+        memcpy(p->pos, stand, sizeof stand);
+        p->yaw = PI_F / 2;
+        p->arm[1] = 1.7f * ease(t / 0.3f) * (1 - ease((t - 0.7f) / 0.3f));
+        if (t > 0.25f && prev_t <= 0.25f) audio_play(SND_CLICK_BUTTON, 0.5f, 0.8f);
+        if (G.ladder >= 1 && t > 1.0f) board_next(B_CLIMB);
+        break;
+    case B_CLIMB: {
+        float k = fminf(1.0f, t / CLIMB_TIME);
+        float ph = k * CLIMB_STEPS * PI_F;
+        /* up one rung at a time: quick lift, short pause */
+        float stepk = k * CLIMB_STEPS, whole = floorf(stepk), part = stepk - whole;
+        float s = (whole + ease(part * 1.4f)) / CLIMB_STEPS * s_top;
+        float off = 0.5f + (0.22f - 0.5f) * ease(k * 8);   /* step in close to the ladder */
+        float base[3];
+        model_ladder_point(s, base);
+        for (int i = 0; i < 3; i++) p->pos[i] = base[i] + out[i] * off;
+        p->pos[1] = base[1];
+        p->yaw = PI_F / 2;
+        p->lean = -tilt;
+        float sw = sinf(ph);
+        p->arm[0] = 2.75f + 0.3f * sw; p->arm[1] = 2.75f - 0.3f * sw;
+        p->leg[0] = 0.45f + 0.45f * sw; p->leg[1] = 0.45f - 0.45f * sw;
+        if ((int)(prev_t / CLIMB_TIME * CLIMB_STEPS) != (int)(t / CLIMB_TIME * CLIMB_STEPS) && k < 1)
+            audio_play(SND_FOOTSTEP, 0.6f, 1.45f);   /* boots on the metal rungs */
+        if (t >= CLIMB_TIME) board_next(B_STEPIN);
+        break;
+    }
+    case B_STEPIN: {
+        /* over the side and into the seat: from the ladder, a foot on the sill, stand in the seat, sit */
+        float top[3];
+        model_ladder_point(s_top, top);
+        for (int i = 0; i < 3; i++) top[i] += out[i] * 0.22f;
+        top[1] -= out[1] * 0.22f;
+        static const float KT[4] = {0, 0.35f, 0.7f, 1.0f};
+        float kp[4][3] = {{0}, {-0.6f, 1.86f, 5.25f}, {-0.1f, 1.32f, 5.28f}, {0, 0.52f, 5.17f}};
+        memcpy(kp[0], top, sizeof top);
+        float kyaw[4] = {PI_F / 2, PI_F / 2, 0.35f, 0};
+        float klean[4] = {-tilt, -0.35f, -0.1f, 0.08f};
+        float karm[4][2] = {{2.75f, 2.75f}, {1.3f, 1.6f}, {0.7f, 0.9f}, {0.75f, 0.75f}};
+        float kleg[4][2] = {{0.45f, 0.45f}, {0.2f, 1.1f}, {0.1f, 0.3f}, {1.45f, 1.45f}};
+        float k = fminf(1.0f, t / STEPIN_TIME);
+        int i = k < KT[1] ? 0 : k < KT[2] ? 1 : 2;
+        float u = ease((k - KT[i]) / (KT[i + 1] - KT[i]));
+        lerpv(p->pos, kp[i], kp[i + 1], u);
+        p->yaw = kyaw[i] + (kyaw[i + 1] - kyaw[i]) * u;
+        p->lean = klean[i] + (klean[i + 1] - klean[i]) * u;
+        for (int j = 0; j < 2; j++) {
+            p->arm[j] = karm[i][j] + (karm[i + 1][j] - karm[i][j]) * u;
+            p->leg[j] = kleg[i][j] + (kleg[i + 1][j] - kleg[i][j]) * u;
+        }
+        if (k > 0.3f && prev_t / STEPIN_TIME <= 0.3f) audio_play(SND_FOOTSTEP, 0.45f, 1.2f);
+        if (k > 0.95f && prev_t / STEPIN_TIME <= 0.95f) audio_play(SND_FOOTSTEP, 0.35f, 0.8f);
+        if (t >= STEPIN_TIME) board_next(B_STRAP);
+        break;
+    }
+    case B_STRAP: {
+        /* each strap clicks into the buckle; then a last pull to tighten them */
+        float s0 = (prev_t - STRAP_FROM) / STRAP_FOR, s1 = (t - STRAP_FROM) / STRAP_FOR;
+        for (int i = 0; i < 4; i++) {
+            float at = (i + 0.8f) / 4;
+            if (s0 < at && s1 >= at) audio_play(SND_CLICK_BUTTON, 0.65f, 0.7f);
+        }
+        if (s0 < 1.03f && s1 >= 1.03f) audio_play(SND_CLICK, 0.6f, 0.6f);
+        if (t >= STRAP_TIME) board_next(B_SETTLE);
+        break;
+    }
+    case B_SETTLE:
+        if (t >= SETTLE_TIME) { board_finish(); return; }
+        break;
+    }
+    /* keep the "you are here" point on the pilot, for sounds, weather and the map */
+    double wx, wy, wz;
+    ac_to_world(a, p->pos[0], p->pos[1], p->pos[2], &wx, &wy, &wz);
+    G.walk_x = wx; G.walk_z = wz; G.walk_y = wy;
     env_update(&G.env, dt * day_rate(), dt, G.walk_x, G.walk_z);
 }
 
@@ -1073,7 +1320,8 @@ static void sounds_update(float dt)
     int title = ui_in_title_menus();
     audio_music(title);
     int m = G.mode;
-    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH;
+    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH || m == M_BOARD;
+    int on_foot = m == M_WALK || (m == M_BOARD && G.board_phase < B_STRAP);
     float muffle = world ? 1.0f : 0.25f;          /* menus over the game keep things quiet */
 
     if (!title) {
@@ -1095,7 +1343,7 @@ static void sounds_update(float dt)
         pitch[eng] = (0.85f + 0.4f * thr + 0.05f * spd) * (0.3f + 0.7f * run);
         pitch[SND_ENGINE_EXT] = pitch[eng];
 
-        double x = m == M_WALK ? G.walk_x : a->x, z = m == M_WALK ? G.walk_z : a->z;
+        double x = on_foot ? G.walk_x : a->x, z = on_foot ? G.walk_z : a->z;
         float rain = env_rain(&G.env, x, z);
         float w = a->on_ground ? 0 : fminf(1.0f, fmaxf(0.0f, (a->ias - 15.0f) / 110.0f));
         float gust = sqrtf(a->gust[0] * a->gust[0] + a->gust[1] * a->gust[1] + a->gust[2] * a->gust[2]);
@@ -1103,7 +1351,7 @@ static void sounds_update(float dt)
         int at_airport = airport_at(x, z, &ap);
         int outside = m == M_FLY && G.cam_shown != CAM_COCKPIT;
 
-        if (m == M_WALK) {
+        if (on_foot) {
             float d = (float)world_dist(G.walk_x, G.walk_z, a->x, a->z);
             want[SND_ENGINE_EXT] = ev / (1.0f + d / 25.0f);
             float wx, wz;
@@ -1256,11 +1504,15 @@ void game_frame(const Input *in, float dt)
     case M_WALK:
         walk_update(in, dt);
         break;
+    case M_BOARD:
+        board_update(in, dt);
+        break;
     default:
         ui_input(in);
         /* a menu opened in flight pauses the game */
         break;
     }
+    ladder_update(dt);
     view_update(in, dt);
     sounds_update(dt);
 

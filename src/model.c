@@ -822,15 +822,18 @@ void model_glow(double x, double y, double z, float size, int r, int g, int b)
     r3d_draw(v, 9, idx, 8, NULL, R3D_ADD | R3D_NO_ZWRITE | R3D_NO_FOG | R3D_TWO_SIDED);
 }
 
+static void draw_ladder(const Xform *xf);
+
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time)
 {
     const PlaneModel *pm = model_plane(a->type);
     const PlaneSpec *s = &PLANES[a->type];
     (void)time;
+    int near = 1;
     if (!inside) {
         const R3DCam *cam = r3d_camera();
         double dx = xf->x - cam->x, dy = xf->y - cam->y, dz = xf->z - cam->z;
-        if (dx * dx + dy * dy + dz * dz > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) pm = model_plane_far(a->type);
+        if (dx * dx + dy * dy + dz * dz > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) { pm = model_plane_far(a->type); near = 0; }
     }
     if (!inside) {
         mesh_draw(&pm->fus, xf);
@@ -855,6 +858,7 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             g.x += xf->rot[3] * up; g.y += xf->rot[4] * up; g.z += xf->rot[5] * up;
             mesh_draw(&pm->gear, &g);
         }
+        if (near && a->type == PLANE_A10) draw_ladder(xf);
     }
     mesh_draw(&pm->wing, xf);
     draw_stores(pm, a, xf);
@@ -995,4 +999,312 @@ void model_draw_cabin(const Aircraft *a, const Xform *xf, int pax, double eye_z)
         p.z += xf->rot[2] * pm->seat[i][0] + xf->rot[5] * pm->seat[i][1] + xf->rot[8] * pm->seat[i][2];
         mesh_draw(&g_seated[(h >> 20) & 3], &p);
     }
+}
+
+/* ---------------------------------------------------------------- boarding the A-10 */
+
+/* The A-10's boarding ladder lives in a well in the left side of the nose, under the cockpit.
+ * A small door swings open, the folded ladder tips out, and its three sections slide down
+ * one inside the other until the bottom one stands on the ground. (Plane space, metres.) */
+#define LAD_SECTIONS 3
+#define LAD_OVERLAP 0.10f
+static const float LAD_TOP[3] = {-0.71f, 1.62f, 5.30f};    /* top of the ladder, out */
+static const float LAD_STOW[3] = {-0.56f, 1.62f, 5.30f};   /* top of the ladder, put away inside */
+static const float LAD_HINGE_Z = 5.57f;                    /* the door's hinge, at its front edge */
+static Mesh g_lad_sec[LAD_SECTIONS], g_lad_door, g_lad_well;
+static float g_lad_foot[3], g_lad_up[3], g_lad_out[3], g_lad_len, g_lad_sec_len, g_lad_tilt;
+static int g_lad_built;
+static float g_ladder;
+
+static float smooth01(float t)
+{
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    return t * t * (3 - 2 * t);
+}
+
+static void build_ladder(void)
+{
+    const PlaneSpec *s = &PLANES[PLANE_A10];
+    g_lad_foot[0] = -1.12f; g_lad_foot[1] = -s->gear_h + 0.03f; g_lad_foot[2] = LAD_TOP[2];
+    float d[3] = {LAD_TOP[0] - g_lad_foot[0], LAD_TOP[1] - g_lad_foot[1], 0};
+    g_lad_len = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    g_lad_up[0] = d[0] / g_lad_len; g_lad_up[1] = d[1] / g_lad_len; g_lad_up[2] = 0;
+    /* out = forward x up (faces away from the plane) */
+    g_lad_out[0] = -g_lad_up[1]; g_lad_out[1] = g_lad_up[0]; g_lad_out[2] = 0;
+    g_lad_tilt = asinf(g_lad_up[0]);
+    g_lad_sec_len = (g_lad_len + LAD_OVERLAP * (LAD_SECTIONS - 1)) / LAD_SECTIONS;
+
+    /* a section in its own space: x along the plane (rail to rail), y up the ladder, z out.
+     * (0,0,0) is the middle of its top end */
+    u32 rail = RGB(176, 178, 172), rung = RGB(60, 62, 60), foot = RGB(36, 36, 36);
+    float L = g_lad_sec_len;
+    for (int i = 0; i < LAD_SECTIONS; i++) {
+        Mesh *m = &g_lad_sec[i];
+        mesh_init(m, NULL, 0);
+        float w = 0.46f - i * 0.05f;
+        mesh_box(m, -w / 2, -L / 2, 0, 0.018f, L / 2, 0.014f, rail);
+        mesh_box(m, w / 2, -L / 2, 0, 0.018f, L / 2, 0.014f, rail);
+        for (float y = -0.12f; y > -L + 0.04f; y -= 0.29f) mesh_box(m, 0, y, 0, w / 2, 0.016f, 0.024f, rung);
+        if (i == 0) {
+            /* hooks at the top that sit in the well */
+            mesh_box(m, -w / 2, 0.02f, -0.05f, 0.02f, 0.02f, 0.06f, rail);
+            mesh_box(m, w / 2, 0.02f, -0.05f, 0.02f, 0.02f, 0.06f, rail);
+        }
+        if (i == LAD_SECTIONS - 1) {
+            /* rubber feet */
+            mesh_box(m, -w / 2, -L + 0.02f, 0, 0.03f, 0.03f, 0.05f, foot);
+            mesh_box(m, w / 2, -L + 0.02f, 0, 0.03f, 0.03f, 0.05f, foot);
+        }
+    }
+    /* the door (hinged at its front edge) and the dark well behind it */
+    mesh_init(&g_lad_door, NULL, 0);
+    mesh_box(&g_lad_door, -0.682f, 1.04f, LAD_HINGE_Z - 0.27f, 0.008f, 0.6f, 0.26f, RGB(122, 124, 128));
+    mesh_box(&g_lad_door, -0.672f, 1.04f, LAD_HINGE_Z - 0.27f, 0.003f, 0.55f, 0.22f, RGB(150, 152, 150));
+    mesh_init(&g_lad_well, NULL, 0);
+    mesh_box(&g_lad_well, -0.676f, 1.04f, LAD_HINGE_Z - 0.27f, 0.004f, 0.6f, 0.26f, RGB(22, 24, 26));
+    g_lad_built = 1;
+}
+
+void model_set_ladder(float t) { g_ladder = t < 0 ? 0 : t > 1 ? 1 : t; }
+
+float model_ladder_length(void)
+{
+    if (!g_lad_built) build_ladder();
+    return g_lad_len;
+}
+
+void model_ladder_point(float s, float *p)
+{
+    if (!g_lad_built) build_ladder();
+    for (int i = 0; i < 3; i++) p[i] = g_lad_foot[i] + g_lad_up[i] * s;
+}
+
+void model_ladder_dirs(float *up, float *out)
+{
+    if (!g_lad_built) build_ladder();
+    for (int i = 0; i < 3; i++) { up[i] = g_lad_up[i]; out[i] = g_lad_out[i]; }
+}
+
+/* a placement in plane space: origin o, tipped by tilt about the forward axis (up leans right) */
+static void lad_xf(Xform *out, const Xform *plane, const float *o, float tilt)
+{
+    Xform c;
+    float sn = sinf(tilt), cs = cosf(tilt);
+    c.x = o[0]; c.y = o[1]; c.z = o[2];
+    /* right = plane forward, up = (sin, cos, 0), forward = right x up */
+    float r[9] = {0, 0, 1, sn, cs, 0, -cs, sn, 0};
+    memcpy(c.rot, r, sizeof r);
+    xf_mul(out, plane, &c);
+}
+
+static void draw_ladder(const Xform *xf)
+{
+    if (g_ladder <= 0.001f) return;
+    if (!g_lad_built) build_ladder();
+    float t = g_ladder;
+    /* the door swings open first */
+    Xform d;
+    xf_local(&d, xf, -0.675f, 0, LAD_HINGE_Z, 1, smooth01(t / 0.2f) * 1.75f);
+    mesh_draw(&g_lad_well, xf);
+    mesh_draw(&g_lad_door, &d);
+    if (t < 0.12f) return;
+    /* the folded ladder tips out of the well, then the lower sections slide down */
+    float k = smooth01((t - 0.15f) / 0.25f);
+    float o[3];
+    for (int i = 0; i < 3; i++) o[i] = LAD_STOW[i] + (LAD_TOP[i] - LAD_STOW[i]) * k;
+    float tilt = g_lad_tilt * k;
+    float step = g_lad_sec_len - LAD_OVERLAP;
+    float ext[LAD_SECTIONS] = {0, smooth01((t - 0.4f) / 0.3f) * step, 0};
+    ext[2] = ext[1] + smooth01((t - 0.7f) / 0.3f) * step;
+    float up[3] = {sinf(tilt), cosf(tilt), 0}, out[3] = {-cosf(tilt), sinf(tilt), 0};
+    for (int i = 0; i < LAD_SECTIONS; i++) {
+        float p[3];
+        for (int j = 0; j < 3; j++) p[j] = o[j] - up[j] * ext[i] + out[j] * 0.032f * i;
+        Xform s;
+        lad_xf(&s, xf, p, tilt);
+        mesh_draw(&g_lad_sec[i], &s);
+    }
+}
+
+/* ---- the pilot ---- */
+
+static Mesh g_pil_body, g_pil_arm, g_pil_leg;
+static int g_pil_built;
+static const u32 SUIT = RGB(92, 98, 66), VEST = RGB(66, 70, 50), GLOVE = RGB(34, 32, 30);
+
+static void build_pilot(void)
+{
+    mesh_init(&g_pil_body, NULL, 0);
+    mesh_box(&g_pil_body, 0, 1.17f, 0, 0.2f, 0.3f, 0.12f, SUIT);
+    mesh_box(&g_pil_body, 0, 1.3f, 0, 0.21f, 0.18f, 0.135f, VEST);        /* survival vest and harness */
+    mesh_box(&g_pil_body, 0, 1.58f, 0, 0.09f, 0.1f, 0.09f, RGB(222, 178, 140));
+    mesh_box(&g_pil_body, 0, 1.68f, -0.01f, 0.13f, 0.13f, 0.135f, RGB(204, 206, 200)); /* helmet */
+    mesh_box(&g_pil_body, 0, 1.65f, 0.12f, 0.1f, 0.045f, 0.025f, RGB(34, 36, 46));     /* visor */
+    mesh_init(&g_pil_arm, NULL, 0);
+    mesh_box(&g_pil_arm, 0, -0.27f, 0, 0.06f, 0.27f, 0.065f, SUIT);
+    mesh_box(&g_pil_arm, 0, -0.6f, 0, 0.05f, 0.06f, 0.055f, GLOVE);
+    mesh_init(&g_pil_leg, NULL, 0);
+    mesh_box(&g_pil_leg, 0, -0.4f, 0, 0.085f, 0.4f, 0.09f, SUIT);
+    mesh_box(&g_pil_leg, 0, -0.81f, 0.04f, 0.09f, 0.05f, 0.14f, GLOVE);    /* boots */
+    g_pil_built = 1;
+}
+
+void model_draw_pilot(const Xform *plane, const PilotPose *p)
+{
+    if (!g_pil_built) build_pilot();
+    Xform b0 = *plane, b1, b;
+    b0.x = plane->x + plane->rot[0] * p->pos[0] + plane->rot[3] * p->pos[1] + plane->rot[6] * p->pos[2];
+    b0.y = plane->y + plane->rot[1] * p->pos[0] + plane->rot[4] * p->pos[1] + plane->rot[7] * p->pos[2];
+    b0.z = plane->z + plane->rot[2] * p->pos[0] + plane->rot[5] * p->pos[1] + plane->rot[8] * p->pos[2];
+    xf_local(&b1, &b0, 0, 0, 0, 1, p->yaw);
+    xf_local(&b, &b1, 0, 0.85f, 0, 0, p->lean);
+    mesh_draw(&g_pil_body, &b);
+    for (int side = 0; side < 2; side++) {
+        float sx = side ? 1.0f : -1.0f;
+        Xform l;
+        xf_local(&l, &b, sx * 0.27f, 1.44f, 0, 0, p->arm[side]);
+        Xform a = l;
+        a.x = l.x + l.rot[0] * sx * 0.27f + l.rot[3] * 1.44f;
+        a.y = l.y + l.rot[1] * sx * 0.27f + l.rot[4] * 1.44f;
+        a.z = l.z + l.rot[2] * sx * 0.27f + l.rot[5] * 1.44f;
+        mesh_draw(&g_pil_arm, &a);
+        xf_local(&l, &b, sx * 0.1f, 0.85f, 0, 0, p->leg[side]);
+        a = l;
+        a.x = l.x + l.rot[0] * sx * 0.1f + l.rot[3] * 0.85f;
+        a.y = l.y + l.rot[1] * sx * 0.1f + l.rot[4] * 0.85f;
+        a.z = l.z + l.rot[2] * sx * 0.1f + l.rot[5] * 0.85f;
+        mesh_draw(&g_pil_leg, &a);
+    }
+}
+
+/* ---- strapping in, seen from the seat ---- */
+
+static Mesh g_harness, g_seat_body;
+static int g_harness_built;
+
+/* a flat strap from a to b, w wide, its face turned toward n */
+static void strap_seg(Mesh *m, const float *a, const float *b, const float *n, float w, u32 col)
+{
+    float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float s[3] = {d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]};
+    float l = sqrtf(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+    if (l < 1e-5f) return;
+    for (int i = 0; i < 3; i++) s[i] *= w * 0.5f / l;
+    float p0[3], p1[3], p2[3], p3[3];
+    for (int i = 0; i < 3; i++) { p0[i] = a[i] - s[i]; p1[i] = a[i] + s[i]; p2[i] = b[i] + s[i]; p3[i] = b[i] - s[i]; }
+    mesh_quad(m, p0, p1, p2, p3, NULL, NULL, col);
+}
+
+/* a box from a to b (an arm or a leg), h thick */
+static void limb(Mesh *m, const float *a, const float *b, float h, u32 col)
+{
+    float n[3] = {0, 1, 0};
+    float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    if (fabsf(d[1]) > fabsf(d[0]) + fabsf(d[2])) { n[0] = 0; n[1] = 0; n[2] = 1; }
+    /* four sides of a square tube */
+    float s1[3] = {d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]};
+    float l1 = sqrtf(s1[0] * s1[0] + s1[1] * s1[1] + s1[2] * s1[2]);
+    if (l1 < 1e-5f) return;
+    for (int i = 0; i < 3; i++) s1[i] *= h / l1;
+    float s2[3] = {d[1] * s1[2] - d[2] * s1[1], d[2] * s1[0] - d[0] * s1[2], d[0] * s1[1] - d[1] * s1[0]};
+    float l2 = sqrtf(s2[0] * s2[0] + s2[1] * s2[1] + s2[2] * s2[2]);
+    for (int i = 0; i < 3; i++) s2[i] *= h / l2;
+    float mid[3] = {(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2};
+    float c[4][2] = {{1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
+    for (int k = 0; k < 4; k++) {
+        const float *u = c[k], *v = c[(k + 1) & 3];
+        float p0[3], p1[3], p2[3], p3[3];
+        for (int i = 0; i < 3; i++) {
+            float o0 = s1[i] * u[0] + s2[i] * u[1], o1 = s1[i] * v[0] + s2[i] * v[1];
+            p0[i] = a[i] + o0; p1[i] = a[i] + o1; p2[i] = b[i] + o1; p3[i] = b[i] + o0;
+        }
+        mesh_quad(m, p0, p1, p2, p3, mid, NULL, col);
+    }
+}
+
+static void lerp3(float *o, const float *a, const float *b, float t)
+{
+    for (int i = 0; i < 3; i++) o[i] = a[i] + (b[i] - a[i]) * t;
+}
+
+void model_draw_harness(const Xform *plane, float t)
+{
+    float E[3];
+    ac_eye(PLANE_A10, E);
+    const float ex = E[0], ey = E[1], ez = E[2];
+    if (!g_harness_built) {
+        mesh_init(&g_harness, NULL, R3D_TWO_SIDED);
+        mesh_init(&g_seat_body, NULL, 0);
+        /* the body and the seat, which don't move */
+        Mesh *m = &g_seat_body;
+        mesh_box(m, ex, ey - 0.47f, ez - 0.08f, 0.2f, 0.22f, 0.11f, SUIT);              /* chest */
+        mesh_box(m, ex, ey - 0.38f, ez - 0.07f, 0.21f, 0.12f, 0.115f, VEST);           /* vest */
+        for (int side = -1; side <= 1; side += 2) {
+            float hip[3] = {ex + side * 0.11f, ey - 0.68f, ez + 0.02f};
+            float knee[3] = {ex + side * 0.13f, ey - 0.6f, ez + 0.5f};
+            float boot[3] = {ex + side * 0.15f, ey - 0.92f, ez + 0.66f};
+            limb(m, hip, knee, 0.085f, SUIT);
+            limb(m, knee, boot, 0.075f, SUIT);
+            /* the seat's side and its yellow and black ejection handle */
+            mesh_box(m, ex + side * 0.27f, ey - 0.78f, ez + 0.02f, 0.035f, 0.08f, 0.24f, RGB(40, 42, 44));
+            mesh_box(m, ex + side * 0.27f, ey - 0.66f, ez + 0.12f, 0.03f, 0.035f, 0.07f, RGB(232, 196, 40));
+            mesh_box(m, ex + side * 0.27f, ey - 0.66f, ez + 0.05f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
+            mesh_box(m, ex + side * 0.27f, ey - 0.66f, ez + 0.19f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
+        }
+        mesh_box(m, ex, ey - 0.8f, ez - 0.02f, 0.24f, 0.05f, 0.22f, RGB(46, 48, 44));   /* seat pan */
+        g_harness_built = 1;
+    }
+    u32 web = RGB(184, 168, 118), metal = RGB(196, 198, 194);
+    float buckle[3] = {ex, ey - 0.55f, ez + 0.16f};
+    /* each strap: where it is fixed, a bend, where it waits, and where it clips on */
+    struct { float fix[3], bend[3], wait[3], on[3]; } st[4] = {
+        /* lap belts from the seat's sides */
+        {{ex - 0.24f, ey - 0.74f, ez - 0.02f}, {ex - 0.19f, ey - 0.55f, ez + 0.12f}, {ex - 0.31f, ey - 0.9f, ez + 0.1f}, {buckle[0] - 0.035f, buckle[1] - 0.01f, buckle[2]}},
+        {{ex + 0.24f, ey - 0.74f, ez - 0.02f}, {ex + 0.19f, ey - 0.55f, ez + 0.12f}, {ex + 0.31f, ey - 0.9f, ez + 0.1f}, {buckle[0] + 0.035f, buckle[1] - 0.01f, buckle[2]}},
+        /* shoulder straps from behind the shoulders */
+        {{ex - 0.11f, ey - 0.24f, ez - 0.2f}, {ex - 0.11f, ey - 0.25f, ez + 0.06f}, {ex - 0.26f, ey - 0.55f, ez - 0.12f}, {buckle[0] - 0.02f, buckle[1] + 0.03f, buckle[2]}},
+        {{ex + 0.11f, ey - 0.24f, ez - 0.2f}, {ex + 0.11f, ey - 0.25f, ez + 0.06f}, {ex + 0.26f, ey - 0.55f, ez - 0.12f}, {buckle[0] + 0.02f, buckle[1] + 0.03f, buckle[2]}},
+    };
+    Mesh *m = &g_harness;
+    mesh_clear(m);
+    float hand[2][3] = {{ex - 0.15f, ey - 0.5f, ez + 0.3f}, {ex + 0.15f, ey - 0.5f, ez + 0.3f}};
+    for (int i = 0; i < 4; i++) {
+        /* strap i has its quarter of t: the hand reaches for it, carries it to the buckle, comes back */
+        float q = t * 4 - i;
+        float reach = smooth01(q / 0.25f), k = smooth01((q - 0.25f) / 0.55f), ret = smooth01((q - 0.8f) / 0.2f);
+        float end[3], bend[3];
+        lerp3(end, st[i].wait, st[i].on, k);
+        /* while hanging the bend sags toward where it waits */
+        float sag[3];
+        lerp3(sag, st[i].fix, st[i].wait, 0.5f);
+        lerp3(bend, sag, st[i].bend, k);
+        float n[3] = {0, 0, 1};
+        if (i < 2) { n[0] = 0; n[1] = 1; n[2] = 0.6f; }
+        strap_seg(m, st[i].fix, bend, n, 0.05f, web);
+        strap_seg(m, bend, end, n, 0.05f, web);
+        /* the metal fitting on its end */
+        mesh_box(m, end[0], end[1], end[2], 0.022f, 0.018f, 0.008f, metal);
+        float grip = reach * (1 - ret);
+        if (grip > 0) {
+            int side = i & 1;
+            float at[3] = {end[0] + (side ? 0.03f : -0.03f), end[1] + sinf(k * 3.14159f) * 0.05f, end[2] + 0.035f};
+            float rest[3];
+            memcpy(rest, hand[side], sizeof rest);
+            lerp3(hand[side], rest, at, grip);
+        }
+    }
+    /* the buckle in the middle, once the first belt is on */
+    if (t > 0.2f) mesh_box(m, buckle[0], buckle[1], buckle[2] + 0.006f, 0.045f, 0.04f, 0.012f, metal);
+    /* arms from the shoulders to the hands */
+    for (int side = 0; side < 2; side++) {
+        float sx = side ? 1.0f : -1.0f;
+        float sh[3] = {ex + sx * 0.24f, ey - 0.3f, ez - 0.08f};
+        float el[3] = {ex + sx * 0.29f, ey - 0.52f, (sh[2] + hand[side][2]) * 0.5f};
+        limb(m, sh, el, 0.06f, SUIT);
+        limb(m, el, hand[side], 0.055f, SUIT);
+        mesh_box(m, hand[side][0], hand[side][1], hand[side][2], 0.045f, 0.035f, 0.05f, GLOVE);
+    }
+    mesh_draw(&g_seat_body, plane);
+    mesh_draw(m, plane);
 }

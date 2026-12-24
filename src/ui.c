@@ -474,11 +474,27 @@ static void hud_cabin(void)
     draw_buttons(on, "SEAT");
 }
 
+static void hud_board(void)
+{
+    static const char *STEP[] = {"Walking to the ladder", "Opening the boarding ladder", "Climbing up",
+                                 "Climbing into the cockpit", "Strapping in", "Strapped in"};
+    int ph = G.board_phase;
+    if (ph < 0 || ph > B_SETTLE) ph = 0;
+    const char *t = STEP[ph];
+    float w = gfx_text_width(20, t) + 40;
+    /* in the seat you look down at your lap, so the caption moves to the top */
+    float y = ph >= B_STRAP ? 14 : SCREEN_H - 70;
+    gfx_rect(SCREEN_W / 2 - w / 2, y, w, 36, RGBA(8, 14, 24, 190));
+    gfx_text_c(SCREEN_W / 2, y + 8, 20, C_TEXT, t);
+    gfx_text_r(SCREEN_W - 14, SCREEN_H - 24, 14, RGBA(255, 255, 255, 170), "Circle: skip");
+}
+
 void ui_hud(void)
 {
     switch (G.mode) {
     case M_FLY: hud_fly(); break;
     case M_WALK: hud_walk(); break;
+    case M_BOARD: hud_board(); break;
     case M_CABIN: hud_cabin(); break;
     default: break;
     }
@@ -1167,7 +1183,7 @@ void ui_draw_mode(void)
     default: break;
     }
     /* in menus the messages go at the very bottom so they don't cover anything */
-    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : 4, G.mode == M_MAP ? -34 : 34);
+    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : 4, G.mode == M_MAP ? -34 : 34);
 }
 
 void ui_input(const Input *in)

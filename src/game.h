@@ -7,6 +7,7 @@
 #include "env.h"
 #include "sim.h"
 #include "r3d.h"
+#include "model.h"
 
 #ifndef GAME_VERSION
 #define GAME_VERSION "dev"
@@ -54,8 +55,12 @@ typedef struct {
 
 enum {
     M_TITLE, M_FLY, M_WALK, M_CABIN, M_PAUSE, M_JOBS, M_FUEL, M_HANGAR,
-    M_MAP, M_SETTINGS, M_HELP, M_CRASH, M_CONFIRM_NEW
+    M_MAP, M_SETTINGS, M_HELP, M_CRASH, M_CONFIRM_NEW,
+    M_BOARD               /* getting into the A-10: the ladder, the climb, strapping in */
 };
+
+/* the steps of boarding (G.board_phase) */
+enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };
 
 /* cameras (SELECT changes them while flying) */
 enum { CAM_COCKPIT, CAM_CHASE, CAM_WING, CAM_TOWER, CAM_FLYBY, CAM_ORBIT, CAM_CINEMA, CAM_COUNT };
@@ -124,6 +129,14 @@ typedef struct {
     float cam_msg_t;
     int autostart;        /* step of the automatic engine start (0 = not running) */
     float autostart_t;
+    /* boarding */
+    float ladder;         /* the boarding ladder: 0 put away .. 1 down */
+    int ladder_out;       /* where the ladder is going */
+    int board_phase;      /* B_* */
+    float board_t;        /* time in this step */
+    float board_len;      /* how long the walk to the ladder takes */
+    float board_from[3], board_from_yaw;  /* where the walk to the ladder started (plane space) */
+    PilotPose pilot;      /* the pilot's pose (plane space) while boarding */
 } Game;
 
 extern Game G;
@@ -137,6 +150,8 @@ int game_at_airport(Airport *ap);            /* parked and stopped at an airport
 int game_can_walk(void);
 void game_start_walk(void);
 void game_back_to_cockpit(void);
+void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
+float game_strap_t(void);                    /* 0..1 through strapping in */
 float game_tc(void);
 void game_tc_next(void);
 void game_cam_next(int dir);
