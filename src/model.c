@@ -254,9 +254,14 @@ static void build_a10(PlaneModel *pm, const PlaneSpec *s)
 
 static void mesh_from_data(Mesh *m, const A10Mesh *d)
 {
+    if (d->textured) {
+        /* the plane's paint; a see-through part keeps its own flags */
+        m->tex = tex_a10_skin();
+        m->flags |= R3D_TEX;
+    }
     for (int i = 0; i < d->nv; i++) {
         const A10Vert *v = &d->v[i];
-        mesh_vert(m, v->p[0], v->p[1], v->p[2], v->n, 0, 0, RGB(v->c[0], v->c[1], v->c[2]));
+        mesh_vert(m, v->p[0], v->p[1], v->p[2], v->n, v->t[0], v->t[1], RGB(v->c[0], v->c[1], v->c[2]));
     }
     for (int i = 0; i + 2 < d->ni; i += 3) mesh_tri(m, d->idx[i], d->idx[i + 1], d->idx[i + 2]);
 }
@@ -277,9 +282,13 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
     mesh_from_data(&pm->elev, &A10_PARTS[A10_ELEV]);
     mesh_from_data(&pm->rud, &A10_PARTS[A10_RUD_L]);
     mesh_from_data(&pm->rud2, &A10_PARTS[A10_RUD_R]);
-    mesh_init(&pm->canopy, NULL, R3D_HALF | R3D_TWO_SIDED);
+    /* clear glass: its faint colour is added to what is behind, so the cockpit shows through */
+    mesh_init(&pm->canopy, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
     mesh_from_data(&pm->canopy, &A10_PARTS[A10_CANOPY]);
     mesh_from_data(&pm->gear, &A10_PARTS[A10_GEAR]);
+    /* the windscreen in front of the canopy: clear glass too */
+    mesh_init(&pm->glass, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
+    mesh_from_data(&pm->glass, &A10_PARTS[A10_GLASS]);
     copy3(pm->flap_hinge[0], A10_HINGES[A10_H_FLAP_L]);
     copy3(pm->flap_hinge[1], A10_HINGES[A10_H_FLAP_R]);
     copy3(pm->ail_hinge[0], A10_HINGES[A10_H_AIL_L]);

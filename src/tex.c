@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tex.h"
+#include "platform.h"
 #include "noise.h"
 
 R3DTex *TEX[T_COUNT];
@@ -295,6 +296,37 @@ static void make_fields(R3DTex *t)
             if ((x % 16) == 0 || (y % 16) == 0) c = rgb(70, 100, 50);              /* hedges */
             put(t, x, y, c);
         }
+}
+
+/* a picture made by tools/blender/export_a10.py: 2 bytes a pixel (little-endian px16), top row first.
+ * When the file is missing the plane is plain light grey. */
+static void load_bin(R3DTex *t, const char *name)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s%s", plat_asset_dir(), name);
+    FILE *f = fopen(p, "rb");
+    size_t n = (size_t)t->w * t->h, got = 0;
+    if (f) {
+        unsigned char *b = (unsigned char *)t->pix;
+        got = fread(b, 2, n, f);
+        fclose(f);
+        /* the file is little-endian, like the Vita and PCs; fix it up anywhere else */
+        const unsigned one = 1;
+        if (!*(const unsigned char *)&one)
+            for (size_t i = 0; i < got; i++) t->pix[i] = (px16)(b[2 * i] | (b[2 * i + 1] << 8));
+    }
+    for (size_t i = got; i < n; i++) t->pix[i] = PX16(196, 200, 204);
+}
+
+/* the A-10's paint, made the first time a textured part asks for it (today's low-poly A-10 has
+ * plain colours only, so it is never made and its 512 KB stay free) */
+R3DTex *tex_a10_skin(void)
+{
+    if (!TEX[T_A10_SKIN]) {
+        TEX[T_A10_SKIN] = tex_new(9, 9);
+        if (TEX[T_A10_SKIN]) load_bin(TEX[T_A10_SKIN], "tex/a10_skin.bin");
+    }
+    return TEX[T_A10_SKIN];
 }
 
 void tex_init(void)

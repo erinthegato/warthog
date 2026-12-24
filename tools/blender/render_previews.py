@@ -1,6 +1,6 @@
-"""render_previews.py - renders a few pictures of models/a10.blend into models/previews/.
+"""render_previews.py - renders a few pictures of models/a10/a10.blend into models/previews/.
 
-    blender --background models/a10.blend --python tools/blender/render_previews.py
+    blender --background models/a10/a10.blend --python tools/blender/render_previews.py
 (or with the "bpy" Python module:  python tools/blender/render_previews.py)
 """
 import math
@@ -22,7 +22,7 @@ def look_at(cam, target):
 
 def main():
     if not bpy.data.filepath:
-        bpy.ops.wm.open_mainfile(filepath=os.path.join(REPO, "models", "a10.blend"))
+        bpy.ops.wm.open_mainfile(filepath=os.path.join(REPO, "models", "a10", "a10.blend"))
     scene = bpy.context.scene
     os.makedirs(OUT, exist_ok=True)
 
@@ -74,6 +74,7 @@ def main():
         ("a10_rear_quarter", (-13.0, -15.0, 5.5), (0, -1.0, 0.3), 40, True),
         ("a10_underside_weapons", (9.0, 9.0, -1.2), (0, 0.5, -0.8), 45, True),
         ("a10_top", (0.0, 0.0, 34.0), (0, 0, 0), 38, True),
+        ("a10_nose", (5.6, 11.4, 1.5), (0, 6.2, 0.1), 46, True),
     ]
     for name, loc, target, lens, hide in shots:
         hide_weapon_masters(hide)

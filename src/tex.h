@@ -27,11 +27,13 @@ enum {
     T_CABIN_WIN,   /* cabin wall with a see-through window in the middle */
     T_HOUSES,      /* town blocks seen from above */
     T_FIELDS,      /* farm fields seen from above */
+    T_A10_SKIN,    /* the A-10's paint (only if the model is textured): see tex_a10_skin() */
     T_COUNT
 };
 
 extern R3DTex *TEX[T_COUNT];
 void tex_init(void);
+R3DTex *tex_a10_skin(void);   /* the A-10 paint texture, loaded on first use */
 /* the painted number at the end of a runway, e.g. 9 or 27; made when first needed */
 const R3DTex *tex_runway_number(int number);
 
