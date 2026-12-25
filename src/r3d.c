@@ -13,6 +13,7 @@ static px16 *g_fb;
 static float *g_zb;
 static R3DCam g_cam;
 static float g_f;                 /* pixels per unit at distance 1 */
+static float g_kx, g_ky;          /* side planes of the view (set with the camera) */
 static float g_fog_start = 1e9f, g_fog_end = 2e9f;
 static int g_fog_r, g_fog_g, g_fog_b;
 static float g_M[9], g_T[3];       /* model -> camera: camera = T + x*M[0..2] + y*M[3..5] + z*M[6..8] */
@@ -28,9 +29,28 @@ typedef struct {
     int flags;
 } Cmd;
 
-#define MAX_CMDS 40000
-static Cmd *g_cmds;
+/* extra flags the renderer adds to a triangle for itself */
+enum { F_PERSP = 0x10000, F_FLAT = 0x20000, F_FOG = 0x40000 };
+
+/* Triangles wait in a batch. When a batch is full (or a flush is asked for) the other cores start
+   drawing it, while this core goes on working out the next batch in the second buffer. */
+#define MAX_CMDS 2048
+#define GUARD 1.6f   /* how far past the screen edge corners may go before the side planes clip */
+typedef void (*RasterFn)(const Cmd *, int, int);
+#define BANDS 16
+typedef struct {
+    Cmd *cmds;
+    RasterFn *fn;              /* the pixel loop each triangle uses */
+    uint16_t *bin;             /* triangle numbers, band by band, in drawing order */
+    int bin_cap;
+    int bin_start[BANDS + 1];
+} Batch;
+static Batch g_batch[2];
+static int g_cur;              /* the batch being filled */
+static int g_busy;             /* 1 while the other batch is still being drawn */
+static Cmd *g_cmds;            /* = g_batch[g_cur].cmds */
 static int g_ncmd;
+static void r3d_wait(void);
 
 /* ---------- small helpers ---------- */
 void v3_norm(float *v)
@@ -75,12 +95,18 @@ void r3d_init(void)
 {
     if (!g_fb) g_fb = calloc(R3D_W * R3D_H, sizeof(px16));
     if (!g_zb) g_zb = calloc(R3D_W * R3D_H, sizeof(float));
-    if (!g_cmds) g_cmds = malloc(sizeof(Cmd) * MAX_CMDS);
+    for (int i = 0; i < 2; i++) {
+        if (!g_batch[i].cmds) g_batch[i].cmds = malloc(sizeof(Cmd) * MAX_CMDS);
+        if (!g_batch[i].fn) g_batch[i].fn = malloc(sizeof(RasterFn) * MAX_CMDS);
+    }
+    g_cmds = g_batch[g_cur].cmds;
 }
 
 void r3d_begin(px16 clear)
 {
     r3d_init();
+    r3d_wait();
+    clear |= 0x8000;   /* every pixel solid, so the picture can be copied to the screen as it is */
     for (int i = 0; i < R3D_W * R3D_H; i++) g_fb[i] = clear;
     memset(g_zb, 0, sizeof(float) * R3D_W * R3D_H);
     g_ncmd = 0;
@@ -94,6 +120,8 @@ void r3d_set_camera(const R3DCam *cam)
     g_cam = *cam;
     if (g_cam.znear <= 0) g_cam.znear = 0.5f;
     g_f = (R3D_H * 0.5f) / tanf(g_cam.fov_y * 0.5f);
+    g_kx = GUARD * (R3D_W * 0.5f) / g_f;
+    g_ky = GUARD * (R3D_H * 0.5f) / g_f;
 }
 
 const R3DCam *r3d_camera(void) { return &g_cam; }
@@ -156,20 +184,27 @@ int r3d_project(double x, double y, double z, float *sx, float *sy, float *depth
 
 /* ---------- clipping and setup ---------- */
 /* a corner in camera space: x y z, u v, r g b, fog */
-typedef struct { float p[3]; float a[6]; } CV;
+typedef struct { float p[3]; float a[6]; int out; } CV;   /* out: which planes the corner is outside */
 
-#define GUARD 1.6f   /* how far past the screen edge corners may go before the side planes clip */
 
-static float plane_d(const CV *v, int plane)
+static inline float plane_d(const CV *v, int plane)
 {
-    float kx = GUARD * (R3D_W * 0.5f) / g_f, ky = GUARD * (R3D_H * 0.5f) / g_f;
     switch (plane) {
     case 0: return v->p[2] - g_cam.znear;
-    case 1: return v->p[0] + v->p[2] * kx;
-    case 2: return -v->p[0] + v->p[2] * kx;
-    case 3: return v->p[1] + v->p[2] * ky;
-    default: return -v->p[1] + v->p[2] * ky;
+    case 1: return v->p[0] + v->p[2] * g_kx;
+    case 2: return -v->p[0] + v->p[2] * g_kx;
+    case 3: return v->p[1] + v->p[2] * g_ky;
+    default: return -v->p[1] + v->p[2] * g_ky;
     }
+}
+
+/* which of the 5 planes a corner is outside (worked out once per corner, not once per triangle) */
+static inline int out_code(const CV *v)
+{
+    int code = 0;
+    for (int pl = 0; pl < 5; pl++)
+        if (plane_d(v, pl) < 0) code |= 1 << pl;
+    return code;
 }
 
 static int clip_poly(CV *in, int n, CV *out, int plane)
@@ -191,7 +226,8 @@ static int clip_poly(CV *in, int n, CV *out, int plane)
 
 static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
 {
-    if (g_ncmd >= MAX_CMDS) return;
+    if (g_ncmd >= MAX_CMDS) r3d_flush();   /* the batch is full: send it off and start the next */
+    if (!g_cmds || g_ncmd >= MAX_CMDS) return;
     const CV *v[3] = {v0, v1, v2};
     float sx[3], sy[3], at[3][NA];
     /* ground markings (runways, apron) are always perspective correct: they are big flat quads seen at a
@@ -225,9 +261,19 @@ static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *te
     Cmd *c = &g_cmds[g_ncmd++];
     float inv = 1.0f / area;
     c->rx = sx[0]; c->ry = sy[0];
+    /* note two things that let the pixel loop skip work: the same colour at all 3 corners,
+       and no fog at any corner (then both stay exactly the same over the whole triangle) */
+    int flat = at[0][A_R] == at[1][A_R] && at[0][A_R] == at[2][A_R] && at[0][A_G] == at[1][A_G] &&
+               at[0][A_G] == at[2][A_G] && at[0][A_B] == at[1][A_B] && at[0][A_B] == at[2][A_B];
+    int fog = at[0][A_F] != 0 || at[1][A_F] != 0 || at[2][A_F] != 0;
+    int textured = tex && (flags & R3D_TEX);
     for (int k = 0; k < NA; k++) {
-        float d1 = at[1][k] - at[0][k], d2 = at[2][k] - at[0][k];
         c->a0[k] = at[0][k];
+        /* only work out how a value changes across the triangle if the pixel loop will use it */
+        int used = k == A_IZ || ((k == A_U || k == A_V) && textured) ||
+                   ((k == A_R || k == A_G || k == A_B) && !flat) || (k == A_F && fog);
+        if (!used) { c->dx[k] = c->dy[k] = 0; continue; }
+        float d1 = at[1][k] - at[0][k], d2 = at[2][k] - at[0][k];
         c->dx[k] = (d1 * (sy[2] - sy[0]) - d2 * (sy[1] - sy[0])) * inv;
         c->dy[k] = (d2 * (sx[1] - sx[0]) - d1 * (sx[2] - sx[0])) * inv;
     }
@@ -243,7 +289,7 @@ static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *te
     if (c->ymax > R3D_H) c->ymax = R3D_H;
     if (c->ymin >= c->ymax) { g_ncmd--; return; }
     c->tex = (flags & R3D_TEX) ? tex : NULL;
-    c->flags = flags | (persp ? 0x10000 : 0);
+    c->flags = flags | (persp ? F_PERSP : 0) | (flat ? F_FLAT : 0) | (fog ? F_FOG : 0);
 }
 
 static void add_tri(const CV *a, const CV *b, const CV *c, const R3DTex *tex, int flags)
@@ -258,15 +304,7 @@ static void add_tri(const CV *a, const CV *b, const CV *c, const R3DTex *tex, in
         if (v3_dot(n, a->p) >= 0) return;
     }
     /* which planes is each corner outside? */
-    int out_all = 31, out_any = 0;
-    const CV *vs[3] = {a, b, c};
-    for (int i = 0; i < 3; i++) {
-        int code = 0;
-        for (int pl = 0; pl < 5; pl++)
-            if (plane_d(vs[i], pl) < 0) code |= 1 << pl;
-        out_all &= code;
-        out_any |= code;
-    }
+    int out_all = a->out & b->out & c->out, out_any = a->out | b->out | c->out;
     if (out_all) return;                    /* wholly outside one plane */
     if (!out_any) { setup_tri(a, b, c, tex, flags); return; }
     CV buf1[12], buf2[12];
@@ -295,6 +333,7 @@ static inline void make_cv(const R3DVert *v, CV *o, int flags)
         float f = (d - g_fog_start) / (g_fog_end - g_fog_start);
         o->a[5] = f <= 0 ? 0 : f >= 1 ? 255 : f * 255;
     }
+    o->out = out_code(o);
 }
 
 void r3d_draw(const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags)
@@ -328,18 +367,41 @@ static const int DITHER[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0},
 
 static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
-static void raster_rows(const Cmd *c, int y0, int y1)
+/* colour (0..255, a little past either end is fine) -> its 5 bits, already moved into place.
+   Looking it up is faster than clamping and shifting three times per pixel. */
+#define PK_OFS 16
+#define PK_N 1024
+static uint16_t g_pk_r[PK_N], g_pk_g[PK_N], g_pk_b[PK_N];
+static void pack_init(void)
 {
-    const int flags = c->flags;
+    if (g_pk_r[PK_N - 1]) return;
+    for (int i = 0; i < PK_N; i++) {
+        unsigned v = (unsigned)clamp255(i - PK_OFS) >> 3;
+        g_pk_r[i] = (uint16_t)v; g_pk_g[i] = (uint16_t)(v << 5); g_pk_b[i] = (uint16_t)((v << 10) | 0x8000);
+    }
+}
+static inline px16 pack(int r, int g, int b)
+{
+    return (px16)(g_pk_r[r + PK_OFS] | g_pk_g[g + PK_OFS] | g_pk_b[b + PK_OFS]);
+}
+
+/* Draws rows y0..y1-1 of one triangle. The upper-case arguments say which features the triangle
+   uses. The common mixes are called with fixed values, so the compiler makes a separate, lean
+   copy of this loop for each one; anything unusual goes through one general copy. The pixels come
+   out exactly the same either way.
+   TEX: 0 plain, 1 wobbly texture, 2 perspective-correct texture. GOUR: colour changes across the
+   triangle. FOG: some fog. DITH: dithering. ZT/ZW: depth test/write. BLEND: 0 solid, 1 half, 2 add.
+   DEC: painted on the ground (wins against the ground just under it). */
+static inline __attribute__((always_inline))
+void raster_k(const Cmd *c, int y0, int y1, const int TEX, const int GOUR, const int FOG, const int DITH,
+              const int ZT, const int ZW, const int BLEND, const int DEC)
+{
     const R3DTex *tex = c->tex;
-    const int ztest = !(flags & (R3D_NO_ZTEST | R3D_SKY)), zwrite = !(flags & (R3D_NO_ZWRITE | R3D_SKY));
-    const int half = flags & R3D_HALF, add = flags & R3D_ADD, persp = flags & 0x10000;
-    const int dith = r3d_opt.dither;
-    const float zmul = (flags & R3D_DECAL) ? 1.025f : 1.0f;
+    const float zmul = DEC ? 1.025f : 1.0f;
     const int fr = g_fog_r, fg = g_fog_g, fb = g_fog_b;
     const float *X = c->x, *Y = c->y;
-    int wm = tex ? tex->w - 1 : 0, hm = tex ? tex->h - 1 : 0, wb = tex ? tex->wbits : 0;
-    const px16 *tp = tex ? tex->pix : NULL;
+    int wm = TEX ? tex->w - 1 : 0, hm = TEX ? tex->h - 1 : 0, wb = TEX ? tex->wbits : 0;
+    const px16 *tp = TEX ? tex->pix : NULL;
     float dy02 = Y[2] - Y[0], dy01 = Y[1] - Y[0], dy12 = Y[2] - Y[1];
     float s02 = dy02 > 0 ? (X[2] - X[0]) / dy02 : 0;
     float s01 = dy01 > 0 ? (X[1] - X[0]) / dy01 : 0;
@@ -349,6 +411,8 @@ static void raster_rows(const Cmd *c, int y0, int y1)
     int mid_left = X[1] < xm;
     if (y0 < c->ymin) y0 = c->ymin;
     if (y1 > c->ymax) y1 = c->ymax;
+    /* a single colour: worked out once for the whole triangle */
+    const int r0 = (int)(c->a0[A_R] * 256), g0 = (int)(c->a0[A_G] * 256), b0 = (int)(c->a0[A_B] * 256);
     for (int y = y0; y < y1; y++) {
         float py = y + 0.5f;
         float xl = X[0] + s02 * (py - Y[0]);
@@ -362,25 +426,42 @@ static void raster_rows(const Cmd *c, int y0, int y1)
         float ox = ix0 + 0.5f - c->rx, oy = py - c->ry;
         float iz = c->a0[A_IZ] + c->dx[A_IZ] * ox + c->dy[A_IZ] * oy;
         float diz = c->dx[A_IZ];
-        float uf = c->a0[A_U] + c->dx[A_U] * ox + c->dy[A_U] * oy;
-        float vf = c->a0[A_V] + c->dx[A_V] * ox + c->dy[A_V] * oy;
-        int r = (int)((c->a0[A_R] + c->dx[A_R] * ox + c->dy[A_R] * oy) * 256);
-        int g = (int)((c->a0[A_G] + c->dx[A_G] * ox + c->dy[A_G] * oy) * 256);
-        int b = (int)((c->a0[A_B] + c->dx[A_B] * ox + c->dy[A_B] * oy) * 256);
-        int f = (int)((c->a0[A_F] + c->dx[A_F] * ox + c->dy[A_F] * oy) * 256);
-        int dr = (int)(c->dx[A_R] * 256), dg = (int)(c->dx[A_G] * 256), db = (int)(c->dx[A_B] * 256), df = (int)(c->dx[A_F] * 256);
+        float uf = 0, vf = 0, duf = 0, dvf = 0;
+        int r, g, b, f = 0, dr = 0, dg = 0, db = 0, df = 0;
+        if (GOUR) {
+            r = (int)((c->a0[A_R] + c->dx[A_R] * ox + c->dy[A_R] * oy) * 256);
+            g = (int)((c->a0[A_G] + c->dx[A_G] * ox + c->dy[A_G] * oy) * 256);
+            b = (int)((c->a0[A_B] + c->dx[A_B] * ox + c->dy[A_B] * oy) * 256);
+            dr = (int)(c->dx[A_R] * 256); dg = (int)(c->dx[A_G] * 256); db = (int)(c->dx[A_B] * 256);
+        } else { r = r0; g = g0; b = b0; }
+        if (FOG) {
+            f = (int)((c->a0[A_F] + c->dx[A_F] * ox + c->dy[A_F] * oy) * 256);
+            df = (int)(c->dx[A_F] * 256);
+        }
         uint32_t u = 0, v = 0, du = 0, dv = 0;
-        float duf = c->dx[A_U], dvf = c->dx[A_V];
         int seg_left = 0;
-        if (tex && !persp) {
+        if (TEX) {
+            uf = c->a0[A_U] + c->dx[A_U] * ox + c->dy[A_U] * oy;
+            vf = c->a0[A_V] + c->dx[A_V] * ox + c->dy[A_V] * oy;
+            duf = c->dx[A_U]; dvf = c->dx[A_V];
+        }
+        if (TEX == 1) {
             u = (uint32_t)(int64_t)(uf * 65536.0f); v = (uint32_t)(int64_t)(vf * 65536.0f);
             du = (uint32_t)(int32_t)(duf * 65536.0f); dv = (uint32_t)(int32_t)(dvf * 65536.0f);
         }
         px16 *row = g_fb + y * R3D_W;
         float *zrow = g_zb + y * R3D_W;
         const int *drow = DITHER[y & 3];
+        /* one plain colour, no fog, solid: the four dithered versions of it, ready to store */
+        px16 pal[4] = {0, 0, 0, 0};
+        const int SOLID_FILL = !TEX && !GOUR && !FOG && !BLEND;
+        if (SOLID_FILL)
+            for (int k = 0; k < 4; k++) {
+                int d = DITH ? drow[k] : 0;
+                pal[k] = pack((r >> 8) + d, (g >> 8) + d, (b >> 8) + d);
+            }
         for (int x = ix0; x < ix1; x++) {
-            if (tex && persp && seg_left == 0) {
+            if (TEX == 2 && seg_left == 0) {
                 /* perspective-correct textures: find the true position every 16 pixels */
                 int n = ix1 - x < 16 ? ix1 - x : 16;
                 float iz1 = iz + diz * n;
@@ -391,71 +472,166 @@ static void raster_rows(const Cmd *c, int y0, int y1)
                 uf += duf * n; vf += dvf * n;
                 seg_left = n;
             }
-            seg_left--;
-            int cr, cg, cb;
-            if (ztest && iz * zmul <= zrow[x]) goto next;
-            if (tex) {
-                px16 t = tp[(((v >> 16) & hm) << wb) | ((u >> 16) & wm)];
-                if (!(t & 0x8000)) goto next;
-                cr = ((t & 31) << 3) * (r >> 8) >> 7;
-                cg = (((t >> 5) & 31) << 3) * (g >> 8) >> 7;
-                cb = (((t >> 10) & 31) << 3) * (b >> 8) >> 7;
+            if (TEX == 2) seg_left--;
+            if (ZT && iz * zmul <= zrow[x]) goto next;
+            if (SOLID_FILL) {
+                row[x] = pal[x & 3];
             } else {
-                cr = r >> 8; cg = g >> 8; cb = b >> 8;
+                int cr, cg, cb;
+                if (TEX) {
+                    px16 t = tp[(((v >> 16) & hm) << wb) | ((u >> 16) & wm)];
+                    if (!(t & 0x8000)) goto next;
+                    cr = ((t & 31) << 3) * (r >> 8) >> 7;
+                    cg = (((t >> 5) & 31) << 3) * (g >> 8) >> 7;
+                    cb = (((t >> 10) & 31) << 3) * (b >> 8) >> 7;
+                } else {
+                    cr = r >> 8; cg = g >> 8; cb = b >> 8;
+                }
+                if (FOG && f > 0) {
+                    int ff = f >> 8;
+                    cr += (fr - cr) * ff >> 8;
+                    cg += (fg - cg) * ff >> 8;
+                    cb += (fb - cb) * ff >> 8;
+                }
+                int d = DITH ? drow[x & 3] : 0;
+                if (!BLEND) {
+                    row[x] = pack(cr + d, cg + d, cb + d);
+                } else {
+                    cr = clamp255(cr + d); cg = clamp255(cg + d); cb = clamp255(cb + d);
+                    px16 o = row[x];
+                    int orr = (o & 31) << 3, og = ((o >> 5) & 31) << 3, ob = ((o >> 10) & 31) << 3;
+                    if (BLEND == 1) { cr = (cr + orr) >> 1; cg = (cg + og) >> 1; cb = (cb + ob) >> 1; }
+                    else { cr = clamp255(cr + orr); cg = clamp255(cg + og); cb = clamp255(cb + ob); }
+                    row[x] = (px16)((cr >> 3) | ((cg >> 3) << 5) | ((cb >> 3) << 10) | 0x8000);
+                }
             }
-            if (f > 0) {
-                int ff = f >> 8;
-                cr += (fr - cr) * ff >> 8;
-                cg += (fg - cg) * ff >> 8;
-                cb += (fb - cb) * ff >> 8;
-            }
-            if (dith) { int d = drow[x & 3]; cr += d; cg += d; cb += d; }
-            cr = clamp255(cr); cg = clamp255(cg); cb = clamp255(cb);
-            if (half || add) {
-                px16 o = row[x];
-                int orr = (o & 31) << 3, og = ((o >> 5) & 31) << 3, ob = ((o >> 10) & 31) << 3;
-                if (half) { cr = (cr + orr) >> 1; cg = (cg + og) >> 1; cb = (cb + ob) >> 1; }
-                else { cr = clamp255(cr + orr); cg = clamp255(cg + og); cb = clamp255(cb + ob); }
-            }
-            row[x] = (px16)((cr >> 3) | ((cg >> 3) << 5) | ((cb >> 3) << 10) | 0x8000);
-            if (zwrite) zrow[x] = iz;
+            if (ZW) zrow[x] = iz;
         next:
             iz += diz;
-            u += du; v += dv;
-            r += dr; g += dg; b += db; f += df;
+            if (TEX) { u += du; v += dv; }
+            if (GOUR) { r += dr; g += dg; b += db; }
+            if (FOG) f += df;
         }
     }
 }
 
-#define BANDS 16
+/* the general copy: every feature is checked while drawing */
+static __attribute__((noinline)) void raster_any(const Cmd *c, int y0, int y1)
+{
+    const int fl = c->flags;
+    raster_k(c, y0, y1, c->tex ? ((fl & F_PERSP) ? 2 : 1) : 0, !(fl & F_FLAT), (fl & F_FOG) != 0, r3d_opt.dither,
+             !(fl & (R3D_NO_ZTEST | R3D_SKY)), !(fl & (R3D_NO_ZWRITE | R3D_SKY)),
+             (fl & R3D_HALF) ? 1 : (fl & R3D_ADD) ? 2 : 0, (fl & R3D_DECAL) != 0);
+}
+
+/* lean copies for the usual triangles: solid, depth tested and written */
+#define K_SOLID(T, G, F, D) static __attribute__((noinline)) void raster_s##T##G##F##D(const Cmd *c, int y0, int y1) \
+    { raster_k(c, y0, y1, T, G, F, D, 1, 1, 0, 0); }
+#define K_SOLID_D(T, G, F) K_SOLID(T, G, F, 0) K_SOLID(T, G, F, 1)
+#define K_SOLID_FD(T, G) K_SOLID_D(T, G, 0) K_SOLID_D(T, G, 1)
+K_SOLID_FD(0, 0) K_SOLID_FD(0, 1) K_SOLID_FD(1, 0) K_SOLID_FD(1, 1) K_SOLID_FD(2, 0) K_SOLID_FD(2, 1)
+/* ground markings (perspective-correct, decal) */
+#define K_DECAL(G, F, D) static __attribute__((noinline)) void raster_d##G##F##D(const Cmd *c, int y0, int y1) \
+    { raster_k(c, y0, y1, 2, G, F, D, 1, 1, 0, 1); }
+K_DECAL(0, 0, 0) K_DECAL(0, 0, 1) K_DECAL(0, 1, 0) K_DECAL(0, 1, 1)
+K_DECAL(1, 0, 0) K_DECAL(1, 0, 1) K_DECAL(1, 1, 0) K_DECAL(1, 1, 1)
+/* the sky: plain shaded colour, no depth, no fog */
+static __attribute__((noinline)) void raster_sky0(const Cmd *c, int y0, int y1) { raster_k(c, y0, y1, 0, 1, 0, 0, 0, 0, 0, 0); }
+static __attribute__((noinline)) void raster_sky1(const Cmd *c, int y0, int y1) { raster_k(c, y0, y1, 0, 1, 0, 1, 0, 0, 0, 0); }
+static __attribute__((noinline)) void raster_skyf0(const Cmd *c, int y0, int y1) { raster_k(c, y0, y1, 0, 0, 0, 0, 0, 0, 0, 0); }
+static __attribute__((noinline)) void raster_skyf1(const Cmd *c, int y0, int y1) { raster_k(c, y0, y1, 0, 0, 0, 1, 0, 0, 0, 0); }
+
+#define KS(T, G) {{raster_s##T##G##00, raster_s##T##G##01}, {raster_s##T##G##10, raster_s##T##G##11}}
+static const RasterFn K_SOLIDS[3][2][2][2] = {{KS(0, 0), KS(0, 1)}, {KS(1, 0), KS(1, 1)}, {KS(2, 0), KS(2, 1)}};
+static const RasterFn K_DECALS[2][2][2] = {{{raster_d000, raster_d001}, {raster_d010, raster_d011}},
+                                           {{raster_d100, raster_d101}, {raster_d110, raster_d111}}};
+
+/* picks the copy of the pixel loop that fits this triangle */
+static RasterFn pick_raster(const Cmd *c)
+{
+    const int fl = c->flags;
+    const int dith = r3d_opt.dither != 0;
+    const int gour = !(fl & F_FLAT), fog = (fl & F_FOG) != 0;
+    const int tex = c->tex ? ((fl & F_PERSP) ? 2 : 1) : 0;
+    if (fl & (R3D_HALF | R3D_ADD)) return raster_any;
+    if (fl & R3D_SKY) {
+        if (tex || fog || (fl & R3D_DECAL)) return raster_any;
+        return gour ? (dith ? raster_sky1 : raster_sky0) : (dith ? raster_skyf1 : raster_skyf0);
+    }
+    if (fl & (R3D_NO_ZTEST | R3D_NO_ZWRITE)) return raster_any;
+    if (fl & R3D_DECAL) return tex == 2 ? K_DECALS[gour][fog][dith] : raster_any;
+    return K_SOLIDS[tex][gour][fog][dith];
+}
+
 static void draw_band(int band, void *user)
 {
-    (void)user;
+    const Batch *bt = (const Batch *)user;
     int y0 = band * R3D_H / BANDS, y1 = (band + 1) * R3D_H / BANDS;
-    for (int i = 0; i < g_ncmd; i++) {
-        const Cmd *c = &g_cmds[i];
-        if (c->ymax <= y0 || c->ymin >= y1) continue;
-        raster_rows(c, y0, y1);
+    for (int k = bt->bin_start[band]; k < bt->bin_start[band + 1]; k++) {
+        int i = bt->bin[k];
+        bt->fn[i](&bt->cmds[i], y0, y1);
     }
+}
+
+static int band_of_row(int y) { return y * BANDS / R3D_H; }
+
+/* wait until the batch that is being drawn is finished */
+static void r3d_wait(void)
+{
+    if (!g_busy) return;
+    plat_parallel_wait();
+    g_busy = 0;
 }
 
 void r3d_flush(void)
 {
     if (g_ncmd == 0) return;
     r3d_stat_drawn += g_ncmd;
-    plat_parallel(BANDS, draw_band, NULL);
+    pack_init();
+    Batch *bt = &g_batch[g_cur];
+    /* count how many triangles touch each band, then list them */
+    int count[BANDS] = {0};
+    int total = 0;
+    for (int i = 0; i < g_ncmd; i++) {
+        const Cmd *c = &bt->cmds[i];
+        bt->fn[i] = pick_raster(c);
+        int b0 = band_of_row(c->ymin), b1 = band_of_row(c->ymax - 1);
+        for (int b = b0; b <= b1; b++) count[b]++;
+        total += b1 - b0 + 1;
+    }
+    if (total > bt->bin_cap) {
+        uint16_t *nb = realloc(bt->bin, sizeof(uint16_t) * total);
+        if (!nb) { g_ncmd = 0; return; }
+        bt->bin = nb; bt->bin_cap = total;
+    }
+    int fill[BANDS];
+    bt->bin_start[0] = 0;
+    for (int b = 0; b < BANDS; b++) { bt->bin_start[b + 1] = bt->bin_start[b] + count[b]; fill[b] = bt->bin_start[b]; }
+    for (int i = 0; i < g_ncmd; i++) {
+        const Cmd *c = &bt->cmds[i];
+        int b0 = band_of_row(c->ymin), b1 = band_of_row(c->ymax - 1);
+        for (int b = b0; b <= b1; b++) bt->bin[fill[b]++] = (uint16_t)i;
+    }
+    /* the batch before this one must be finished first, so things are still drawn in order */
+    r3d_wait();
+    plat_parallel_start(BANDS, draw_band, bt);
+    g_busy = 1;
+    g_cur ^= 1;
+    g_cmds = g_batch[g_cur].cmds;
     g_ncmd = 0;
 }
 
 void r3d_clear_depth(void)
 {
     r3d_flush();
+    r3d_wait();
     memset(g_zb, 0, sizeof(float) * R3D_W * R3D_H);
 }
 
 px16 *r3d_finish(void)
 {
     r3d_flush();
+    r3d_wait();
     return g_fb;
 }
 

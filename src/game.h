@@ -116,6 +116,7 @@ typedef struct {
     float time_real;
     float fps, fps_acc;
     int fps_frames;
+    float work_ms, work_acc; /* how long the Vita spends working on each frame (Show FPS) */
     struct { char text[96]; float t; u32 col; } toast[MAX_TOASTS];
     int has_save;
     float chat_t;
@@ -144,6 +145,7 @@ extern Game G;
 /* game.c */
 void game_init(void);
 void game_frame(const Input *in, float dt);
+void game_draw(void);   /* only the picture, without moving the game on */
 void game_enter_title(void);
 void toast(u32 col, const char *fmt, ...);
 int game_at_airport(Airport *ap);            /* parked and stopped at an airport */
