@@ -1471,11 +1471,16 @@ void game_enter_title(void)
 
 void game_frame(const Input *in, float dt)
 {
+    double work_start = plat_seconds();
     if (dt > 0.1f) dt = 0.1f;
     G.time_real += dt;
     G.fps_acc += dt;
     G.fps_frames++;
-    if (G.fps_acc >= 0.5f) { G.fps = G.fps_frames / G.fps_acc; G.fps_acc = 0; G.fps_frames = 0; }
+    if (G.fps_acc >= 0.5f) {
+        G.fps = G.fps_frames / G.fps_acc;
+        G.work_ms = G.work_acc * 1000.0f / G.fps_frames;
+        G.fps_acc = 0; G.fps_frames = 0; G.work_acc = 0;
+    }
     /* messages are hidden in the pause menu, settings and controls, so their time stops there too */
     if (G.mode != M_PAUSE && G.mode != M_SETTINGS && G.mode != M_HELP)
         for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0) G.toast[i].t -= dt;
@@ -1518,11 +1523,17 @@ void game_frame(const Input *in, float dt)
     view_update(in, dt);
     sounds_update(dt);
 
-    if (plat_want_picture()) {
-        if (ui_wants_map()) ui_map_image();
-        else view_draw();
-        ui_hud();
-        ui_draw_mode();
-    }
+    if (plat_want_picture()) game_draw();
+    /* time spent on this frame before showing it: under 16.7 ms leaves room for 60 fps */
+    G.work_acc += (float)(plat_seconds() - work_start);
     gfx_end();
+}
+
+/* draws one picture of the game as it is now (the speed test calls it on its own) */
+void game_draw(void)
+{
+    if (ui_wants_map()) ui_map_image();
+    else view_draw();
+    ui_hud();
+    ui_draw_mode();
 }

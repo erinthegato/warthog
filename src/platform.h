@@ -51,7 +51,14 @@ void gfx_image(const uint16_t *pix, int w, int h);
 
 /* run fn(0) .. fn(count-1), spread over the CPU cores, and wait for all of them */
 void plat_parallel(int count, void (*fn)(int index, void *user), void *user);
+/* the same, but returns at once: the other cores work while this one goes on.
+   plat_parallel_wait helps with what is left and returns when all of it is done.
+   Only one job at a time: wait before starting the next. */
+void plat_parallel_start(int count, void (*fn)(int index, void *user), void *user);
+void plat_parallel_wait(void);
 int plat_cores(void);
+/* a clock in seconds, for measuring how long a frame's work takes */
+double plat_seconds(void);
 /* 0 = skip drawing this frame (the automatic test runs faster that way); the Vita always draws */
 int plat_want_picture(void);
 

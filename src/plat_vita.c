@@ -113,16 +113,16 @@ void gfx_image(const uint16_t *pix, int w, int h)
     img_cur ^= 1;
     vita2d_texture *t = img_tex[img_cur];
     if (!t) return;
+    /* the renderer keeps every pixel solid (bit 15 set), so the picture is copied as it is */
     uint16_t *dst = (uint16_t *)vita2d_texture_get_datap(t);
     unsigned stride = vita2d_texture_get_stride(t) / 2;
-    for (int y = 0; y < h; y++) {
-        const uint16_t *src = pix + y * w;
-        uint16_t *d = dst + y * stride;
-        for (int x = 0; x < w; x++) d[x] = src[x] | 0x8000u;   /* always solid */
-    }
+    if (stride == (unsigned)w) memcpy(dst, pix, (size_t)w * h * 2);
+    else for (int y = 0; y < h; y++) memcpy(dst + y * stride, pix + y * w, (size_t)w * 2);
     flush();
     vita2d_draw_texture_scale(t, 0, 0, (float)SCREEN_W / w, (float)SCREEN_H / h);
 }
+
+double plat_seconds(void) { return sceKernelGetProcessTimeWide() / 1000000.0; }
 
 void gfx_end(void)
 {
@@ -175,7 +175,9 @@ static void par_init(void)
     }
 }
 
-void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
+static int par_pending;   /* workers that still have to report back */
+
+void plat_parallel_start(int count, void (*fn)(int index, void *user), void *user)
 {
     if (par_workers == 0 || count <= 1) {
         for (int i = 0; i < count; i++) fn(i, user);
@@ -185,9 +187,22 @@ void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
     par_user = user;
     par_count = count;
     __atomic_store_n(&par_next, 0, __ATOMIC_RELEASE);
+    par_pending = par_workers;
     sceKernelSignalSema(par_start, par_workers);
-    par_run();
-    for (int i = 0; i < par_workers; i++) sceKernelWaitSema(par_done, 1, NULL);
+}
+
+void plat_parallel_wait(void)
+{
+    if (!par_pending) return;
+    par_run();   /* this core helps with the rest */
+    for (int i = 0; i < par_pending; i++) sceKernelWaitSema(par_done, 1, NULL);
+    par_pending = 0;
+}
+
+void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
+{
+    plat_parallel_start(count, fn, user);
+    plat_parallel_wait();
 }
 
 int plat_cores(void) { return 1 + par_workers; }

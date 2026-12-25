@@ -1,8 +1,10 @@
+#define _POSIX_C_SOURCE 199309L
 /* plat_soft.c - draws the game into memory on a normal computer, for automatic tests */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "platform.h"
 #include "r3d.h"
 
@@ -10,6 +12,9 @@ static unsigned char fb[SCREEN_H][SCREEN_W][3];
 long soft_tri_count;
 long soft_bad;
 int soft_draw = 1; /* the test turns drawing off between screenshots to run fast */
+/* 1 = the speed test: the game draws everything, but this file skips its own slow 2D painting
+   (on the Vita the graphics chip does that part) */
+int soft_timing = 0;
 
 static inline void blend(int x, int y, int r, int g, int b, int a)
 {
@@ -22,7 +27,7 @@ static inline void blend(int x, int y, int r, int g, int b, int a)
 static void raster(float x0, float y0, float x1, float y1, float x2, float y2, u32 c0, u32 c1, u32 c2, int smooth)
 {
     soft_tri_count++;
-    if (!soft_draw) return;
+    if (!soft_draw || soft_timing) return;
     if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1) || !isfinite(x2) || !isfinite(y2)) {
         soft_bad++; if (getenv("FS2D_ABORT")) abort();
         return;
@@ -65,6 +70,7 @@ void gfx_tri3(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float x2, 
 
 void gfx_text(float x, float y, float size, u32 color, const char *s)
 {
+    if (soft_timing) return;
     float px = size / 8.0f;
     float cx = x;
     for (; *s; s++) {
@@ -86,17 +92,30 @@ float gfx_text_width(float size, const char *s) { return (float)strlen(s) * 6 * 
 
 void gfx_begin(u32 clear)
 {
-    if (!soft_draw) return;
+    if (!soft_draw || soft_timing) return;
     for (int y = 0; y < SCREEN_H; y++)
         for (int x = 0; x < SCREEN_W; x++) { fb[y][x][0] = COL_R(clear); fb[y][x][1] = COL_G(clear); fb[y][x][2] = COL_B(clear); }
 }
 
 void gfx_end(void) {}
+double plat_seconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
 
 /* the 3D picture, stretched to the whole screen like on the Vita */
 void gfx_image(const uint16_t *pix, int w, int h)
 {
     if (!soft_draw) return;
+    if (soft_timing) {
+        /* the Vita copies the picture into a texture once per frame: do the same amount of work */
+        static uint16_t copy[R3D_W * R3D_H];
+        memcpy(copy, pix, sizeof(uint16_t) * (size_t)(w * h < R3D_W * R3D_H ? w * h : R3D_W * R3D_H));
+        __asm__ volatile("" : : "r"(copy) : "memory");
+        return;
+    }
     for (int y = 0; y < SCREEN_H; y++)
         for (int x = 0; x < SCREEN_W; x++) {
             uint16_t p = pix[(y * h / SCREEN_H) * w + x * w / SCREEN_W];
@@ -106,11 +125,90 @@ void gfx_image(const uint16_t *pix, int w, int h)
         }
 }
 
+/* drawing on several cores, like the Vita: normally the test draws everything on one core (the
+   pictures come out the same either way). WARTHOG_THREADS=1 uses 2 helper threads like the Vita,
+   to check that the cores never get in each other's way (build with -fsanitize=thread to be sure). */
+#include <pthread.h>
+#define SOFT_WORKERS 2
+static int par_on = -1;
+static pthread_mutex_t par_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t par_go = PTHREAD_COND_INITIALIZER, par_end = PTHREAD_COND_INITIALIZER;
+static void (*par_fn)(int, void *);
+static void *par_user;
+static int par_count, par_next, par_gen, par_left;
+
+static void par_run(void)
+{
+    for (;;) {
+        int i = __atomic_fetch_add(&par_next, 1, __ATOMIC_ACQ_REL);
+        if (i >= par_count) break;
+        par_fn(i, par_user);
+    }
+}
+
+static void *par_thread(void *arg)
+{
+    (void)arg;
+    int seen = 0;
+    for (;;) {
+        pthread_mutex_lock(&par_mx);
+        while (par_gen == seen) pthread_cond_wait(&par_go, &par_mx);
+        seen = par_gen;
+        pthread_mutex_unlock(&par_mx);
+        par_run();
+        pthread_mutex_lock(&par_mx);
+        if (--par_left == 0) pthread_cond_signal(&par_end);
+        pthread_mutex_unlock(&par_mx);
+    }
+    return NULL;
+}
+
+static int par_enabled(void)
+{
+    if (par_on < 0) {
+        par_on = getenv("WARTHOG_THREADS") != NULL;
+        for (int i = 0; par_on && i < SOFT_WORKERS; i++) {
+            pthread_t t;
+            if (pthread_create(&t, NULL, par_thread, NULL) != 0) par_on = 0;
+            else pthread_detach(t);
+        }
+    }
+    return par_on;
+}
+
+static int par_pending;
+void plat_parallel_start(int count, void (*fn)(int index, void *user), void *user)
+{
+    if (!par_enabled()) {
+        for (int i = 0; i < count; i++) fn(i, user);
+        return;
+    }
+    pthread_mutex_lock(&par_mx);
+    par_fn = fn; par_user = user; par_count = count;
+    __atomic_store_n(&par_next, 0, __ATOMIC_RELEASE);
+    par_left = SOFT_WORKERS;
+    par_gen++;
+    par_pending = 1;
+    pthread_cond_broadcast(&par_go);
+    pthread_mutex_unlock(&par_mx);
+}
+
+void plat_parallel_wait(void)
+{
+    if (!par_pending) return;
+    par_run();
+    pthread_mutex_lock(&par_mx);
+    while (par_left > 0) pthread_cond_wait(&par_end, &par_mx);
+    pthread_mutex_unlock(&par_mx);
+    par_pending = 0;
+}
+
 void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
 {
-    for (int i = 0; i < count; i++) fn(i, user);
+    plat_parallel_start(count, fn, user);
+    plat_parallel_wait();
 }
-int plat_cores(void) { return 1; }
+int plat_cores(void) { return par_enabled() ? 1 + SOFT_WORKERS : 1; }
 int plat_want_picture(void) { return soft_draw; }
 
 const char *plat_data_dir(void) { return "/tmp/fs2d_test/"; }

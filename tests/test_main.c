@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 199309L
 /* test_main.c - plays the game automatically on a computer and saves screenshots.
  * Build and run with:  make -C tests && ./tests/warthog_test out_dir
  * It starts the A-10 by touching the cockpit switches, takes off, flies a circuit and lands. */
@@ -8,13 +9,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "../src/game.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
 #include "../src/r3d.h"
 
 void soft_save_ppm(const char *path);
-extern int soft_draw;
+extern int soft_draw, soft_timing;
 extern long soft_bad;
 static const char *outdir = "/tmp/warthog_shots";
 static int failures = 0;
@@ -38,9 +40,30 @@ static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; i
 /* the middle of a button at the top right: 0 CAM, 1 TIME, 2 WALK, 3 MAP, 4 MENU */
 static void tap_hud(int i) { tap(566 + i * 78 + 36, 27); }
 
+/* speed test (WARTHOG_TIMING=frames): at every screenshot, draw the same picture this many times
+   and print how long one picture takes. It only draws, so the flight goes on the same way. */
+static int timing_frames;
+static double timing_total;
+static int timing_scenes;
+static void time_scene(const char *name)
+{
+    if (timing_frames <= 0) return;
+    struct timespec t0, t1;
+    soft_draw = 1; soft_timing = 1;
+    game_draw(); gfx_end();   /* warm up: terrain pieces get built once */
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (int i = 0; i < timing_frames; i++) { game_draw(); gfx_end(); }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    soft_timing = 0; soft_draw = 0;
+    double ms = ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / timing_frames;
+    timing_total += ms; timing_scenes++;
+    printf("  TIME %-28s %7.3f ms  (%d triangles sent, %d drawn)\n", name, ms, r3d_stat_tris, r3d_stat_drawn);
+}
+
 static void snap(const char *name)
 {
     char p[256];
+    time_scene(name);
     soft_bad = 0; soft_draw = 1; frame(); soft_draw = 0;
     if (soft_bad) printf("  %s: %ld broken triangles\n", name, soft_bad);
     CHECK(soft_bad == 0, "%s has broken triangles", name);
@@ -186,6 +209,7 @@ static int final_approach(const Airport *ap)
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (getenv("WARTHOG_TIMING")) timing_frames = atoi(getenv("WARTHOG_TIMING"));
     soft_draw = 0;
     if (argc > 1) outdir = argv[1];
     char cmd[300];
@@ -449,6 +473,7 @@ int main(int argc, char **argv)
     CHECK(G.mode == M_FLY && !a->crashed && a->eng_state[0] == SYS_RUN, "recover after a crash with a hot jet");
     snap("51_recovered");
 
+    if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
     return failures ? 1 : 0;
 }
