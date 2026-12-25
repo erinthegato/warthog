@@ -1,0 +1,18 @@
+name: Probe SDK
+on:
+  push:
+    branches: [gpu-probe]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    container: vitasdk/vitasdk:latest
+    steps:
+      - run: |
+          echo "== libs"; ls $VITASDK/arm-vita-eabi/lib | grep -iv stub | tr '\n' ' '
+          echo; echo "== includes"; ls $VITASDK/arm-vita-eabi/include | tr '\n' ' '
+          echo; echo "== bin"; ls $VITASDK/bin | tr '\n' ' '
+          echo; echo "== gcc target"; arm-vita-eabi-gcc -Q --help=target | grep -E "mfpu|mfloat-abi|mcpu|march|mtune" 
+          echo "== vita2d.h"; grep -n "draw_array\|get_context\|shader\|depth\|wvp\|matrix" $VITASDK/arm-vita-eabi/include/vita2d.h
+          echo "== vitaGL"; ls $VITASDK/arm-vita-eabi/include | grep -i -E "gl|shark|vitagl"; grep -n "define\|HAVE_" $VITASDK/arm-vita-eabi/include/vitaGL.h | head -40
+          echo "== vita2d symbols"; arm-vita-eabi-nm $VITASDK/arm-vita-eabi/lib/libvita2d.a | grep -i " [TDRB] " | head -80
+          echo "== gxm.h shader patcher"; grep -n "sceGxmShaderPatcherCreateVertexProgram\|SceGxmProgram \*\|sceGxmProgramCheck" $VITASDK/arm-vita-eabi/include/psp2/gxm.h | head
