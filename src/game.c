@@ -690,6 +690,11 @@ static int hud_button(int b)
         return 1;
     case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; return 1;
     case HB_MENU: open_pause(); return 1;
+    case HB_NVG:
+        G.nvg = !G.nvg;
+        audio_play(SND_CLICK, 0.6f, 1.0f);
+        toast(G.nvg ? RGB(150, 255, 150) : RGB(200, 230, 255), G.nvg ? "Night vision on" : "Night vision off");
+        return 1;
     case HB_ARM: weapons_set_armed(!weapons_armed()); return 1;
     }
     return 0;
@@ -938,7 +943,7 @@ static void walk_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_MAP || b == HB_MENU) { hud_button(b); return; }
+        if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (G.walk_target == WT_PLANE) game_start_board();
             else toast(RGB(255, 210, 120), "Walk back to your plane to get in");
@@ -1215,7 +1220,7 @@ static void cabin_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_TIME || b == HB_MAP || b == HB_MENU) { hud_button(b); return; }
+        if (b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) { game_back_to_cockpit(); return; }
     }
     float fwd = -dead(in->ly, 0.15f), side = dead(in->lx, 0.15f);

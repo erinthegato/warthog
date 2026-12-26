@@ -68,6 +68,7 @@ typedef struct {
     int dither;                /* 1 = dither */
     int threads;               /* how many bands are drawn at once (set by the platform) */
     int gpu;                   /* 1 = let the graphics chip draw when it is ready */
+    float nvg;                 /* night vision: 0 off, otherwise how much brighter (everything turns green) */
 } R3DOptions;
 
 extern R3DOptions r3d_opt;
