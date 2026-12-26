@@ -9,7 +9,7 @@
 
 #include "platform.h"
 
-enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_TYPES };
+enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_TYPES };
 /* where the current sortie stands */
 enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED };
 
@@ -53,6 +53,8 @@ typedef struct {
     int result;               /* 0 failed, 1 partly done, 2 done */
     float front_change;
     int killed, gained, rounds_used, stores_used;
+    int damage, hits_taken, launches;   /* what the enemy did to you */
+    float launch_t;                     /* time since the last "missile launch" call */
 } Campaign;
 
 extern Campaign CAMP;
@@ -72,6 +74,7 @@ void campaign_abort(void);         /* give up this sortie (no debrief) */
 int campaign_want_debrief(void);   /* the sortie is over and the jet is parked at base */
 void campaign_debrief_begin(void); /* work out the results for the debrief screen */
 void campaign_finish(void);        /* after the debrief: move the front, new offers, save */
+void campaign_set_offer(int i, int type);   /* make offer i a mission of this type (the tests use it) */
 /* the front line and the target on the world map */
 void campaign_map(void (*to_screen)(double x, double z, float *px, float *py));
 const char *campaign_dir_word(float ang);   /* "north-east" */

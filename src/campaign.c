@@ -18,7 +18,8 @@ Campaign CAMP;
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
 #define CAMP_VERSION 1
 
-static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt"};
+static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt"};
+static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM"};
 static const char *JTAC = "Hammer (JTAC)", *AWACS = "Magic (AWACS)";
 
 const char *campaign_type_name(int type) { return type >= 0 && type < MIS_TYPES ? TYPE_NAME[type] : ""; }
@@ -106,6 +107,7 @@ static void make_offer(Mission *m, int type)
     switch (type) {
     case MIS_CAS:    along = C.front_km - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
     case MIS_STRIKE: along = C.front_km + 28 + rnd() * 18; across *= 1.4; m->loadout = LO_DEEP; m->threat = 2; m->need = 3; break;
+    case MIS_SAMHUNT: along = C.front_km + 14 + rnd() * 14; m->loadout = LO_TANK; m->threat = 2; m->need = 3; break;
     default:         along = C.front_km + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
     }
     front_point(along, across, &m->x, &m->z);
@@ -128,7 +130,17 @@ static void make_offer(Mission *m, int type)
 static void make_offers(void)
 {
     g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u);
-    for (int i = 0; i < CAMP_OFFERS; i++) make_offer(&C.offer[i], i % MIS_TYPES);
+    /* close air support is always on; the other two are picked from the rest */
+    int left_out = MIS_STRIKE + (int)(rnd() * 3) % 3;
+    int k = 0;
+    make_offer(&C.offer[k++], MIS_CAS);
+    for (int t = MIS_STRIKE; t < MIS_TYPES && k < CAMP_OFFERS; t++)
+        if (t != left_out) make_offer(&C.offer[k++], t);
+}
+
+void campaign_set_offer(int i, int type)
+{
+    if (i >= 0 && i < CAMP_OFFERS && type >= 0 && type < MIS_TYPES) make_offer(&C.offer[i], type);
 }
 
 int campaign_brief(const Mission *m, char out[][96], int max)
@@ -159,6 +171,14 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("Bombs work best on bunkers.");
         L("Threat heavy: two AA guns guard them.");
         L("Destroy all three bunkers, then come home.");
+        break;
+    case MIS_SAMHUNT:
+        L("A Pact SAM site at grid %s is shooting", m->grid);
+        L("down our planes. Heading %s.", dist);
+        L("Three launchers, an AA gun and a missile team.");
+        L("Its radar can't see you below 100 m (330 ft).");
+        L("Fly in low, pop up to fire Mavericks, go low.");
+        L("Threat heavy. Destroy all three launchers.");
         break;
     default:
         L("A Pact supply convoy on a road at grid %s.", m->grid);
@@ -213,6 +233,18 @@ static void spawn(const Mission *m)
         AT(-240, -150, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis, 0, 1);
         AT(60, -260, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
         AT(-70, 250, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        AT(-150, 40, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
+        C.enemies = 8; C.friendlies = 0;
+        break;
+    case MIS_SAMHUNT:
+        for (int i = 0; i < 3; i++) {   /* the launchers in a triangle round the radar trucks */
+            float a = m->axis + i * 2.094f;
+            weapons_add_target_ex(TGT_SAM, m->x + sinf(a) * 260, m->z + cosf(a) * 260, a, 0, 1);
+        }
+        AT(0, 0, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        AT(30, 20, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road + 0.4f, 0, 1);
+        AT(-120, 60, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(-420, -90, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
         C.enemies = 7; C.friendlies = 0;
         break;
     default: {
@@ -325,14 +357,15 @@ void campaign_start(void)
     for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
     g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
     spawn(&C.m);
-    static const char *lab[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY"};
-    weapons_set_area(1, C.m.x, C.m.z, lab[C.m.type]);
+    weapons_set_area(1, C.m.x, C.m.z, LAB[C.m.type]);
+    C.launch_t = 99;
     C.last_enemies = C.enemies;
     C.last_friendlies = C.friendlies;
     if (C.m.type == MIS_CAS) radio(JTAC, "Hammer standing by. Check in with me when you're close.");
     else if (C.m.type == MIS_STRIKE) radio(AWACS, "Warthog, Magic. Bunkers at grid %s. Expect AA guns. Good hunting.", C.m.grid);
+    else if (C.m.type == MIS_SAMHUNT) radio(AWACS, "Warthog, Magic. SAM site active near grid %s. Come in low, under its radar.", C.m.grid);
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
-    prompt("Take off and fly to the %s marker on the HUD", lab[C.m.type]);
+    prompt("Take off and fly to the %s marker on the HUD", LAB[C.m.type]);
     toast(RGB(255, 210, 120), "Sortie: %s at grid %s", TYPE_NAME[C.m.type], C.m.grid);
 }
 
@@ -411,7 +444,18 @@ void campaign_update(float dt)
         C.state = CS_FAILED;
         snprintf(C.why, sizeof C.why, "%s", a->crash_reason[0] ? a->crash_reason : "The jet was lost");
         weapons_set_area(0, 0, 0, NULL);
+        /* remember what hit us now: the new jet comes repaired */
+        C.damage = (int)weapons_damage();
+        C.hits_taken = weapons_hits_taken();
+        C.launches = weapons_launches();
         return;
+    }
+    if (C.state != CS_ACTIVE && C.state != CS_DONE) return;
+    /* someone calls out missiles fired at you */
+    C.launch_t += dt;
+    if (weapons_threat() == 2 && C.launch_t > 20) {
+        radio(C.m.type == MIS_CAS ? JTAC : AWACS, "Missile launch! Break hard and get low, flares are going!");
+        C.launch_t = 0;
     }
     if (C.state != CS_ACTIVE) return;
     double dist = world_dist(a->x, a->z, C.m.x, C.m.z);
@@ -451,6 +495,27 @@ void campaign_update(float dt)
         }
         if (bunkers == 0) {
             radio(AWACS, "Good effects on all three bunkers. Head home, Warthog.");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+    case MIS_SAMHUNT: {
+        const Target *t;
+        int n = weapons_targets(&t), sams = 0;
+        for (int i = 0; i < n; i++) sams += t[i].group == 1 && t[i].kind == TGT_SAM && t[i].alive;
+        if (C.step == 0 && dist < 22000) {
+            radio(AWACS, "Magic: their radar can't see you below 100 metres. Stay low until you're ready to shoot.");
+            prompt("Fly low (under 100 m) toward the SAM marker");
+            C.step = 1;
+        }
+        if (C.step == 1 && dist < 12000) {
+            for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->marked = 1;
+            radio(AWACS, "Your pod has the three launchers. Pop up, fire a Maverick, then get low again.");
+            prompt("Destroy the three SAM launchers (lock with Square, fire with Circle)");
+            C.step = 2;
+        }
+        if (sams == 0) {
+            radio(AWACS, "SAM site destroyed! The sky is ours again over there. Head home, Warthog.");
             C.state = CS_DONE;
         }
         break;
@@ -498,6 +563,11 @@ void campaign_debrief_begin(void)
         int u = C.count0[w] - weapons_count(w);
         if (u > 0) C.stores_used += u;
     }
+    if (C.state != CS_FAILED) {
+        C.damage = (int)weapons_damage();
+        C.hits_taken = weapons_hits_taken();
+        C.launches = weapons_launches();
+    }
     weapons_set_area(0, 0, 0, NULL);
 }
 
@@ -512,6 +582,7 @@ void campaign_finish(void)
     C.day++;
     make_offers();
     clear_sortie();
+    weapons_repair();   /* the ground crew patch the jet up */
     campaign_save();
 }
 

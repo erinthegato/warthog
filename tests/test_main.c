@@ -682,7 +682,10 @@ static void campaign_test(const Airport *ap)
         const Target *t;
         int n = weapons_targets(&t), bunkers = 0, moving = 0;
         for (int i = 0; i < n; i++) if (t[i].group == 1) { bunkers += t[i].kind == TGT_BUNKER; moving += t[i].speed > 0; }
+        int sams = 0;
+        for (int i = 0; i < n; i++) sams += t[i].group == 1 && t[i].kind == TGT_SAM;
         if (CAMP.m.type == MIS_STRIKE) CHECK(bunkers == 3, "a deep strike should have 3 bunkers (%d)", bunkers);
+        else if (CAMP.m.type == MIS_SAMHUNT) CHECK(sams == 3, "a SAM hunt should have 3 launchers (%d)", sams);
         else CHECK(moving >= 6, "a convoy should be moving (%d)", moving);
         double d = world_dist(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
         printf("  %s at %s, %.0f km from base\n", campaign_type_name(CAMP.m.type), CAMP.m.grid, d / 1000);
@@ -690,6 +693,142 @@ static void campaign_test(const Airport *ap)
         campaign_abort();
     }
     CHECK(weapons_alive(1, 0) == 0 && weapons_alive(1, 1) == 0, "calling off a sortie should clear its units");
+}
+
+/* put the jet in the air at a spot, flying level toward (tx, tz) */
+static void fly_at(double x, double z, double agl, double tx, double tz, float speed)
+{
+    Aircraft *a = &G.ac;
+    float hdg = world_bearing(x, z, tx, tz);
+    a->x = x; a->z = z; a->y = world_height(x, z) + agl;
+    a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 0; a->canopy_open = 0; a->canopy = 0;
+    rot_from_hpb(a->rot, hdg, 0, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
+    a->throttle = 0.8f;
+    G.chase_hdg = hdg;
+}
+
+/* enemies shoot back: a SAM hunt with radar missiles, flares, flying under the radar, AA guns, damage */
+static void threat_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    park_at(ap);
+    campaign_set_offer(1, MIS_SAMHUNT);
+    press(BTN_START); run(0.2f);
+    if (G.mode == M_PAUSE) { press(BTN_DOWN); press(BTN_CROSS); run(0.2f); }
+    CHECK(G.mode == M_BRIEF, "the briefing should open (mode %d)", G.mode);
+    press(BTN_DOWN); run(0.3f);
+    snap("89_briefing_sam_hunt");
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_LOADOUT, "taking the SAM hunt opens the loadout (mode %d)", G.mode);
+    press(BTN_CIRCLE); run(0.2f);
+    if (G.mode == M_LOADOUT) { press(BTN_CROSS); run(0.2f); }
+    CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_SAMHUNT, "the SAM hunt should start (state %d type %d)", CAMP.state, CAMP.m.type);
+    CHECK(weapons_count(WPN_MAVERICK) == 4, "the SAM hunt loadout carries four Mavericks (%d)", weapons_count(WPN_MAVERICK));
+    {
+        const Target *t;
+        int n = weapons_targets(&t), sams = 0;
+        for (int i = 0; i < n; i++) sams += t[i].group == 1 && t[i].kind == TGT_SAM;
+        CHECK(sams == 3, "three SAM launchers (%d)", sams);
+    }
+    CHECK(weapons_flares() == FLARES_FULL && weapons_damage() == 0, "the jet starts repaired with full flares");
+
+    /* high and in range: the radar sees us and fires; the flares go out by themselves */
+    const Target *t;
+    int n = weapons_targets(&t);
+    for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->cool = 0.5f;
+    double hdg = world_bearing(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
+    fly_at(CAMP.m.x - sin(hdg) * 7000, CAMP.m.z - cos(hdg) * 7000, 900, CAMP.m.x, CAMP.m.z, 150);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    int saw_radar = 0, saw_missile = 0, snapped = 0;
+    for (int i = 0; i < 60 * 14 && !a->crashed; i++) {
+        steer(0.02f, 0);
+        frame();
+        if (weapons_threat() == 1 && !saw_radar) { saw_radar = 1; run(0.1f); snap("90_sam_radar"); }
+        if (weapons_threat() == 2) saw_missile = 1;
+        if (saw_missile && !snapped && weapons_flares() < FLARES_FULL) {
+            snapped = 1;
+            snap("91_missile_warning");
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            run(0.4f);
+            snap("92_missile_flares");
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        }
+    }
+    printf("  SAM site: %d missiles fired, %d hits, damage %.0f%%, %d flares left\n", weapons_launches(), weapons_hits_taken(), weapons_damage(), weapons_flares());
+    CHECK(saw_radar, "the SAM radar warning should show");
+    CHECK(weapons_launches() >= 1 && saw_missile, "the SAM site should fire at a jet high above it (%d)", weapons_launches());
+    CHECK(weapons_flares() < FLARES_FULL, "flares should go out by themselves");
+    CHECK(!a->crashed, "one SAM pass shouldn't kill the jet outright: %s", a->crash_reason);
+
+    /* low: under the radar it can't see us */
+    weapons_repair();
+    for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->cool = 0;
+    fly_at(CAMP.m.x - sin(hdg) * 6000, CAMP.m.z - cos(hdg) * 6000, 60, CAMP.m.x, CAMP.m.z, 150);
+    int warn_low = 0;
+    for (int i = 0; i < 60 * 5; i++) {
+        double gy = world_height(a->x, a->z);
+        a->y = gy + 60; a->vel[1] = 0;     /* hold 60 m above the ground */
+        frame();
+        warn_low |= weapons_threat() == 1;
+    }
+    CHECK(weapons_launches() == 0 && !warn_low, "flying at 60 m the SAM radar shouldn't see us (%d fired)", weapons_launches());
+
+    /* kill the launchers: the mission is done */
+    run(0.1f);
+    CHECK(CAMP.step >= 2, "AWACS should have marked the launchers (step %d)", CAMP.step);
+    for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].kind == TGT_SAM) weapons_hit_target(i, 1000);
+    run(0.3f);
+    CHECK(CAMP.state == CS_DONE, "destroying the three launchers should finish the SAM hunt (state %d)", CAMP.state);
+
+    /* an AA gun shooting at a jet that stays put: hits, an engine lost, then shot down */
+    weapons_repair();
+    int gun = -1;
+    for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].kind == TGT_AAA && t[i].alive) gun = i;
+    CHECK(gun >= 0, "the SAM site has an AA gun");
+    if (gun >= 0) {
+        for (int i = 0; i < n; i++) if (t[i].kind == TGT_MANPADS) weapons_hit_target(i, 1000);   /* just the gun */
+        double gx = t[gun].x, gz = t[gun].z;
+        double px = gx - sin(hdg) * 2600, pz = gz - cos(hdg) * 2600;
+        fly_at(px, pz, 300, gx, gz, 120);
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        int traced = 0, lost_engine = 0;
+        for (int i = 0; i < 60 * 600 && !a->crashed; i++) {
+            /* fly passes at the gun, starting again 2.6 km out each time */
+            if (world_dist(a->x, a->z, gx, gz) < 700) fly_at(px, pz, 300, gx, gz, 120);
+            double gy = world_height(a->x, a->z);
+            a->y = gy + 300; a->vel[1] = 0;
+            frame();
+            if (!traced && t[gun].burst > 0.4f && t[gun].burst < 0.8f && world_dist(a->x, a->z, gx, gz) < 1300) {
+                traced = 1;
+                snap("93_aaa_tracers");
+            }
+            if (!lost_engine && weapons_damage() >= 40) {
+                lost_engine = 1;
+                run(0.5f);
+                CHECK(a->eng_state[0] == SYS_OFF, "40%% damage should stop the left engine");
+                ac_engine_start(a, 0); run(1.0f);
+                CHECK(a->eng_state[0] == SYS_OFF && a->eng_broken[0], "a shot-up engine shouldn't restart");
+                snap("94_damaged_smoke");
+            }
+        }
+        printf("  AA gun: %d hits, damage %.0f%%, %s\n", weapons_hits_taken(), weapons_damage(), a->crash_reason);
+        CHECK(lost_engine, "the AA gun should knock out an engine");
+        CHECK(a->crashed && strstr(a->crash_reason, "Shot down"), "the AA gun should shoot the jet down in the end (%s)", a->crash_reason);
+        run(0.3f);
+        CHECK(CAMP.state == CS_FAILED, "being shot down fails the sortie (state %d)", CAMP.state);
+    }
+    /* a new jet at base: the debrief tells what happened, then the jet is repaired */
+    run(1.5f);
+    CHECK(G.mode == M_CRASH, "being shot down shows the crash screen (mode %d)", G.mode);
+    press(BTN_CROSS); run(0.5f);
+    CHECK(G.mode == M_DEBRIEF, "after being shot down, the debrief opens at base (mode %d)", G.mode);
+    CHECK(CAMP.result == 0 && CAMP.hits_taken > 0, "the debrief shows a failed sortie with hits taken (result %d, hits %d)", CAMP.result, CAMP.hits_taken);
+    snap("95_debrief_shot_down");
+    press(BTN_CROSS); run(0.2f);
+    CHECK(weapons_damage() == 0 && weapons_flares() == FLARES_FULL, "the ground crew should repair the jet");
+    CHECK(a->eng_state[0] == SYS_RUN || a->eng_state[0] == SYS_OFF, "engines in a sane state");
 }
 
 int main(int argc, char **argv)
@@ -963,6 +1102,7 @@ int main(int argc, char **argv)
     CHECK(!G.nvg, "NVG button should switch night vision off again");
     weapons_test(&ap);
     campaign_test(&ap);
+    threat_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);
