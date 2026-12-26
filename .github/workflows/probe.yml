@@ -8,11 +8,14 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - run: |
-          echo "== libs"; ls $VITASDK/arm-vita-eabi/lib | grep -iv stub | tr '\n' ' '
-          echo; echo "== includes"; ls $VITASDK/arm-vita-eabi/include | tr '\n' ' '
-          echo; echo "== bin"; ls $VITASDK/bin | tr '\n' ' '
-          echo; echo "== gcc target"; arm-vita-eabi-gcc -Q --help=target | grep -E "mfpu|mfloat-abi|mcpu|march|mtune" 
-          echo "== vita2d.h"; grep -n "draw_array\|get_context\|shader\|depth\|wvp\|matrix" $VITASDK/arm-vita-eabi/include/vita2d.h
-          echo "== vitaGL"; ls $VITASDK/arm-vita-eabi/include | grep -i -E "gl|shark|vitagl"; grep -n "define\|HAVE_" $VITASDK/arm-vita-eabi/include/vitaGL.h | head -40
-          echo "== vita2d symbols"; arm-vita-eabi-nm $VITASDK/arm-vita-eabi/lib/libvita2d.a | grep -i " [TDRB] " | head -80
-          echo "== gxm.h shader patcher"; grep -n "sceGxmShaderPatcherCreateVertexProgram\|SceGxmProgram \*\|sceGxmProgramCheck" $VITASDK/arm-vita-eabi/include/psp2/gxm.h | head
+          I=$VITASDK/arm-vita-eabi/include
+          echo "== vita2d.h"; cat $I/vita2d.h
+          echo "== vitashark.h"; cat $I/vitashark.h
+          echo "== shark undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libvitashark.a | sort -u
+          echo "== shaccext undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libSceShaccCgExt.a | sort -u | head -40
+          echo "== vita2d defined"; arm-vita-eabi-nm --defined-only $VITASDK/arm-vita-eabi/lib/libvita2d.a | grep " T " 
+          echo "== vita2d undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libvita2d.a | sort -u
+          echo "== stubs"; ls $VITASDK/arm-vita-eabi/lib | grep -i -E "shacc|taihen|kubridge"
+          echo "== gxm protos"; grep -n -E "^(int|void|SceGxm|unsigned|const|float).*(sceGxmShaderPatcher(Register|Create|Get|Release)|sceGxmProgramFind|sceGxmProgramParameterGet|sceGxmSetVertexProgram|sceGxmSetFragmentProgram|sceGxmReserve|sceGxmSetUniformData|sceGxmSetVertexStream|sceGxmDraw\(|sceGxmTextureInitLinear|sceGxmTextureSet|sceGxmSetFragmentTexture|sceGxmSetFront|sceGxmSetBack|sceGxmSetCullMode|sceGxmSetTwoSided|sceGxmSetRegion|sceGxmSetViewport|sceGxmColorSurfaceInit|sceGxmDepthStencilSurfaceInit|sceGxmCreateRenderTarget|sceGxmGetRenderTargetMemSize|sceGxmBeginScene|sceGxmEndScene|sceGxmMapMemory|sceGxmSetFragmentUniform|sceGxmSetVertexUniform|sceGxmProgramGet)" $I/psp2/gxm.h
+          echo "== gxm structs"; grep -n -A12 -E "typedef struct SceGxmVertexAttribute|typedef struct SceGxmVertexStream|typedef struct SceGxmBlendInfo|typedef struct SceGxmRenderTargetParams" $I/psp2/gxm.h
+          grep -n -E "SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ABGR|SCE_GXM_COLOR_FORMAT_A8B8G8R8|SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR |SCE_GXM_ATTRIBUTE_FORMAT_|SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4|SCE_GXM_BLEND_FACTOR_|SCE_GXM_BLEND_FUNC_|SCE_GXM_COLOR_MASK_ALL|SCE_GXM_DEPTH_FUNC_|SCE_GXM_CULL_|SCE_GXM_TEXTURE_FILTER_POINT|SCE_GXM_TEXTURE_ADDR_REPEAT|SCE_GXM_PRIMITIVE_TRIANGLES|SCE_GXM_INDEX_FORMAT_U16|SCE_GXM_DEPTH_WRITE|SCE_GXM_MULTISAMPLE_NONE|SCE_GXM_INDEX_SOURCE_INDEX_16BIT|SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24|SCE_GXM_COLOR_SURFACE_LINEAR|SCE_GXM_DEPTH_STENCIL_SURFACE_TILED|SCE_GXM_SCENE_" $I/psp2/gxm.h | head -120
