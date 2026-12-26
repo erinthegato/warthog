@@ -273,6 +273,12 @@ int main(int argc, char **argv)
     run(5);
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
     snap("06_cockpit_running");
+    /* looking back over each shoulder: no holes behind the seat */
+    look(-2.6f, 0.1f);
+    snap("06b_look_back_left");
+    look(2.6f, 0.1f);
+    snap("06c_look_back_right");
+    look(0, 0);
     CHECK(listen("engines_idle", 1.5f) > 0.01f, "the engines should be heard");
 
     /* every camera, parked */
