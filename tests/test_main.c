@@ -17,6 +17,9 @@
 #ifdef R3D_GPU
 #include "../src/r3d_gpu.h"
 #endif
+#include "../src/weapons.h"
+#include "../src/scene.h"
+#include "../src/a10_data.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -41,7 +44,7 @@ static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held 
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
 
 /* the middle of a button at the top right: 0 CAM, 1 TIME, 2 WALK, 3 MAP, 4 MENU */
-static void tap_hud(int i) { tap(566 + i * 78 + 36, 27); }
+static void tap_hud(int i) { tap(566 + i * 64 + 30, 27); }
 
 /* speed test (WARTHOG_TIMING=frames): at every screenshot, draw the same picture this many times
    and print how long one picture takes. It only draws, so the flight goes on the same way. */
@@ -207,6 +210,345 @@ static int final_approach(const Airport *ap)
     log_ac("stopped");
     CHECK(fabs(across) < ap->width / 2 && fabs(along) < ap->len / 2, "should stop on the runway (%.0f along, %.0f across)", along, across);
     return !a->crashed;
+}
+
+
+/* ---- weapons: put the jet in the air pointing at a target, and aim like a player ---- */
+
+static float aim_pitch;
+
+static int nearest_target(int kind, double x, double z)
+{
+    const Target *t;
+    int n = weapons_targets(&t), best = -1;
+    double bd = 1e18;
+    for (int i = 0; i < n; i++) {
+        if (!t[i].alive || (kind >= 0 && t[i].kind != kind)) continue;
+        double d = (t[i].x - x) * (t[i].x - x) + (t[i].z - z) * (t[i].z - z);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+/* dist metres back from the target along hdg, height above it, diving at pitch, at speed */
+static void setup_run(int ti, float hdg, float dist, float height, float speed)
+{
+    Aircraft *a = &G.ac;
+    const Target *t;
+    weapons_targets(&t);
+    double x = t[ti].x - sinf(hdg) * dist, z = t[ti].z - cosf(hdg) * dist;
+    float pitch = -atan2f(height, dist);
+    a->x = x; a->z = z; a->y = t[ti].y + height;
+    a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 0;
+    a->ap_on = 0; a->canopy_open = 0; a->canopy = 0;
+    rot_from_hpb(a->rot, hdg, pitch, 0);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
+    a->rate[0] = a->rate[1] = a->rate[2] = 0;
+    a->throttle = 0.6f;
+    aim_pitch = 0;
+    G.chase_hdg = hdg;
+}
+
+/* steer like a player: move the gun pipper (or the nose, before there is one) onto the target */
+static void aim_with(int ti, float extra_pitch, int drop)
+{
+    Aircraft *a = &G.ac;
+    const Target *t;
+    weapons_targets(&t);
+    double tx = t[ti].x - a->x, tz = t[ti].z - a->z, ty = t[ti].y + 1.0 - a->y;
+    float t_el = atan2f((float)ty, (float)sqrt(tx * tx + tz * tz));
+    float herr = wrapf(world_bearing(a->x, a->z, t[ti].x, t[ti].z) - a->heading);
+    double p[3];
+    float err = 0;
+    if (drop ? weapons_drop_point(p) : weapons_gun_point(p)) {
+        double px = p[0] - a->x, pz = p[2] - a->z, py = p[1] - a->y;
+        float p_el = atan2f((float)py, (float)sqrt(px * px + pz * pz));
+        err = t_el - p_el;
+        float perr = wrapf(atan2f((float)px, (float)pz) - atan2f((float)tx, (float)tz));
+        herr -= perr * 0.5f;
+    } else {
+        err = t_el - a->pitch;
+    }
+    aim_pitch += err * (drop ? 0.04f : 0.15f);
+    aim_pitch = clampf(aim_pitch, -0.1f, 0.1f);
+    steer(a->pitch + err * (drop ? 3.0f : 8.0f) + aim_pitch + extra_pitch, clampf(herr * 6.0f, -0.35f, 0.35f));
+}
+
+static void aim_at(int ti, float extra_pitch) { aim_with(ti, extra_pitch, 0); }
+
+static float target_dist(int ti)
+{
+    const Target *t;
+    weapons_targets(&t);
+    return (float)world_dist(G.ac.x, G.ac.z, t[ti].x, t[ti].z);
+}
+
+static int count_kind(int kind)
+{
+    const Target *t;
+    int n = weapons_targets(&t), c = 0;
+    for (int i = 0; i < n; i++) c += t[i].alive && t[i].kind == kind;
+    return c;
+}
+
+static void weapons_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    (void)ap;
+    G.env.time = env_day(&G.env) * 86400.0 + 13.0 * 3600.0;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+
+    /* the loadout screen: a ready-made set, then back to the standard one */
+    G.back_mode = M_FLY; G.mode = M_LOADOUT; G.cursor2 = 0;
+    run(0.2f);
+    press(BTN_RIGHT);
+    CHECK(G.ac.stores[2] == STORE_AGM65 && G.ac.stores[3] == STORE_AGM65 && G.ac.stores[7] == STORE_AGM65, "Tank hunter should load four Mavericks");
+    snap("60_loadout_screen");
+    press(BTN_LEFT);
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_FLY && G.ac.stores[4] == STORE_MK82, "closing the loadout screen with the standard set (mode %d)", G.mode);
+    CHECK(weapons_gun_rounds() == GUN_ROUNDS, "the gun should be full");
+
+    /* safe on the ground: the buttons keep their jobs */
+    in.held |= BTN_L | BTN_R; in.pressed |= BTN_L | BTN_R; frame(); in.held = 0; frame();
+    CHECK(weapons_armed(), "L and R together should arm the weapons");
+    tap_hud(5);
+    CHECK(!weapons_armed(), "the ARM button should make them safe again");
+    tap_hud(5);
+    CHECK(weapons_armed(), "the ARM button should arm them");
+
+    /* strafe the truck column with the gun */
+    double rx, rz;
+    weapons_range_pos(&rx, &rz);
+    int trucks0 = count_kind(TGT_TRUCK);
+    CHECK(trucks0 == 6, "the range should have 6 trucks (%d)", trucks0);
+    int shot_cockpit = 0, shot_chase = 0;
+    for (int pass = 0; pass < 6 && (pass < 2 || count_kind(TGT_TRUCK) > trucks0 - 2) && !a->crashed; pass++) {
+        int ti = nearest_target(TGT_TRUCK, rx, rz);
+        if (ti < 0) break;
+        const Target *t; weapons_targets(&t);
+        float hdg = t[ti].hdg + (pass & 1 ? 1.2f : 0.4f);
+        setup_run(ti, hdg, 3200, 520, 150);
+        G.cam = pass == 1 ? CAM_CHASE : CAM_COCKPIT; G.cam_shown = G.cam;
+        for (int i = 0; i < 60 * 30 && !a->crashed; i++) {
+            float d = target_dist(ti);
+            aim_at(ti, 0);
+            int fire = d < 1700 && d > 450 && weapons_targets(&t) && t[ti].alive;
+            if (fire) in.held |= BTN_CROSS; else in.held &= ~BTN_CROSS;
+            frame();
+            if (fire && weapons_firing() && !shot_cockpit && G.cam == CAM_COCKPIT && d < 800) { snap("61_gun_strafe_cockpit"); shot_cockpit = 1; }
+            if (fire && weapons_firing() && !shot_chase && G.cam == CAM_CHASE && d < 900) { snap("62_gun_strafe_chase"); shot_chase = 1; }
+            if (d < 450 || !t[ti].alive) break;
+        }
+        in.held &= ~BTN_CROSS;
+        for (int i = 0; i < 60 * 3 && !a->crashed; i++) { steer(0.3f, 0); frame(); }
+        printf("  strafing pass %d: %d trucks left, %d rounds left\n", pass + 1, count_kind(TGT_TRUCK), weapons_gun_rounds());
+    }
+    in.held = 0;
+    CHECK(!a->crashed, "strafing: %s", a->crash_reason);
+    CHECK(count_kind(TGT_TRUCK) <= trucks0 - 2, "the gun should destroy at least 2 trucks (%d left)", count_kind(TGT_TRUCK));
+    CHECK(weapons_gun_rounds() < GUN_ROUNDS, "the gun should use rounds");
+    listen("gun", 0.1f);
+
+    /* burning wrecks, seen from behind the jet flying low over them */
+    {
+        int ti = -1;
+        const Target *t;
+        int n = weapons_targets(&t);
+        for (int i = 0; i < n; i++) if (!t[i].alive) { ti = i; break; }
+        if (ti >= 0) {
+            setup_run(ti, t[ti].hdg + 0.5f, 900, 120, 110);
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            for (int i = 0; i < 60 * 4; i++) { aim_at(ti, 0.05f); frame(); }
+            snap("65_burning_wrecks");
+        }
+    }
+
+    /* a Mk-82 on a tank: level at 700 m, let go when the bomb dot is on it */
+    while (weapons_selected() != WPN_MK82) press(BTN_TRIANGLE);
+    {
+        int ti = nearest_target(TGT_TANK, rx, rz);
+        int bombs0 = weapons_count(WPN_MK82);
+        setup_run(ti, 0.8f, 4500, 700, 160);
+        rot_from_hpb(a->rot, 0.8f, 0.02f, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 160;
+        a->vel[1] = 0;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        int dropped = 0;
+        const Target *t; weapons_targets(&t);
+        for (int i = 0; i < 60 * 40 && !a->crashed && !dropped; i++) {
+            float herr = wrapf(world_bearing(a->x, a->z, t[ti].x, t[ti].z) - a->heading);
+            double p[3];
+            float bank = herr * 4;
+            if (weapons_drop_point(p)) {
+                double cross = (t[ti].x - p[0]) * cos(a->heading) - (t[ti].z - p[2]) * sin(a->heading);
+                bank = (float)cross * 0.012f - a->rate[2] * 0.0f;
+            }
+            steer(0.06f, clampf(bank, -0.3f, 0.3f));
+            a->throttle = 0.7f;
+            frame();
+            if (weapons_drop_point(p)) {
+                /* along the way in: is the dot past the tank yet? */
+                double fx = sinf(a->heading), fz = cosf(a->heading);
+                double along = (t[ti].x - p[0]) * fx + (t[ti].z - p[2]) * fz;
+                if (along < 3 && target_dist(ti) < 3500) {
+                    printf("    release: along %.1f m, drop point %.1f m from the tank, %.0f m away, alt %.0f\n", along, world_dist(p[0], p[2], t[ti].x, t[ti].z), target_dist(ti), a->y - t[ti].y);
+                    snap("63_bomb_pipper");
+                    press(BTN_CIRCLE);
+                    dropped = 1;
+                }
+            }
+        }
+        CHECK(dropped && weapons_count(WPN_MK82) == bombs0 - 1, "a Mk-82 should drop (%d left of %d)", weapons_count(WPN_MK82), bombs0);
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        float hp0 = t[ti].hp;
+        int boom = 0;
+        for (int i = 0; i < 60 * 25 && !a->crashed; i++) {
+            steer(0.06f, 0);
+            frame();
+            if (t[ti].hp < hp0 || !t[ti].alive) { boom = 1; break; }
+        }
+        run(0.25f);
+        snap("64_bomb_explosion_from_jet");
+        { double bp[3]; weapons_last_blast(bp); printf("    Mk-82 went off %.1f m from the tank\n", world_dist(bp[0], bp[2], t[ti].x, t[ti].z)); }
+        CHECK(boom, "the Mk-82 should hit the tank it was aimed at (hp %.0f)", t[ti].hp);
+        printf("  Mk-82: tank %s (hp %.0f)\n", t[ti].alive ? "damaged" : "destroyed", t[ti].hp);
+    }
+
+    /* a Maverick: lock, fire and forget */
+    while (weapons_selected() != WPN_MAVERICK) press(BTN_TRIANGLE);
+    {
+        int ti = nearest_target(TGT_TANK, rx, rz);
+        int m0 = weapons_count(WPN_MAVERICK);
+        setup_run(ti, 2.2f, 6000, 900, 150);
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        for (int i = 0; i < 60; i++) { aim_at(ti, 0); frame(); }
+        press(BTN_CIRCLE);
+        CHECK(weapons_lock() >= 0, "the first O with a Maverick should lock a target");
+        snap("66_maverick_lock");
+        int locked = weapons_lock();
+        press(BTN_CIRCLE);
+        CHECK(weapons_count(WPN_MAVERICK) == m0 - 1, "the second O should fire the Maverick");
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        const Target *t; weapons_targets(&t);
+        int shot = 0;
+        for (int i = 0; i < 60 * 30 && !a->crashed && t[locked].alive; i++) {
+            steer(0.02f, 0.3f);
+            frame();
+            if (i == 60 * 2 && !shot) { snap("67_maverick_away"); shot = 1; }
+        }
+        CHECK(!t[locked].alive, "the Maverick should destroy the %s it was locked on", locked >= 0 ? "target" : "?");
+    }
+
+    /* rockets: two pairs at an AA gun */
+    while (weapons_selected() != WPN_ROCKETS) press(BTN_TRIANGLE);
+    {
+        int ti = nearest_target(TGT_AAA, rx, rz);
+        int r0 = weapons_count(WPN_ROCKETS);
+        setup_run(ti, 1.0f, 2600, 500, 140);
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        int fired = 0;
+        const Target *t; weapons_targets(&t);
+        double dot[3] = {0, 0, 0};
+        for (int i = 0; i < 60 * 20 && !a->crashed; i++) {
+            /* put the rocket dot on the gun, fire when close enough */
+            double p[3];
+            if (weapons_drop_point(p) && fired < 2 && i % 15 == 0) {
+                float d = target_dist(ti), miss = (float)world_dist(p[0], p[2], t[ti].x, t[ti].z);
+                if (d < 1300 && (miss < 8 || d < 1000)) {
+                    printf("    rockets away: dot %.1f m from the AA gun, %.0f m out\n", miss, d);
+                    memcpy(dot, p, sizeof dot);
+                    press(BTN_CIRCLE); fired++;
+                    if (fired == 2) snap("68_rockets");
+                    continue;
+                }
+            }
+            aim_with(ti, 0, 1);
+            frame();
+            if (target_dist(ti) < 600) break;
+        }
+        for (int i = 0; i < 60 * 3; i++) { steer(0.3f, 0); frame(); }
+        CHECK(weapons_count(WPN_ROCKETS) == r0 - 4, "two O presses should fire 4 rockets (%d -> %d)", r0, weapons_count(WPN_ROCKETS));
+        {
+            double bp[3]; weapons_last_blast(bp);
+            float off = (float)world_dist(bp[0], bp[2], dot[0], dot[2]);
+            printf("  rockets: AA gun %s, last pair went off %.1f m from where the dot showed (hp %.0f)\n", count_kind(TGT_AAA) < 2 ? "destroyed" : "missed", off, t[ti].hp);
+            CHECK(off < 20, "rockets should land near the rocket dot (%.1f m off)", off);
+        }
+    }
+
+    /* pictures: a close strafing run and a bomb going off, seen from outside */
+    {
+        int ti = nearest_target(TGT_TRUCK, rx, rz);
+        if (ti >= 0) {
+            const Target *t; weapons_targets(&t);
+            setup_run(ti, t[ti].hdg + 0.7f, 1300, 200, 120);
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            int fired = 0;
+            for (int i = 0; i < 60 * 12 && !a->crashed && t[ti].alive; i++) {
+                aim_at(ti, 0);
+                float d = target_dist(ti);
+                if (d < 900) in.held |= BTN_CROSS;
+                frame();
+                if (weapons_firing()) fired++;
+                if (fired == 70) {
+                    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+                    G.orbit_yaw = a->heading + 3.14159f - 0.35f; G.orbit_pitch = 0.08f; G.orbit_dist = 32;
+                    snap("69_strafe_close");
+                    G.orbit_dist = 0;
+                    break;
+                }
+            }
+            in.held = 0;
+            for (int i = 0; i < 60 * 3; i++) { steer(0.3f, 0); frame(); }
+        }
+        while (weapons_selected() != WPN_MK82 && weapons_count(WPN_MK82) > 0) press(BTN_TRIANGLE);
+        ti = nearest_target(TGT_BUNKER, rx, rz);
+        if (ti >= 0 && weapons_count(WPN_MK82) > 0) {
+            const Target *t; weapons_targets(&t);
+            setup_run(ti, 2.6f, 2500, 300, 140);
+            rot_from_hpb(a->rot, 2.6f, 0.03f, 0);
+            for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 140;
+            a->vel[1] = 0;
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            int dropped = 0;
+            for (int i = 0; i < 60 * 30 && !a->crashed && !dropped; i++) {
+                double p[3];
+                float bank = 0;
+                if (weapons_drop_point(p)) {
+                    double cross = (t[ti].x - p[0]) * cos(a->heading) - (t[ti].z - p[2]) * sin(a->heading);
+                    bank = (float)cross * 0.012f;
+                }
+                steer(0.05f, clampf(bank, -0.3f, 0.3f));
+                frame();
+                if (weapons_drop_point(p)) {
+                    double along = (t[ti].x - p[0]) * sin(a->heading) + (t[ti].z - p[2]) * cos(a->heading);
+                    if (along < 3) { press(BTN_CIRCLE); dropped = 1; }
+                }
+            }
+            G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+            G.orbit_dist = 60;
+            float hp0 = t[ti].hp;
+            for (int i = 0; i < 60 * 20 && !a->crashed; i++) {
+                steer(0.05f, 0);
+                frame();
+                {
+                    /* the camera beyond the jet, looking past it down at the bunker */
+                    double hd = world_dist(a->x, a->z, t[ti].x, t[ti].z);
+                    G.orbit_yaw = world_bearing(t[ti].x, t[ti].z, a->x, a->z);
+                    G.orbit_pitch = atan2f((float)(a->y - t[ti].y), (float)hd);
+                }
+                if (t[ti].hp < hp0) { run(0.07f); snap("70_bomb_explosion"); break; }
+            }
+            run(1.5f);
+            snap("71_bomb_smoke");
+            G.orbit_dist = 0;
+            printf("  bunker after one Mk-82: hp %.0f of 900\n", t[ti].hp);
+        }
+    }
+    CHECK(!a->crashed, "weapons runs: %s", a->crash_reason);
+    tap_hud(5);
+    CHECK(!weapons_armed(), "safe again");
 }
 
 int main(int argc, char **argv)
@@ -466,6 +808,7 @@ int main(int argc, char **argv)
     G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;
     run(1);
     snap("40_night_cockpit");
+    weapons_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

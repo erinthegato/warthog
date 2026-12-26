@@ -49,6 +49,9 @@ void model_draw_person(double x, double y, double z, float heading, float walk, 
 /* a glowing dot at a world place (lights), size in metres */
 void model_glow(double x, double y, double z, float size, int r, int g, int b);
 
+/* how far the GAU-8's barrels have turned (radians) */
+void model_set_gun_spin(float a);
+
 /* ---- boarding the A-10: the ladder, the pilot climbing it, and strapping in ---- */
 /* how far the boarding ladder is out: 0 put away in the side of the nose .. 1 all the way down */
 void model_set_ladder(float t);

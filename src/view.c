@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "game.h"
+#include "weapons.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -394,6 +395,7 @@ void view_draw(void)
     r3d_begin(0);
     r3d_set_camera(c);
     scene_draw(&G.env, &so, G.time_real);
+    if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
 
     Xform xf;
     plane_xf(a, &xf);
