@@ -8,14 +8,7 @@ jobs:
     container: vitasdk/vitasdk:latest
     steps:
       - run: |
-          I=$VITASDK/arm-vita-eabi/include
-          echo "== vita2d.h"; cat $I/vita2d.h
-          echo "== vitashark.h"; cat $I/vitashark.h
-          echo "== shark undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libvitashark.a | sort -u
-          echo "== shaccext undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libSceShaccCgExt.a | sort -u | head -40
-          echo "== vita2d defined"; arm-vita-eabi-nm --defined-only $VITASDK/arm-vita-eabi/lib/libvita2d.a | grep " T " 
-          echo "== vita2d undefined"; arm-vita-eabi-nm -u $VITASDK/arm-vita-eabi/lib/libvita2d.a | sort -u
-          echo "== stubs"; ls $VITASDK/arm-vita-eabi/lib | grep -i -E "shacc|taihen|kubridge"
-          echo "== gxm protos"; grep -n -E "^(int|void|SceGxm|unsigned|const|float).*(sceGxmShaderPatcher(Register|Create|Get|Release)|sceGxmProgramFind|sceGxmProgramParameterGet|sceGxmSetVertexProgram|sceGxmSetFragmentProgram|sceGxmReserve|sceGxmSetUniformData|sceGxmSetVertexStream|sceGxmDraw\(|sceGxmTextureInitLinear|sceGxmTextureSet|sceGxmSetFragmentTexture|sceGxmSetFront|sceGxmSetBack|sceGxmSetCullMode|sceGxmSetTwoSided|sceGxmSetRegion|sceGxmSetViewport|sceGxmColorSurfaceInit|sceGxmDepthStencilSurfaceInit|sceGxmCreateRenderTarget|sceGxmGetRenderTargetMemSize|sceGxmBeginScene|sceGxmEndScene|sceGxmMapMemory|sceGxmSetFragmentUniform|sceGxmSetVertexUniform|sceGxmProgramGet)" $I/psp2/gxm.h
-          echo "== gxm structs"; grep -n -A12 -E "typedef struct SceGxmVertexAttribute|typedef struct SceGxmVertexStream|typedef struct SceGxmBlendInfo|typedef struct SceGxmRenderTargetParams" $I/psp2/gxm.h
-          grep -n -E "SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ABGR|SCE_GXM_COLOR_FORMAT_A8B8G8R8|SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR |SCE_GXM_ATTRIBUTE_FORMAT_|SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4|SCE_GXM_BLEND_FACTOR_|SCE_GXM_BLEND_FUNC_|SCE_GXM_COLOR_MASK_ALL|SCE_GXM_DEPTH_FUNC_|SCE_GXM_CULL_|SCE_GXM_TEXTURE_FILTER_POINT|SCE_GXM_TEXTURE_ADDR_REPEAT|SCE_GXM_PRIMITIVE_TRIANGLES|SCE_GXM_INDEX_FORMAT_U16|SCE_GXM_DEPTH_WRITE|SCE_GXM_MULTISAMPLE_NONE|SCE_GXM_INDEX_SOURCE_INDEX_16BIT|SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24|SCE_GXM_COLOR_SURFACE_LINEAR|SCE_GXM_DEPTH_STENCIL_SURFACE_TILED|SCE_GXM_SCENE_" $I/psp2/gxm.h | head -120
+          L=$VITASDK/arm-vita-eabi/lib
+          mkdir /tmp/v && cd /tmp/v && arm-vita-eabi-ar x $L/libvita2d.a && ls
+          for o in *.o; do echo "== $o"; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | awk '/<vita2d_start_drawing>:|<vita2d_start_drawing_advanced>:|<vita2d_end_drawing>:|<vita2d_init_internal|<vita2d_init_advanced|<vita2d_swap_buffers>:|<vita2d_create_empty_texture_rendertarget>:|<_vita2d_create_empty_texture|<vita2d_draw_array>:|<vita2d_clear_screen>:/{p=1} /^$/{p=0} p'; done
+          echo "== strings in vita2d.o"; arm-vita-eabi-strings -a vita2d.o | head -80
