@@ -1511,6 +1511,7 @@ int main(int argc, char **argv)
     CHECK(G.mode == M_WALK, "WALK button should get you out (mode %d)", G.mode);
     in.ly = -1; run(1.0f); in.ly = 0; run(0.3f);
     snap("20_walking");
+    G.look_pitch = -1.4f; snap("20d_walking_look_feet"); G.look_pitch = 0;
     G.walk_yaw += 3.14159f; run(0.1f);
     snap("20b_walking_jet");
     listen("walking", 2);
