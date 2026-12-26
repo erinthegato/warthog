@@ -9,6 +9,14 @@ jobs:
     steps:
       - run: |
           L=$VITASDK/arm-vita-eabi/lib
-          mkdir /tmp/v && cd /tmp/v && arm-vita-eabi-ar x $L/libvita2d.a && ls
-          for o in *.o; do echo "== $o"; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | awk '/<vita2d_start_drawing>:|<vita2d_start_drawing_advanced>:|<vita2d_end_drawing>:|<vita2d_init_internal|<vita2d_init_advanced|<vita2d_swap_buffers>:|<vita2d_create_empty_texture_rendertarget>:|<_vita2d_create_empty_texture|<vita2d_draw_array>:|<vita2d_clear_screen>:/{p=1} /^$/{p=0} p'; done
-          echo "== strings in vita2d.o"; arm-vita-eabi-strings -a vita2d.o | head -80
+          I=$VITASDK/arm-vita-eabi/include
+          echo "== shacccg header"; cat $I/psp2/shacccg.h || find $I -iname '*shacc*'
+          echo "== vitashark header"; cat $I/vitashark.h
+          echo "== ext header"; find $I -iname '*cgext*' -o -iname '*shacccg_ext*' | xargs -r cat
+          mkdir /tmp/s && cd /tmp/s && arm-vita-eabi-ar x $L/libvitashark.a && ls
+          for o in *.o; do echo "== $o"; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | head -400; done
+          mkdir /tmp/e && cd /tmp/e && arm-vita-eabi-ar x $L/libSceShaccCgExt.a && ls
+          for o in *.o; do echo "== $o"; arm-vita-eabi-nm $o; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | head -300; done
+          echo "== newlib heap"; arm-vita-eabi-nm $L/libc.a 2>/dev/null | grep -i "heap\|_init_vita" | head
+          mkdir /tmp/c && cd /tmp/c && arm-vita-eabi-ar x $L/libc.a sbrk.o 2>/dev/null; ls; for o in *.o; do arm-vita-eabi-objdump -dr --no-show-raw-insn $o | head -120; done
+          ls $L | grep -i "shacc\|shark\|libc"
