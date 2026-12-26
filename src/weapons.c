@@ -56,7 +56,7 @@ static const char *WPN_NAME[WPN_COUNT] = {"MK-82", "GBU-12", "ROCKETS", "MAVERIC
 static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_AGM65};
 
 typedef struct { int on, n, tracer; double x, y, z; float v[3], life; } Slug;
-typedef struct { int on, wpn, target; double x, y, z; float v[3], t; } Proj;
+typedef struct { int on, wpn, target, strike; double x, y, z; float v[3], t; double ax, az; } Proj;   /* strike: dropped by the strike flight at (ax, az) */
 enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_SMOKE_O, PK_FLARE };
 typedef struct { int on, kind; double x, y, z; float vy, size, grow, life, max; } Part;
 
@@ -77,6 +77,7 @@ static struct {
 
 static Slug slugs[MAX_SLUGS];
 static double last_blast[3];
+static int n_blasts, strike_blast, strike_kills;   /* your blasts (for marking), and what the strike flight destroyed */
 static Proj proj[MAX_PROJ];
 static Part parts[MAX_PARTS];
 static Target tg[MAX_TARGETS];
@@ -201,6 +202,8 @@ int weapons_targets_alive(void) { return weapons_alive(0, 0); }
 void weapons_range_pos(double *x, double *z) { *x = W.range_x; *z = W.range_z; }
 int weapons_gun_point(double *p) { memcpy(p, W.gun_p, sizeof W.gun_p); return W.gun_ok; }
 void weapons_last_blast(double *p) { memcpy(p, last_blast, sizeof last_blast); }
+int weapons_blasts(void) { return n_blasts; }
+int weapons_strike_kills(void) { return strike_kills; }
 int weapons_drop_point(double *p) { memcpy(p, W.drop_p, sizeof W.drop_p); return W.drop_ok; }
 
 int weapons_find_site(double *px, double *pz, double radius)
@@ -287,6 +290,7 @@ static void target_killed(int i)
     t->burn_t = 0;
     t->speed = 0;
     if (W.lock == i) W.lock = -1;
+    if (strike_blast && !t->side) strike_kills++;
     for (int k = 0; k < 5; k++) part_add(PK_FIRE, t->x + srand1() * 2, t->y + 1.5f, t->z + srand1() * 2, 3 + frand() * 2, 4, 0.8f + frand() * 0.4f, 3);
     part_add(PK_FLASH, t->x, t->y + 2, t->z, 8, 10, 0.35f, 0);
     play_at(SND_EXPLODE, t->x, t->y, t->z, 0.8f, 7000);
@@ -309,9 +313,10 @@ static void damage(int i, float d)
 void weapons_hit_target(int i, float d) { if (i >= 0 && i < ntg) damage(i, d); }
 
 /* a blast at a point: hurts every target inside it */
-static void blast_at(double x, double y, double z, int wpn)
+static void blast_at(double x, double y, double z, int wpn, int strike)
 {
-    last_blast[0] = x; last_blast[1] = y; last_blast[2] = z;
+    if (!strike) { last_blast[0] = x; last_blast[1] = y; last_blast[2] = z; n_blasts++; }
+    strike_blast = strike;
     const Blast *b = &BLAST[wpn];
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
@@ -324,6 +329,7 @@ static void blast_at(double x, double y, double z, int wpn)
         if (wpn == WPN_MAVERICK && TK[t->kind].armor == 2) mul = 1.0f;   /* made for tanks */
         damage(i, b->dmg * mul * f);
     }
+    strike_blast = 0;
     /* fire, smoke and dust */
     float s = b->flash;
     part_add(PK_FLASH, x, y + s * 0.3f, z, s, s * 2, 0.3f, 0);
@@ -792,7 +798,19 @@ static void update_proj(float dt)
         float sp = len3(p->v);
         float acc[3] = {0, -GRAVITY, 0};
         Target *t = p->target >= 0 && p->target < ntg && tg[p->target].alive ? &tg[p->target] : NULL;
-        if (p->wpn == WPN_MK82 || (p->wpn == WPN_GBU12 && !t)) {
+        if (p->strike) {
+            /* the strike flight's guided bombs fly to their aim point */
+            for (int k = 0; k < 3; k++) acc[k] -= BOMB_DRAG * sp * p->v[k];
+            double dx = p->ax - p->x, dy = ground_at(p->ax, p->az) + 1 - p->y, dz = p->az - p->z;
+            float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > 1) {
+                float want[3] = {(float)(dx / d) * sp, (float)(dy / d) * sp, (float)(dz / d) * sp};
+                float c[3] = {(want[0] - p->v[0]) * 1.5f, (want[1] - p->v[1]) * 1.5f, (want[2] - p->v[2]) * 1.5f};
+                float cl = len3(c);
+                if (cl > 40) for (int k = 0; k < 3; k++) c[k] *= 40 / cl;
+                for (int k = 0; k < 3; k++) acc[k] += c[k];
+            }
+        } else if (p->wpn == WPN_MK82 || (p->wpn == WPN_GBU12 && !t)) {
             for (int k = 0; k < 3; k++) acc[k] -= BOMB_DRAG * sp * p->v[k];
         } else if (p->wpn == WPN_GBU12) {
             /* steers its fins toward the laser spot on the target (the targeting pod keeps it lit) */
@@ -851,7 +869,7 @@ static void update_proj(float dt)
             if (b[1] < g) { by = g; boom = 1; }
         }
         if (boom || p->t > 70) {
-            if (boom) blast_at(bx, by, bz, p->wpn);
+            if (boom) blast_at(bx, by, bz, p->wpn, p->strike);
             p->on = 0;
             continue;
         }
@@ -868,6 +886,16 @@ static void update_proj(float dt)
 typedef struct { int on; double x, y, z; float v[3], life; } ESlug;
 static Helo helos[MAX_HELOS];
 static int nhelo;
+
+/* the strike flight an airborne spotter calls in: one A-10 that flies in, drops guided bombs, leaves */
+#define STRIKE_BOMBS 4
+static struct {
+    int on, dropped;
+    char name[12];
+    double x, y, z, tx, tz;
+    float hdg, bank, t;
+    Aircraft look;        /* only for drawing the jet */
+} strk;
 typedef struct {
     int on, ir;                 /* ir: a heat-seeker from a missile team (else a SAM's radar missile) */
     double x, y, z;
@@ -1325,6 +1353,71 @@ int weapons_helos_alive(void)
 }
 void weapons_clear_helos(void) { memset(helos, 0, sizeof helos); nhelo = 0; }
 
+/* ---- the strike flight ---- */
+static float clampw(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+int weapons_strike(const char *name, double x, double z, float hdg)
+{
+    if (strk.on) return 0;
+    memset(&strk, 0, sizeof strk);
+    strk.on = 1;
+    snprintf(strk.name, sizeof strk.name, "%s", name);
+    strk.tx = x; strk.tz = z; strk.hdg = hdg;
+    strk.x = x - sinf(hdg) * 5000; strk.z = z - cosf(hdg) * 5000;
+    strk.y = ground_at(strk.x, strk.z) + 700;
+    strk.look.type = PLANE_A10;
+    loadout_apply(&strk.look, LO_LASER);
+    return 1;
+}
+int weapons_strike_busy(void) { return strk.on; }
+const char *weapons_strike_name(void) { return strk.on ? strk.name : NULL; }
+int weapons_strike_where(double *p) { if (!strk.on) return 0; p[0] = strk.x; p[1] = strk.y; p[2] = strk.z; p[3] = strk.hdg; return 1; }
+void weapons_clear_strike(void) { memset(&strk, 0, sizeof strk); strike_kills = 0; }
+
+static void update_strike(float dt)
+{
+    if (!strk.on) return;
+    const float sp = 210;
+    strk.t += dt;
+    double gy = ground_at(strk.x, strk.z);
+    if (!strk.dropped) {
+        /* straight in at the target, about 650 m above the ground */
+        float want = atan2f((float)(strk.tx - strk.x), (float)(strk.tz - strk.z));
+        float d = want - strk.hdg;
+        while (d > 3.14159f) d -= 6.28318f;
+        while (d < -3.14159f) d += 6.28318f;
+        strk.hdg += clampw(d, -0.3f * dt, 0.3f * dt);
+        strk.bank = clampw(d * 3, -0.5f, 0.5f);
+        strk.y += (gy + 650 - strk.y) * dt * 0.4;
+        double dx = strk.tx - strk.x, dz = strk.tz - strk.z;
+        if (dx * dx + dz * dz < 2100.0 * 2100.0) {
+            /* four guided bombs on a line through the target, along our track */
+            float s = sinf(strk.hdg), c = cosf(strk.hdg);
+            static const float off[STRIKE_BOMBS] = {-42, -14, 14, 42};
+            for (int b = 0, i = 0; b < STRIKE_BOMBS && i < MAX_PROJ; i++) {
+                Proj *p = &proj[i];
+                if (p->on) continue;
+                memset(p, 0, sizeof *p);
+                p->on = 1; p->wpn = WPN_GBU12; p->target = -1; p->strike = 1;
+                p->x = strk.x + c * (b - 1.5f) * 2.5f; p->y = strk.y - 1.5; p->z = strk.z - s * (b - 1.5f) * 2.5f;
+                p->v[0] = s * sp; p->v[1] = -2; p->v[2] = c * sp;
+                p->ax = strk.tx + s * off[b]; p->az = strk.tz + c * off[b];
+                b++;
+            }
+            for (int st = 0; st < AC_STATIONS; st++) if (strk.look.stores[st] == STORE_GBU12) strk.look.stores[st] = STORE_NONE;
+            strk.dropped = 1;
+            strk.t = 0;
+        }
+    } else {
+        /* off to the right and climbing away */
+        strk.hdg += 0.22f * dt;
+        strk.bank += (0.8f - strk.bank) * dt;
+        strk.y += 30 * dt;
+        if (strk.t > 35) strk.on = 0;
+    }
+    strk.x += sinf(strk.hdg) * sp * dt;
+    strk.z += cosf(strk.hdg) * sp * dt;
+}
+
 static float wrap_pi(float a)
 {
     while (a > 3.14159f) a -= 6.28318f;
@@ -1467,6 +1560,7 @@ void weapons_update(float dt)
     update_targets(dt);
     update_threats(dt);
     update_helos(dt);
+    update_strike(dt);
     update_parts(dt);
     if (W.lock >= 0 && (W.lock >= ntg || !tg[W.lock].alive)) W.lock = -1;
     if (W.lock >= 0) {
@@ -1740,6 +1834,16 @@ void weapons_draw(void)
         xf_local(&part, &body, 0.14f * HELO_SCALE, 2.45f * HELO_SCALE, -6.1f * HELO_SCALE, 0, h->rotor * 3);
         mesh_draw(&m_trotor, &part);
     }
+    /* the strike flight */
+    if (strk.on) {
+        double dx = strk.x - cam->x, dz = strk.z - cam->z;
+        if (dx * dx + dz * dz < 12000.0 * 12000.0) {
+            Xform xf;
+            xf.x = strk.x; xf.y = strk.y; xf.z = strk.z;
+            rot_from_hpb(xf.rot, strk.hdg, strk.dropped ? 0.12f : 0, strk.bank);
+            model_draw_plane(&strk.look, &xf, 0, G.time_real);
+        }
+    }
     /* bombs, rockets and missiles */
     for (int i = 0; i < MAX_PROJ; i++) {
         Proj *p = &proj[i];
@@ -1912,6 +2016,17 @@ void weapons_hud(int cockpit, int level)
         gfx_line(sx - 9, sy - 6, sx - 5, sy - 6, 1.5f, hc); gfx_line(sx + 9, sy - 6, sx + 5, sy - 6, 1.5f, hc);
         gfx_line(sx - 9, sy + 6, sx - 5, sy + 6, 1.5f, hc); gfx_line(sx + 9, sy + 6, sx + 5, sy + 6, 1.5f, hc);
         gfx_text_c(sx, sy + 9, 11, hc, hb);
+    }
+    /* the strike flight: its callsign in blue */
+    if (strk.on) {
+        double dx = strk.x - a->x, dy = strk.y - a->y, dz = strk.z - a->z;
+        double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 15000 && to_screen(strk.x, strk.y + 3, strk.z, &sx, &sy)) {
+            char hb[32];
+            fmt_km(buf, sizeof buf, d);
+            snprintf(hb, sizeof hb, "%s %s", strk.name, buf);
+            gfx_text_c(sx, sy - 16, 11, RGBA(120, 200, 255, 230), hb);
+        }
     }
     /* threat warnings: a missile in the air, or a SAM radar watching */
     if (TH.warn) {

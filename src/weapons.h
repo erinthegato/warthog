@@ -133,6 +133,17 @@ int weapons_helos_alive(void);
 void weapons_clear_helos(void);
 void weapons_helo_hit(int h, float damage, const char *by);   /* (the robot test uses it) */
 
+/* ---- the strike flight (airborne spotter missions) ----
+ * One friendly A-10 flies in from 5 km back along hdg, drops four guided bombs on a line through
+ * (x, z) and flies off. weapons_strike returns 0 if one is already on its way. */
+int weapons_strike(const char *name, double x, double z, float hdg);
+int weapons_strike_busy(void);
+const char *weapons_strike_name(void);
+int weapons_strike_where(double *p);  /* x, y, z and heading into p[0..3]; 0 when none is flying */
+int weapons_strike_kills(void);      /* enemies its bombs destroyed */
+void weapons_clear_strike(void);
+int weapons_blasts(void);            /* counts your own bomb, rocket and missile blasts (a new one = a mark) */
+
 /* ---- the loadout ---- */
 #define NUM_LOADOUTS 7
 enum { LO_STANDARD, LO_TANK, LO_BOMBS, LO_LASER, LO_ROCKETS, LO_GUN, LO_DEEP };
