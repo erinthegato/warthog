@@ -5,6 +5,7 @@
 
 #include "planes.h"
 #include "env.h"
+#include "a10_data.h"
 
 /* what the pilot (or the autopilot) asks for this moment */
 typedef struct {
@@ -95,6 +96,17 @@ void ac_place(Aircraft *a, double x, double z, float hdg);
 void ac_step(Aircraft *a, float dt, const Controls *c, const Env *env);
 void ac_ap_engage(Aircraft *a, int on);
 float ac_mass(const Aircraft *a);
+/* how much fuel the plane can hold now, drop tanks included (kg) */
+float ac_fuel_max(const Aircraft *a);
+
+/* the A-10's 600-gallon drop tank. It isn't part of the exported model, so its number comes after them. */
+#define STORE_FUEL NUM_STORES
+#define STORE_ALL (NUM_STORES + 1)
+#define TANK_FUEL_KG 1700
+const char *store_name(int s);       /* short name ("Mk-82") */
+const char *store_full_name(int s);  /* "Mk-82 500 lb bomb" */
+int store_mass(int s);               /* kg, empty tank for the drop tank */
+int ac_tanks(const Aircraft *a);     /* how many drop tanks hang on the plane */
 float ac_burn_rate(const Aircraft *a);     /* kg per second right now */
 float ac_range_km(const Aircraft *a);      /* how far the fuel left would take you at this speed */
 int ac_stopped(const Aircraft *a);

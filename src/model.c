@@ -9,7 +9,7 @@
 
 static PlaneModel g_models[NUM_PLANES];   /* the detailed model, made in Blender (models/a10.blend) */
 static PlaneModel g_far[NUM_PLANES];      /* the simple model built from shapes in code, for far away */
-static Mesh g_stores[NUM_STORES];
+static Mesh g_stores[STORE_ALL];
 static int g_stores_built;
 
 /* beyond this distance from the camera the simple model is drawn (metres) */
@@ -785,12 +785,19 @@ const PlaneModel *model_plane_far(int type)
 
 const Mesh *model_store(int store)
 {
-    if (store <= STORE_NONE || store >= NUM_STORES) return NULL;
+    if (store <= STORE_NONE || store >= STORE_ALL) return NULL;
     if (!g_stores_built) {
         for (int i = 1; i < NUM_STORES; i++) {
             mesh_init(&g_stores[i], NULL, 0);
             mesh_from_data(&g_stores[i], &A10_STORES[i].mesh);
         }
+        /* the drop tank: a long grey tube with pointed ends, hanging under its pylon */
+        static const float z[7] = {2.9f, 2.4f, 1.6f, -1.4f, -2.2f, -2.75f, -3.0f};
+        static const float y[7] = {-0.36f, -0.36f, -0.36f, -0.36f, -0.36f, -0.36f, -0.36f};
+        static const float r[7] = {0.02f, 0.2f, 0.33f, 0.33f, 0.26f, 0.12f, 0.02f};
+        mesh_init(&g_stores[STORE_FUEL], NULL, 0);
+        mesh_tube(&g_stores[STORE_FUEL], 7, z, y, r, r, 8, 0, RGB(150, 154, 156), NULL, 1);
+        mesh_box(&g_stores[STORE_FUEL], 0, -0.06f, 0.2f, 0.06f, 0.06f, 0.9f, RGB(120, 124, 126));   /* sway brace */
         g_stores_built = 1;
     }
     return &g_stores[store];

@@ -58,7 +58,9 @@ enum {
     M_TITLE, M_FLY, M_WALK, M_CABIN, M_PAUSE, M_JOBS, M_FUEL, M_HANGAR,
     M_MAP, M_SETTINGS, M_HELP, M_CRASH, M_CONFIRM_NEW,
     M_BOARD,              /* getting into the A-10: the ladder, the climb, strapping in */
-    M_LOADOUT             /* choosing what hangs on the hardpoints */
+    M_LOADOUT,            /* choosing what hangs on the hardpoints */
+    M_BRIEF,              /* the campaign briefing: pick a mission */
+    M_DEBRIEF             /* the campaign debrief after landing */
 };
 
 /* the steps of boarding (G.board_phase) */

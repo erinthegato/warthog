@@ -29,7 +29,12 @@ typedef struct {
     double road_x, road_z;  /* middle of the road it drives up and down */
     float road_len, road_s, road_dir;
     float burn_t;         /* how long the wreck has been burning */
+    int side;             /* 0 enemy, 1 friendly (friendlies carry orange panels and are never locked) */
+    int group;            /* 0 the practice range, 1 the mission */
+    int marked;           /* 1 = shown on the HUD when armed (a JTAC or the targeting pod has found it) */
 } Target;
+
+enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE };
 
 /* a new game, or loading one: the range is put near the home airport and the jet is rearmed */
 void weapons_reset(void);
@@ -51,6 +56,20 @@ void weapons_hud(int cockpit, int level);
 int weapons_add_target(int kind, double x, double z, float hdg);
 int weapons_targets(const Target **list);
 int weapons_targets_alive(void);
+void weapons_hit_target(int i, float damage);   /* hurt one target (the robot test uses it) */
+/* a mission target: side 0 enemy / 1 friendly, group 1 = mission (not marked until someone marks it) */
+int weapons_add_target_ex(int kind, double x, double z, float hdg, int side, int group);
+Target *weapons_target(int i);
+int weapons_alive(int group, int side);   /* how many still stand */
+void weapons_clear_group(int group);
+const char *weapons_target_name(int kind);
+/* a coloured smoke marker on the ground for this many seconds */
+void weapons_smoke(double x, double z, int colour, float seconds);
+void weapons_clear_smoke(void);
+/* the mission area shown in the weapons panel (on = 0 goes back to the range) */
+void weapons_set_area(int on, double x, double z, const char *label);
+/* a flat, dry spot near (x, z) that isn't an airport, searching out to about radius metres */
+int weapons_find_site(double *x, double *z, double radius);
 int weapons_gun_rounds(void);
 int weapons_count(int wpn);      /* how many of a weapon are left */
 int weapons_selected(void);
@@ -64,7 +83,8 @@ void weapons_last_blast(double *p);
 void weapons_range_pos(double *x, double *z);
 
 /* ---- the loadout ---- */
-#define NUM_LOADOUTS 6
+#define NUM_LOADOUTS 7
+enum { LO_STANDARD, LO_TANK, LO_BOMBS, LO_LASER, LO_ROCKETS, LO_GUN, LO_DEEP };
 const char *loadout_name(int i);
 void loadout_apply(Aircraft *a, int i);
 /* the stores that can hang on a station (STORE_* list, ends with -1) */

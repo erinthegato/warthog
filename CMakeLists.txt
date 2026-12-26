@@ -43,6 +43,7 @@ add_executable(${PROJECT_NAME}
   src/audio.c
   src/a10_data.c
   src/weapons.c
+  src/campaign.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)

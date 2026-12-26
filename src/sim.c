@@ -34,8 +34,39 @@ float ac_mass(const Aircraft *a)
 {
     const PlaneSpec *s = &PLANES[a->type];
     float stores = 0;
-    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] < NUM_STORES) stores += A10_STORES[a->stores[i]].mass_kg;
+    for (int i = 0; i < AC_STATIONS; i++) stores += store_mass(a->stores[i]);
     return s->mass_empty + a->fuel + a->payload + stores;
+}
+
+const char *store_name(int s)
+{
+    if (s == STORE_FUEL) return "Fuel tank";
+    return s > STORE_NONE && s < NUM_STORES ? A10_STORES[s].name : "";
+}
+
+const char *store_full_name(int s)
+{
+    if (s == STORE_FUEL) return "600-gallon fuel tank";
+    return s >= STORE_NONE && s < NUM_STORES ? A10_STORES[s].full_name : "Empty";
+}
+
+int store_mass(int s)
+{
+    if (s == STORE_FUEL) return 200;
+    return s > STORE_NONE && s < NUM_STORES ? A10_STORES[s].mass_kg : 0;
+}
+
+int ac_tanks(const Aircraft *a)
+{
+    int n = 0;
+    if (a->type != PLANE_A10) return 0;
+    for (int i = 0; i < AC_STATIONS; i++) n += a->stores[i] == STORE_FUEL;
+    return n;
+}
+
+float ac_fuel_max(const Aircraft *a)
+{
+    return PLANES[a->type].fuel_max + ac_tanks(a) * TANK_FUEL_KG;
 }
 
 static void update_angles(Aircraft *a)
@@ -246,7 +277,7 @@ float ac_range_km(const Aircraft *a)
 {
     const PlaneSpec *s = &PLANES[a->type];
     float gs = ac_speed(a);
-    if (a->on_ground || gs < s->vr) return s->range_km * a->fuel / s->fuel_max;
+    if (a->on_ground || gs < s->vr) return s->range_km * a->fuel / s->fuel_max;   /* range per kg stays the same with tanks */
     float burn = ac_burn_rate(a);
     if (burn <= 0) return s->range_km * a->fuel / s->fuel_max;
     return a->fuel / burn * gs / 1000.0f;

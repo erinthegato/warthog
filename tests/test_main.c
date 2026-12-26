@@ -18,6 +18,7 @@
 #include "../src/r3d_gpu.h"
 #endif
 #include "../src/weapons.h"
+#include "../src/campaign.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -551,6 +552,146 @@ static void weapons_test(const Airport *ap)
     CHECK(!weapons_armed(), "safe again");
 }
 
+/* the campaign: briefing, loadout with fuel tanks, a CAS sortie with the JTAC, back to base, debrief */
+static void park_at(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, -ap->len / 2 + 40, 0, &x, &z);
+    ac_init(a, PLANE_A10, x, z, ap->hdg);
+    a->park_brake = 1; a->throttle = 0;
+    run(1.0f);
+}
+
+static void campaign_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    weapons_set_armed(0);
+    park_at(ap);
+    CHECK(campaign_at_base(), "parked at the start airport should count as the campaign base");
+    CHECK(CAMP.day == 1 && CAMP.state == CS_NONE, "a new war starts on day 1 with no sortie (day %d state %d)", CAMP.day, CAMP.state);
+    float front0 = CAMP.front_km;
+
+    /* the pause menu has Missions, which opens the briefing */
+    G.back_mode = M_FLY; G.mode = M_PAUSE; G.cursor = 0; run(0.2f);
+    press(BTN_DOWN); press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_BRIEF, "Missions in the pause menu should open the briefing (mode %d)", G.mode);
+    snap("80_briefing");
+    press(BTN_DOWN); run(0.1f); snap("80b_briefing_strike"); press(BTN_UP);
+    CHECK(CAMP.offer[0].type == MIS_CAS, "the first offer should be close air support");
+
+    /* take it: the loadout screen comes up with the suggested set; switch to deep strike to try the tanks */
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_LOADOUT, "taking a mission should open the loadout screen (mode %d)", G.mode);
+    a->fuel = PLANES[PLANE_A10].fuel_max;
+    for (int i = 0; i < NUM_LOADOUTS && ac_tanks(a) == 0; i++) press(BTN_RIGHT);
+    CHECK(ac_tanks(a) == 2, "the deep strike set should hang two fuel tanks (%d)", ac_tanks(a));
+    snap("81_loadout_fuel_tanks");
+    press(BTN_CIRCLE); run(0.2f);
+    CHECK(G.mode == M_FLY && CAMP.state == CS_ACTIVE, "closing the loadout should start the sortie (mode %d state %d)", G.mode, CAMP.state);
+    CHECK(a->fuel > PLANES[PLANE_A10].fuel_max + 3000, "the two tanks should come full (%.0f kg)", a->fuel);
+    CHECK(weapons_alive(1, 0) == 6 && weapons_alive(1, 1) == 4, "CAS should put down 6 enemies and 4 friendlies (%d, %d)", weapons_alive(1, 0), weapons_alive(1, 1));
+    run(0.5f);
+    snap("82_sortie_start");
+
+    /* fly in: put the jet 8 km out, heading for the fight */
+    {
+        float hdg = world_bearing(a->x, a->z, CAMP.m.x, CAMP.m.z);
+        double gy = world_height(CAMP.m.x, CAMP.m.z);
+        a->x = CAMP.m.x - sinf(hdg) * 8000; a->z = CAMP.m.z - cosf(hdg) * 8000; a->y = gy + 900;
+        a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 0; a->canopy_open = 0; a->canopy = 0;
+        rot_from_hpb(a->rot, hdg, 0, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 120;
+        a->throttle = 0.7f;
+        G.chase_hdg = hdg;
+    }
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    int shot = 0;
+    for (int i = 0; i < 60 * 24 && CAMP.step < 4 && !a->crashed; i++) {
+        float hdg = world_bearing(a->x, a->z, CAMP.m.x, CAMP.m.z);
+        steer(0.0f, clampf(wrapf(hdg - a->heading) * 4, -0.4f, 0.4f));
+        frame();
+        if (CAMP.step == 2 && !shot) { run(0.5f); snap("83_jtac_radio"); shot = 1; }
+    }
+    CHECK(CAMP.step >= 4, "the JTAC should mark the target and clear us hot (step %d)", CAMP.step);
+    {
+        const Target *t;
+        int n = weapons_targets(&t), marked = 0;
+        for (int i = 0; i < n; i++) marked += t[i].group == 1 && t[i].side == 0 && t[i].marked;
+        CHECK(marked == 6, "all 6 enemies should be marked (%d)", marked);
+    }
+    run(0.4f);
+    snap("84_cleared_hot");
+    /* the fight from the side: green smoke on the friendlies, red on the enemy */
+    {
+        G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+        double sx = a->x, sy = a->y, sz = a->z;
+        float hdg = CAMP.m.axis;      /* from behind the friendlies, looking at the enemy */
+        double fx = CAMP.m.x - sinf(hdg) * 700, fz = CAMP.m.z - cosf(hdg) * 700;
+        a->x = fx; a->z = fz; a->y = world_height(fx, fz) + 75;
+        rot_from_hpb(a->rot, hdg, -0.05f, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 90;
+        G.chase_hdg = hdg;
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        run(0.6f);
+        snap("85_cas_smoke");
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        run(0.3f);
+        snap("85b_cas_smoke_cockpit");
+        a->x = sx; a->y = sy; a->z = sz;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    }
+
+    /* a friendly gets hit: the JTAC calls cease fire */
+    {
+        const Target *t;
+        int n = weapons_targets(&t);
+        for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 1 && t[i].alive) { weapons_hit_target(i, 9999); break; }
+        run(0.2f);
+        CHECK(CAMP.fr_lost == 1 && strstr(CAMP.radio[0].text, "Cease fire"), "hitting a friendly should bring a cease fire call (%d, %s)", CAMP.fr_lost, CAMP.radio[0].text);
+        n = weapons_targets(&t);
+        for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 0) weapons_hit_target(i, 9999);
+        run(0.3f);
+    }
+    CHECK(CAMP.state == CS_DONE, "destroying every enemy should finish the CAS (state %d)", CAMP.state);
+    snap("86_cleared_rtb");
+
+    /* the map shows the front line */
+    G.back_mode = M_FLY; G.mode = M_MAP; G.map_cx = CAMP.m.x; G.map_cz = CAMP.m.z; G.map_zoom = 1; run(0.2f); map_fill(); snap("87_map_front");
+    G.mode = M_FLY;
+
+    /* home and stopped: the debrief */
+    park_at(ap);
+    run(0.3f);
+    CHECK(G.mode == M_DEBRIEF, "parking at base after the sortie should open the debrief (mode %d)", G.mode);
+    CHECK(CAMP.result == 2 && CAMP.killed == 6, "the debrief should show a finished mission (result %d, %d killed)", CAMP.result, CAMP.killed);
+    snap("88_debrief");
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_FLY && CAMP.state == CS_NONE && CAMP.sorties == 1 && CAMP.day == 2, "after the debrief: day 2, one sortie (mode %d day %d)", G.mode, CAMP.day);
+    CHECK(CAMP.front_km > front0, "a good sortie should push the front back (%.1f -> %.1f)", front0, CAMP.front_km);
+    float front1 = CAMP.front_km;
+    campaign_load();
+    CHECK(CAMP.day == 2 && fabsf(CAMP.front_km - front1) < 0.01f, "the war should be saved and load again (day %d)", CAMP.day);
+
+    /* the other two kinds put down what they should */
+    for (int k = 0; k < CAMP_OFFERS; k++) {
+        if (CAMP.offer[k].type == MIS_CAS) continue;
+        campaign_pick(k);
+        campaign_start();
+        const Target *t;
+        int n = weapons_targets(&t), bunkers = 0, moving = 0;
+        for (int i = 0; i < n; i++) if (t[i].group == 1) { bunkers += t[i].kind == TGT_BUNKER; moving += t[i].speed > 0; }
+        if (CAMP.m.type == MIS_STRIKE) CHECK(bunkers == 3, "a deep strike should have 3 bunkers (%d)", bunkers);
+        else CHECK(moving >= 6, "a convoy should be moving (%d)", moving);
+        double d = world_dist(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
+        printf("  %s at %s, %.0f km from base\n", campaign_type_name(CAMP.m.type), CAMP.m.grid, d / 1000);
+        CHECK(!world_is_water(CAMP.m.x, CAMP.m.z), "the %s should be on land", campaign_type_name(CAMP.m.type));
+        campaign_abort();
+    }
+    CHECK(weapons_alive(1, 0) == 0 && weapons_alive(1, 1) == 0, "calling off a sortie should clear its units");
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -821,6 +962,7 @@ int main(int argc, char **argv)
     run(0.3f);
     CHECK(!G.nvg, "NVG button should switch night vision off again");
     weapons_test(&ap);
+    campaign_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

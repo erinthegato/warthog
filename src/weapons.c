@@ -55,7 +55,7 @@ static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, S
 
 typedef struct { int on, n, tracer; double x, y, z; float v[3], life; } Slug;
 typedef struct { int on, wpn, target; double x, y, z; float v[3], t; } Proj;
-enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL };
+enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W };
 typedef struct { int on, kind; double x, y, z; float vy, size, grow, life, max; } Part;
 
 static struct {
@@ -129,7 +129,7 @@ static void jet_point(const float *p, double *x, double *y, double *z)
 
 static void target_y(Target *t) { t->y = scene_ground(t->x, t->z); }
 
-int weapons_add_target(int kind, double x, double z, float hdg)
+int weapons_add_target_ex(int kind, double x, double z, float hdg, int side, int group)
 {
     if (ntg >= MAX_TARGETS || kind < 0 || kind >= TGT_COUNT) return -1;
     Target *t = &tg[ntg];
@@ -138,23 +138,88 @@ int weapons_add_target(int kind, double x, double z, float hdg)
     t->alive = 1;
     t->hp = t->max_hp = TK[kind].hp;
     t->x = x; t->z = z; t->hdg = hdg;
+    t->side = side;
+    t->group = group;
+    t->marked = group == 0;
     target_y(t);
     return ntg++;
 }
 
-int weapons_targets(const Target **list) { *list = tg; return ntg; }
+int weapons_add_target(int kind, double x, double z, float hdg) { return weapons_add_target_ex(kind, x, z, hdg, 0, 0); }
 
-int weapons_targets_alive(void)
+Target *weapons_target(int i) { return i >= 0 && i < ntg ? &tg[i] : NULL; }
+
+const char *weapons_target_name(int kind) { return kind >= 0 && kind < TGT_COUNT ? TK[kind].name : ""; }
+
+int weapons_alive(int group, int side)
 {
     int n = 0;
-    for (int i = 0; i < ntg; i++) n += tg[i].alive;
+    for (int i = 0; i < ntg; i++) n += tg[i].alive && tg[i].group == group && tg[i].side == side;
     return n;
 }
+
+void weapons_clear_group(int group)
+{
+    int n = 0;
+    for (int i = 0; i < ntg; i++) if (tg[i].group != group) tg[n++] = tg[i];
+    ntg = n;
+    W.lock = -1;
+}
+
+/* coloured smoke markers */
+#define MAX_SMOKE 8
+static struct { int on, col; double x, y, z; float t, acc; } smk[MAX_SMOKE];
+
+void weapons_smoke(double x, double z, int colour, float seconds)
+{
+    int k = 0;
+    for (int i = 0; i < MAX_SMOKE; i++) if (!smk[i].on || smk[i].t < smk[k].t) { k = i; if (!smk[i].on) break; }
+    smk[k].on = 1; smk[k].col = colour; smk[k].x = x; smk[k].z = z;
+    smk[k].y = scene_ground(x, z);
+    smk[k].t = seconds; smk[k].acc = 0;
+}
+
+void weapons_clear_smoke(void) { memset(smk, 0, sizeof smk); }
+
+static struct { int on; double x, z; char label[16]; } area;
+
+void weapons_set_area(int on, double x, double z, const char *label)
+{
+    area.on = on; area.x = x; area.z = z;
+    snprintf(area.label, sizeof area.label, "%s", label ? label : "TGT");
+}
+
+int weapons_targets(const Target **list) { *list = tg; return ntg; }
+
+int weapons_targets_alive(void) { return weapons_alive(0, 0); }
 
 void weapons_range_pos(double *x, double *z) { *x = W.range_x; *z = W.range_z; }
 int weapons_gun_point(double *p) { memcpy(p, W.gun_p, sizeof W.gun_p); return W.gun_ok; }
 void weapons_last_blast(double *p) { memcpy(p, last_blast, sizeof last_blast); }
 int weapons_drop_point(double *p) { memcpy(p, W.drop_p, sizeof W.drop_p); return W.drop_ok; }
+
+int weapons_find_site(double *px, double *pz, double radius)
+{
+    double cx = *px, cz = *pz, best_x = cx, best_z = cz;
+    float best = 1e9f;
+    int found = 0;
+    for (int k = 0; k < 40; k++) {
+        float ang = k * 2.39996f;                       /* a spiral outwards */
+        double dist = radius * sqrt((k + 0.5) / 40.0);
+        double x = cx + sin(ang) * dist, z = cz + cos(ang) * dist;
+        Airport other;
+        if (world_is_water(x, z) || airport_at(x, z, &other)) continue;
+        double h[5] = {world_height(x, z), world_height(x + 250, z), world_height(x - 250, z), world_height(x, z + 250), world_height(x, z - 250)};
+        double lo = h[0], hi = h[0];
+        int wet = 0;
+        for (int i = 0; i < 5; i++) { if (h[i] < lo) lo = h[i]; if (h[i] > hi) hi = h[i]; if (h[i] <= 1) wet = 1; }
+        if (wet) continue;
+        float score = (float)(hi - lo) + (float)(dist / radius) * 4;   /* flat first, then close */
+        if (score < best) { best = score; best_x = x; best_z = z; found = 1; }
+    }
+    *px = best_x; *pz = best_z;
+    return found;
+}
 
 /* a fairly flat bit of land about 7 km from the home airport */
 static void find_range(void)
@@ -187,8 +252,7 @@ static void find_range(void)
  * a SAM launcher and a bunker. None of them shoot back yet. */
 static void spawn_range(void)
 {
-    ntg = 0;
-    W.lock = -1;
+    weapons_clear_group(0);
     if (!W.range_ok) return;
     float dir = world_bearing(W.range_x, W.range_z, G.ac.x, G.ac.z) + 1.5708f;   /* road across the way in */
     float sx = sinf(dir), sz = cosf(dir), cx = cosf(dir), cz = -sinf(dir);
@@ -221,8 +285,9 @@ static void target_killed(int i)
     for (int k = 0; k < 5; k++) part_add(PK_FIRE, t->x + srand1() * 2, t->y + 1.5f, t->z + srand1() * 2, 3 + frand() * 2, 4, 0.8f + frand() * 0.4f, 3);
     part_add(PK_FLASH, t->x, t->y + 2, t->z, 8, 10, 0.35f, 0);
     play_at(SND_EXPLODE, t->x, t->y, t->z, 0.8f, 7000);
-    toast(RGB(140, 240, 160), "%s destroyed", TK[t->kind].name);
-    if (weapons_targets_alive() == 0 && ntg > 0) {
+    if (t->side) toast(RGB(255, 110, 90), "Friendly %s hit!", TK[t->kind].name);
+    else toast(RGB(140, 240, 160), "%s destroyed", TK[t->kind].name);
+    if (t->group == 0 && weapons_targets_alive() == 0) {
         toast(RGB(140, 240, 160), "Range cleared! New targets in a minute");
         W.respawn_t = 60;
     }
@@ -235,6 +300,8 @@ static void damage(int i, float d)
     t->hp -= d;
     if (t->hp <= 0) target_killed(i);
 }
+
+void weapons_hit_target(int i, float d) { if (i >= 0 && i < ntg) damage(i, d); }
 
 /* a blast at a point: hurts every target inside it */
 static void blast_at(double x, double y, double z, int wpn)
@@ -286,7 +353,7 @@ static void update_targets(float dt)
 
 /* ------------------------------------------------------------------ the loadout */
 
-static const char *LOADOUT_NAME[NUM_LOADOUTS] = {"Standard", "Tank hunter", "Bombs", "Laser bombs", "Rockets", "Gun only"};
+static const char *LOADOUT_NAME[NUM_LOADOUTS] = {"Standard", "Tank hunter", "Bombs", "Laser bombs", "Rockets", "Gun only", "Deep strike (fuel tanks)"};
 static const unsigned char LOADOUTS[NUM_LOADOUTS][AC_STATIONS] = {
     {STORE_AIM9X2, STORE_LAU68, STORE_AGM65, STORE_GBU12, STORE_MK82, STORE_NONE, STORE_MK82, STORE_GBU12, STORE_AGM65, STORE_TGP, STORE_ECM},
     {STORE_AIM9X2, STORE_LAU68, STORE_AGM65, STORE_AGM65, STORE_NONE, STORE_NONE, STORE_NONE, STORE_AGM65, STORE_AGM65, STORE_TGP, STORE_ECM},
@@ -294,11 +361,14 @@ static const unsigned char LOADOUTS[NUM_LOADOUTS][AC_STATIONS] = {
     {STORE_AIM9X2, STORE_LAU68, STORE_GBU12, STORE_GBU12, STORE_NONE, STORE_NONE, STORE_NONE, STORE_GBU12, STORE_GBU12, STORE_TGP, STORE_ECM},
     {STORE_AIM9X2, STORE_LAU68, STORE_LAU68, STORE_LAU68, STORE_NONE, STORE_NONE, STORE_NONE, STORE_LAU68, STORE_LAU68, STORE_TGP, STORE_ECM},
     {STORE_AIM9X2, STORE_NONE, STORE_NONE, STORE_NONE, STORE_NONE, STORE_NONE, STORE_NONE, STORE_NONE, STORE_NONE, STORE_TGP, STORE_ECM},
+    {STORE_AIM9X2, STORE_NONE, STORE_GBU12, STORE_FUEL, STORE_MK82, STORE_NONE, STORE_MK82, STORE_FUEL, STORE_GBU12, STORE_TGP, STORE_ECM},
 };
 static const int ST_TIP[] = {STORE_NONE, STORE_AIM9X2, STORE_ECM, -1};
 static const int ST_OUTER[] = {STORE_NONE, STORE_LAU68, STORE_TGP, STORE_ECM, -1};
 static const int ST_MID[] = {STORE_NONE, STORE_AGM65, STORE_MK82, STORE_GBU12, STORE_LAU68, -1};
 static const int ST_INNER[] = {STORE_NONE, STORE_MK82, STORE_GBU12, -1};
+static const int ST_ROOT[] = {STORE_NONE, STORE_AGM65, STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_FUEL, -1};
+static const int ST_CENTER[] = {STORE_NONE, STORE_MK82, STORE_GBU12, STORE_FUEL, -1};
 
 const char *loadout_name(int i) { return i >= 0 && i < NUM_LOADOUTS ? LOADOUT_NAME[i] : ""; }
 
@@ -313,7 +383,9 @@ const int *loadout_station_stores(int s)
     switch (s) {
     case 0: case 10: return ST_TIP;
     case 1: case 9: return ST_OUTER;
-    case 2: case 3: case 7: case 8: return ST_MID;
+    case 2: case 8: return ST_MID;
+    case 3: case 7: return ST_ROOT;
+    case 5: return ST_CENTER;
     default: return ST_INNER;
     }
 }
@@ -334,6 +406,7 @@ void weapons_reset(void)
     memset(slugs, 0, sizeof slugs);
     memset(proj, 0, sizeof proj);
     memset(parts, 0, sizeof parts);
+    weapons_clear_smoke();
     W.armed = 0;
     W.spin = 0;
     W.firing = 0;
@@ -454,7 +527,7 @@ static int next_lock(int from)
         cur_ang = acosf(fminf(1, (float)((dx * a->rot[6] + dy * a->rot[7] + dz * a->rot[8]) / d)));
     }
     for (int i = 0; i < ntg; i++) {
-        if (!tg[i].alive || i == from) continue;
+        if (!tg[i].alive || i == from || tg[i].side || !tg[i].marked) continue;
         double dx = tg[i].x - a->x, dy = tg[i].y + 1 - a->y, dz = tg[i].z - a->z;
         float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
         if (d > LOCK_RANGE || d < 300) continue;
@@ -805,6 +878,16 @@ void weapons_update(float dt)
             if (frand() < 0.5f) part_add(PK_FIRE, t->x + srand1(), t->y + 1.2f, t->z + srand1(), 1.5f, 1, 0.5f, 2);
         }
     }
+    for (int i = 0; i < MAX_SMOKE; i++) {
+        if (!smk[i].on) continue;
+        smk[i].t -= dt;
+        if (smk[i].t <= 0) { smk[i].on = 0; continue; }
+        smk[i].acc += dt;
+        while (smk[i].acc > 0.2f) {
+            smk[i].acc -= 0.2f;
+            part_add(PK_SMOKE_G + smk[i].col, smk[i].x + srand1(), smk[i].y + 1, smk[i].z + srand1(), 2.0f, 4.0f, 7 + frand() * 2, 3.5f + frand());
+        }
+    }
     if (W.respawn_t > 0) {
         W.respawn_t -= dt;
         if (W.respawn_t <= 0) {
@@ -819,7 +902,7 @@ void weapons_update(float dt)
 
 /* ------------------------------------------------------------------ drawing */
 
-static Mesh m_tgt[TGT_COUNT], m_rocket;
+static Mesh m_tgt[TGT_COUNT], m_rocket, m_panel;
 static int meshes_built;
 
 static void build_meshes(void)
@@ -861,6 +944,9 @@ static void build_meshes(void)
     mesh_box(m, -0.5f, 2.1f, -0.3f, 0.28f, 0.28f, 2.6f, RGB(210, 210, 200));
     mesh_box(m, 0.5f, 2.1f, -0.3f, 0.28f, 0.28f, 2.6f, RGB(210, 210, 200));
     for (int s = -1; s <= 1; s += 2) { mesh_box(m, s * 1.1f, 0.45f, 2.2f, 0.18f, 0.45f, 0.45f, dark); mesh_box(m, s * 1.1f, 0.45f, -1.8f, 0.18f, 0.45f, 0.45f, dark); }
+    mesh_init(&m_panel, NULL, 0);
+    mesh_box(&m_panel, 0, 0.02f, 0, 0.7f, 0.02f, 0.9f, RGB(255, 120, 30));
+    mesh_glow_last(&m_panel, 24);
     mesh_init(&m_rocket, NULL, 0);
     mesh_box(&m_rocket, 0, 0, 0, 0.04f, 0.04f, 0.7f, RGB(200, 200, 190));
     meshes_built = 1;
@@ -952,8 +1038,15 @@ void weapons_draw(void)
         if (dx * dx + dz * dz > DRAW_TARGETS * DRAW_TARGETS) continue;
         Xform xf;
         xf_heading(&xf, t->x, t->y, t->z, t->hdg + (t->road_dir < 0 ? 3.14159f : 0));
-        if (t->alive) mesh_draw(&m_tgt[t->kind], &xf);
-        else {
+        if (t->alive) {
+            mesh_draw(&m_tgt[t->kind], &xf);
+            if (t->side) {   /* orange recognition panel on the roof */
+                static const float roof[TGT_COUNT] = {2.48f, 2.04f, 1.78f, 2.97f, 2.4f};
+                Xform px;
+                xf_heading(&px, t->x, t->y + roof[t->kind], t->z, t->hdg);
+                mesh_draw(&m_panel, &px);
+            }
+        } else {
             mesh_draw_ex(&m_tgt[t->kind], &xf, NULL, 0, 0.28f);
             if (t->burn_t < 120) {
                 float fl = 0.7f + 0.3f * sinf(G.time_real * 17 + i * 3.1f);
@@ -1005,6 +1098,9 @@ void weapons_draw(void)
         case PK_DUST: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(150 * shade), (int)(128 * shade), (int)(92 * shade)); break;
         case PK_SMOKE: { int c = (int)((50 + 50 * (1 - f)) * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
         case PK_TRAIL: { int c = (int)(205 * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
+        case PK_SMOKE_G: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(70 * shade), (int)(215 * shade), (int)(80 * shade)); break;
+        case PK_SMOKE_R: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(230 * shade), (int)(70 * shade), (int)(55 * shade)); break;
+        case PK_SMOKE_W: { int c = (int)(235 * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
         case PK_FIRE: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, (int)(255 * f), (int)(140 * f), (int)(40 * f)); break;
         case PK_SPARK: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, 255, (int)(220 * f), (int)(120 * f)); break;
         case PK_FLASH: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, 255, (int)(230 * f), (int)(160 * f)); break;
@@ -1058,7 +1154,7 @@ void weapons_hud(int cockpit, int level)
     if (W.armed) {
         for (int i = 0; i < ntg; i++) {
             Target *t = &tg[i];
-            if (!t->alive) continue;
+            if (!t->alive || t->side || !t->marked) continue;
             double dx = t->x - a->x, dz = t->z - a->z;
             if (dx * dx + dz * dz > 10000.0 * 10000.0) continue;
             if (!to_screen(t->x, t->y + 1.5, t->z, &sx, &sy)) continue;
@@ -1116,6 +1212,11 @@ void weapons_hud(int cockpit, int level)
         fmt_km(buf, sizeof buf, world_dist(a->x, a->z, t->x, t->z));
         snprintf(line, sizeof line, "LOCK %s  %s", TK[t->kind].name, buf);
         col = RGB(140, 240, 160);
+    } else if (area.on) {
+        fmt_km(buf, sizeof buf, world_dist(a->x, a->z, area.x, area.z));
+        int deg = (int)lroundf(world_bearing(a->x, a->z, area.x, area.z) * 57.29578f) % 360;
+        snprintf(line, sizeof line, "%s %03d  %s  %d left", area.label, deg ? deg : 360, buf, weapons_alive(1, 0));
+        col = RGB(255, 210, 120);
     } else if (weapons_targets_alive() > 0 && W.range_ok) {
         fmt_km(buf, sizeof buf, world_dist(a->x, a->z, W.range_x, W.range_z));
         int deg = (int)lroundf(world_bearing(a->x, a->z, W.range_x, W.range_z) * 57.29578f) % 360;

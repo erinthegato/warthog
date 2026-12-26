@@ -260,7 +260,7 @@ static void draw_tad(R3DTex *t, const Aircraft *a, const CockpitInfo *in, float 
 static void draw_fuel(R3DTex *t, const Aircraft *a)
 {
     dial(t);
-    float fmax = PLANES[a->type].fuel_max > 0 ? PLANES[a->type].fuel_max : 5000;
+    float fmax = ac_fuel_max(a) > 0 ? ac_fuel_max(a) : 5000;
     for (int k = 0; k <= 4; k++) tick(t, 31.5f, 31.5f, 22, 29, -2.2f + 4.4f * k / 4, 2, C(230, 230, 230));
     needle(t, -2.2f + 4.4f * clampf(a->fuel / fmax, 0, 1), 24, 2, a->fuel_out ? C(250, 70, 50) : C(250, 250, 250));
     cv_text_c(t, 32, 42, 1, C(180, 180, 180), "FUEL");
