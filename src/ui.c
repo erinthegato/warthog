@@ -627,7 +627,7 @@ static int pause_items(Item *it)
     ADD(P_RESUME, "Resume", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base())
         ADD(P_MISSIONS, "Missions (the war)", 1);
-    if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE) ADD(P_ABORT, "Call off this sortie", 1);
+    if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE || CAMP.state == CS_LOST) ADD(P_ABORT, "Call off this sortie", 1);
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
@@ -1347,6 +1347,8 @@ static void debrief_draw(void)
     ROW("Bombs, rockets and missiles used: %d", CAMP.stores_used);
     if (CAMP.hits_taken || CAMP.launches) ROW("Hits taken: %d   Damage: %d%%", CAMP.hits_taken, CAMP.damage);
     if (CAMP.launches) ROW("Missiles fired at you: %d", CAMP.launches);
+    if (CAMP.helos_total) ROW("Helicopters brought home: %d of %d", CAMP.helos_total - CAMP.helos_lost, CAMP.helos_total);
+    if (CAMP.m.type == MIS_CSAR) ROW("Saber 2: %s", CAMP.rescued ? "rescued" : "not rescued");
     ROW("Score this sortie: %+d", CAMP.gained);
     float nf = CAMP.front_km + CAMP.front_change;
     if (CAMP.front_change > 0.05f) snprintf(buf, sizeof buf, "The front moved %.0f km away from base (now %.0f km)", CAMP.front_change, nf);

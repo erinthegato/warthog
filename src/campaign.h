@@ -9,9 +9,10 @@
 
 #include "platform.h"
 
-enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_TYPES };
+enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_TYPES };
 /* where the current sortie stands */
-enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED };
+/* CS_LOST: the mission went wrong (helicopters down, pilot taken) but you are still flying home */
+enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED, CS_LOST };
 
 #define CAMP_OFFERS 3
 #define CAMP_RADIO 3          /* radio lines kept on screen */
@@ -55,6 +56,12 @@ typedef struct {
     int killed, gained, rounds_used, stores_used;
     int damage, hits_taken, launches;   /* what the enemy did to you */
     float launch_t;                     /* time since the last "missile launch" call */
+    /* helicopters (escort and rescue) */
+    int helos_total, helos_lost;
+    int hhits[3], hlaunch[3], hdown[3];
+    float hcall_t;
+    int pilot, rescued;                 /* the downed pilot's target, and whether he was picked up */
+    double hx, hz;                      /* where the helicopters start */
 } Campaign;
 
 extern Campaign CAMP;

@@ -40,6 +40,7 @@ static const TargetKind TK[TGT_COUNT] = {
     {"Bunker", 900, 7.0f, 3.0f, 3},
     {"SAM launcher", 150, 5.0f, 3.0f, 1},
     {"Missile team", 25, 2.5f, 1.8f, 0},
+    {"Downed pilot", 20, 1.5f, 1.8f, 0},
 };
 static const float GUN_DMG[4] = {30, 20, 10, 2};          /* per round, by armour */
 static const float BLAST_MUL[4] = {1.0f, 1.0f, 0.8f, 0.6f};
@@ -56,7 +57,7 @@ static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, S
 
 typedef struct { int on, n, tracer; double x, y, z; float v[3], life; } Slug;
 typedef struct { int on, wpn, target; double x, y, z; float v[3], t; } Proj;
-enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_FLARE };
+enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_SMOKE_O, PK_FLARE };
 typedef struct { int on, kind; double x, y, z; float vy, size, grow, life, max; } Part;
 
 static struct {
@@ -144,6 +145,7 @@ int weapons_add_target_ex(int kind, double x, double z, float hdg, int side, int
     t->marked = group == 0;
     t->cool = 4 + ntg % 5;          /* they don't all open up at once */
     t->ammo = kind == TGT_SAM ? 4 : kind == TGT_MANPADS ? 2 : 0;
+    t->aim = -1;
     target_y(t);
     return ntg++;
 }
@@ -340,6 +342,18 @@ static void update_targets(float dt)
         Target *t = &tg[i];
         if (!t->alive) {
             t->burn_t += dt;
+            continue;
+        }
+        if (t->seek) {
+            /* driving straight at a spot, stopping just short of it */
+            double dx = t->goal_x - t->x, dz = t->goal_z - t->z, d = sqrt(dx * dx + dz * dz);
+            if (d > 25 && t->speed > 0) {
+                t->hdg = atan2f((float)dx, (float)dz);
+                t->road_dir = 1;
+                t->x += dx / d * t->speed * dt;
+                t->z += dz / d * t->speed * dt;
+                target_y(t);
+            }
             continue;
         }
         if (t->speed > 0) {
@@ -852,11 +866,14 @@ static void update_proj(float dt)
 #define JET_HIT_R 8.0f          /* close enough to the jet's middle to count as a hit */
 
 typedef struct { int on; double x, y, z; float v[3], life; } ESlug;
+static Helo helos[MAX_HELOS];
+static int nhelo;
 typedef struct {
     int on, ir;                 /* ir: a heat-seeker from a missile team (else a SAM's radar missile) */
     double x, y, z;
     float v[3], t, best;
     int decoyed, dodge_tried;
+    int aim;                    /* -1 the jet, else a helicopter */
     double dx, dy, dz;          /* the flare or chaff it went after */
 } EMis;
 /* what each kind of shooter can do */
@@ -866,6 +883,9 @@ static const Shooter SH[TGT_COUNT] = {
     [TGT_SAM] = {9000, 100, 9000, 9},
     [TGT_MANPADS] = {4500, 0, 3500, 14},
 };
+/* how far they reach for a low, slow helicopter */
+static const float HELO_RANGE[TGT_COUNT] = {[TGT_AAA] = 2200, [TGT_SAM] = 9000, [TGT_MANPADS] = 4000};
+#define HELO_HIT_R 6.5f
 
 static ESlug eslug[MAX_ESLUG];
 static EMis emis[MAX_EMIS];
@@ -913,6 +933,38 @@ static int sees_jet(double x, double y, double z)
     return 1;
 }
 
+/* can a shooter at p see the point t? */
+static int sees_point(double x, double y, double z, double tx, double ty, double tz)
+{
+    for (int k = 1; k < 8; k++) {
+        double f = k / 8.0;
+        double px = x + (tx - x) * f, py = y + (ty - y) * f, pz = z + (tz - z) * f;
+        if (py < scene_ground(px, pz) + 2) return 0;
+    }
+    return 1;
+}
+
+static int helo_live(const Helo *h) { return h->on && h->state != HS_DOWN; }
+static void helo_vel(const Helo *h, float *v) { v[0] = sinf(h->hdg) * h->speed; v[1] = h->vy; v[2] = cosf(h->hdg) * h->speed; }
+
+void weapons_helo_hit(int i, float d, const char *by)
+{
+    if (i < 0 || i >= nhelo || !helo_live(&helos[i]) || d <= 0) return;
+    Helo *h = &helos[i];
+    h->hp -= d;
+    h->hits++;
+    for (int k = 0; k < 3; k++) part_add(PK_SPARK, h->x + srand1() * 2, h->y + 1.5f + srand1(), h->z + srand1() * 2, 1.0f, 1, 0.25f, 0);
+    if (h->hp <= 0) {
+        h->hp = 0;
+        h->state = HS_DOWN;
+        h->fall_t = 0;
+        h->burn_t = 0;
+        part_add(PK_FLASH, h->x, h->y + 1.5f, h->z, 9, 12, 0.35f, 0);
+        play_at(SND_EXPLODE, h->x, h->y, h->z, 0.9f, 9000);
+        toast(RGB(255, 110, 90), "%s shot down by %s!", h->name, by);
+    }
+}
+
 static void jet_hit(float d, const char *what)
 {
     Aircraft *a = &G.ac;
@@ -943,21 +995,32 @@ static void jet_hit(float d, const char *what)
     }
 }
 
-/* an AA gun fires a round toward where the jet will be, with some spread */
+/* an AA gun fires a round toward where its target will be, with some spread */
 static void aaa_round(const Target *t)
 {
     const Aircraft *a = &G.ac;
+    double tx, ty, tz;
+    float tv[3], spread;
+    if (t->aim >= 0 && t->aim < nhelo && helo_live(&helos[t->aim])) {
+        const Helo *h = &helos[t->aim];
+        tx = h->x; ty = h->y + 1.5; tz = h->z;
+        helo_vel(h, tv);
+        spread = 0.012f;
+    } else if (t->aim < 0 && !a->crashed) {
+        tx = a->x; ty = a->y; tz = a->z;
+        memcpy(tv, a->vel, sizeof tv);
+        /* the gunner aims worse at a jet that is turning hard */
+        spread = 0.010f + 0.006f * fminf(fabsf(a->g_load - 1), 5);
+    } else return;
     double gx = t->x, gy = t->y + 2.2, gz = t->z;
-    double dx = a->x - gx, dy = a->y - gy, dz = a->z - gz;
+    double dx = tx - gx, dy = ty - gy, dz = tz - gz;
     float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
     const float spd = 950;
     float tof = d / spd;
-    double px = a->x + a->vel[0] * tof, py = a->y + a->vel[1] * tof + 4.9f * tof * tof, pz = a->z + a->vel[2] * tof;
+    double px = tx + tv[0] * tof, py = ty + tv[1] * tof + 4.9f * tof * tof, pz = tz + tv[2] * tof;
     float v[3] = {(float)(px - gx), (float)(py - gy), (float)(pz - gz)};
     float l = len3(v);
     if (l < 1) return;
-    /* the gunner aims worse at a jet that is turning hard */
-    float spread = 0.010f + 0.006f * fminf(fabsf(a->g_load - 1), 5);
     for (int k = 0; k < 3; k++) v[k] = v[k] / l + srand1() * spread;
     for (int i = 0; i < MAX_ESLUG; i++) {
         if (eslug[i].on) continue;
@@ -971,22 +1034,27 @@ static void aaa_round(const Target *t)
 
 static void launch_missile(const Target *t)
 {
+    double tx = G.ac.x, ty = G.ac.y, tz = G.ac.z;
+    if (t->aim >= 0) { const Helo *h = &helos[t->aim]; tx = h->x; ty = h->y; tz = h->z; }
     for (int i = 0; i < MAX_EMIS; i++) {
         if (emis[i].on) continue;
         EMis *m = &emis[i];
         memset(m, 0, sizeof *m);
         m->on = 1;
         m->ir = t->kind == TGT_MANPADS;
+        m->aim = t->aim;
         m->x = t->x; m->y = t->y + 2.5; m->z = t->z;
-        double dx = G.ac.x - m->x, dy = G.ac.y - m->y, dz = G.ac.z - m->z;
+        double dx = tx - m->x, dy = ty - m->y, dz = tz - m->z;
         float d = (float)sqrt(dx * dx + dy * dy + dz * dz) + 1;
         float sp = m->ir ? 60 : 80;
         m->v[0] = (float)(dx / d) * sp; m->v[1] = (float)(dy / d) * sp + 25; m->v[2] = (float)(dz / d) * sp;
         m->best = 1e9f;
-        TH.launches++;
         for (int k = 0; k < 4; k++) part_add(PK_SMOKE, m->x + srand1() * 2, m->y, m->z + srand1() * 2, 2, 3, 3, 2);
         play_at(SND_MISSILE, m->x, m->y, m->z, 0.9f, 9000);
-        toast(RGB(255, 110, 90), m->ir ? "Missile launch! A heat-seeker" : "SAM launch!");
+        if (t->aim < 0) {
+            TH.launches++;
+            toast(RGB(255, 110, 90), m->ir ? "Missile launch! A heat-seeker" : "SAM launch!");
+        } else helos[t->aim].launches++;
         return;
     }
 }
@@ -997,9 +1065,9 @@ static void missile_burst(EMis *m, int near_jet, float dist)
     for (int k = 0; k < 4; k++) part_add(PK_SMOKE, m->x + srand1() * 3, m->y + srand1() * 3, m->z + srand1() * 3, 3, 3, 3, 1);
     play_at(SND_EXPLODE, m->x, m->y, m->z, 0.7f, 8000);
     if (near_jet) {
-        float full = m->ir ? 34 : 50;
         float f = 1 - dist / 26;
-        if (f > 0) jet_hit(full * (0.45f + 0.55f * f), m->ir ? "a heat-seeking missile" : "a SAM");
+        if (f > 0 && m->aim < 0) jet_hit((m->ir ? 34 : 50) * (0.45f + 0.55f * f), m->ir ? "a heat-seeking missile" : "a SAM");
+        else if (f > 0) weapons_helo_hit(m->aim, (m->ir ? 75 : 100) * (0.45f + 0.55f * f), m->ir ? "a heat-seeker" : "a SAM");
     }
     m->on = 0;
 }
@@ -1021,10 +1089,16 @@ static void update_missiles(float dt)
         m->t += dt;
         double tx, ty, tz;
         float tv[3] = {0, 0, 0};
-        if (m->decoyed || a->crashed) { tx = m->dx; ty = m->dy; tz = m->dz; m->dy -= 9 * dt; }
-        else { tx = a->x; ty = a->y; tz = a->z; memcpy(tv, a->vel, sizeof tv); }
-        /* a radar missile loses the jet in the ground clutter when it flies very low */
-        if (!m->ir && !m->decoyed && a->agl < 35 && m->t > 2) { m->decoyed = 1; m->dx = a->x; m->dy = a->y - 30; m->dz = a->z; }
+        int at_jet = m->aim < 0;
+        Helo *h = at_jet ? NULL : &helos[m->aim];
+        int alive = at_jet ? !a->crashed : helo_live(h);
+        /* where its real target is now */
+        double gx = at_jet ? a->x : h->x, gy = at_jet ? a->y : h->y + 1.5, gz = at_jet ? a->z : h->z;
+        float g_agl = at_jet ? a->agl : (float)(h->y - scene_ground(h->x, h->z));
+        if (m->decoyed || !alive) { tx = m->dx; ty = m->dy; tz = m->dz; m->dy -= 9 * dt; }
+        else { tx = gx; ty = gy; tz = gz; if (at_jet) memcpy(tv, a->vel, sizeof tv); else helo_vel(h, tv); }
+        /* a radar missile loses its target in the ground clutter when it flies very low */
+        if (!m->ir && !m->decoyed && g_agl < 35 && m->t > 2) { m->decoyed = 1; m->dx = gx; m->dy = gy - 30; m->dz = gz; }
         double rx = tx - m->x, ry = ty - m->y, rz = tz - m->z;
         float dist = (float)sqrt(rx * rx + ry * ry + rz * rz);
         float sp = len3(m->v);
@@ -1052,10 +1126,19 @@ static void update_missiles(float dt)
         for (int k = 0; k < 3; k++) m->v[k] = dir[k] * sp;
         m->x += m->v[0] * dt; m->y += m->v[1] * dt; m->z += m->v[2] * dt;
         if (frand() < dt * 30) part_add(PK_TRAIL, m->x, m->y, m->z, 1.0f, 2.2f, 2.5f, 0);
-        /* the fuze: goes off when it stops getting closer to the jet */
-        double jx = a->x - m->x, jy = a->y - m->y, jz = a->z - m->z;
+        /* the fuze: goes off when it stops getting closer to its target */
+        double jx = gx - m->x, jy = gy - m->y, jz = gz - m->z;
         float jd = (float)sqrt(jx * jx + jy * jy + jz * jz);
-        if (!a->crashed && !m->decoyed) {
+        if (!at_jet && alive && !m->decoyed && jd < 2000) {
+            /* the helicopter's own flares */
+            h->flare_t -= dt;
+            if (h->flare_t <= 0) {
+                h->flare_t = 0.7f;
+                for (int k = -1; k <= 1; k += 2) part_add(PK_FLARE, h->x + k * 1.5f, h->y + 0.5f, h->z, 1.0f, 0, 2.5f, -3);
+                if (frand() < (m->ir ? 0.25f : 0.15f)) { m->decoyed = 1; m->dx = h->x; m->dy = h->y - 5; m->dz = h->z; }
+            }
+        }
+        if (at_jet && alive && !m->decoyed) {
             coming = 1;
             /* flares or chaff go out by themselves once it is close; each pair may pull it away */
             if (jd < 3000 && m->t > 1) flare_now = 1;
@@ -1069,8 +1152,8 @@ static void update_missiles(float dt)
                 if (frand() < 0.35f) { m->decoyed = 1; m->dx = a->x + a->vel[0] * 0.5; m->dy = a->y - 10; m->dz = a->z + a->vel[2] * 0.5; }
             }
         }
-        if (!m->decoyed && jd < 12) { missile_burst(m, 1, jd); continue; }
-        if (!m->decoyed && jd < 40 && jd > m->best + 0.5f) { missile_burst(m, 1, m->best); continue; }
+        if (alive && !m->decoyed && jd < 12) { missile_burst(m, 1, jd); continue; }
+        if (alive && !m->decoyed && jd < 40 && jd > m->best + 0.5f) { missile_burst(m, 1, m->best); continue; }
         if (jd < m->best) m->best = jd;
         if (m->y < scene_ground(m->x, m->z) + 1 || m->t > 22 || (m->decoyed && dist < 8)) missile_burst(m, 0, 0);
     }
@@ -1104,6 +1187,12 @@ static void update_eslugs(float dt)
             jet_hit(2.5f, "an AA gun");
             continue;
         }
+        int hit = 0;
+        for (int h = 0; h < nhelo && !hit; h++) {
+            if (!helo_live(&helos[h])) continue;
+            if (seg_hits(p0, p1, helos[h].x, helos[h].y + 1.5, helos[h].z, HELO_HIT_R, &t)) { weapons_helo_hit(h, 5, "an AA gun"); hit = 1; }
+        }
+        if (hit) { e->on = 0; continue; }
         if (e->life <= 0) {   /* the flak shell bursts at the end of its flight */
             if (cam_dist(e->x, e->y, e->z) < 4000) part_add(PK_SMOKE, e->x, e->y, e->z, 1.5f, 2.5f, 2.0f, 0);
             e->on = 0;
@@ -1138,7 +1227,7 @@ static void update_threats(float dt)
         TH.beep_t -= dt;
         if (TH.beep_t <= 0) { TH.beep_t = 0.7f; audio_play(SND_CAUTION, 0.6f, 1.3f); }
     } else TH.beep_t = 0;
-    if (a->crashed || a->on_ground || G.mode == M_WALK) return;
+    int jet_ok = !a->crashed && !a->on_ground && G.mode != M_WALK;
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
         if (!t->alive || t->side || t->group != 1) continue;
@@ -1151,27 +1240,43 @@ static void update_threats(float dt)
             if (frand() < dt * 10) aaa_round(t);
             continue;
         }
-        double dx = a->x - t->x, dy = a->y - t->y, dz = a->z - t->z;
-        double d = sqrt(dx * dx + dy * dy + dz * dz);
-        int reach = d <= sh->range && dy <= sh->max_up && a->agl >= sh->min_agl;   /* min_agl: under the radar */
-        if (t->kind == TGT_SAM && reach) {
-            /* the radar looks twice a second, and the jet's warning shows while it can see you */
-            t->burst -= dt;
-            if (t->burst <= 0) {
-                t->burst = 0.5f;
-                if (sees_jet(t->x, t->y + 2.5, t->z)) TH.radar_seen = 1.2f;
-                else reach = 0;
+        /* pick a target: the jet or a helicopter, whichever is closer and in reach */
+        int aim = -2;
+        double best = 1e18;
+        if (jet_ok) {
+            double dx = a->x - t->x, dy = a->y - t->y, dz = a->z - t->z;
+            double d = sqrt(dx * dx + dy * dy + dz * dz);
+            int reach = d <= sh->range && dy <= sh->max_up && a->agl >= sh->min_agl;   /* min_agl: under the radar */
+            if (t->kind == TGT_SAM && reach) {
+                /* the radar looks twice a second, and the jet's warning shows while it can see you */
+                t->burst -= dt;
+                if (t->burst <= 0) {
+                    t->burst = 0.5f;
+                    if (sees_jet(t->x, t->y + 2.5, t->z)) TH.radar_seen = 1.2f;
+                    else reach = 0;
+                }
+                if (TH.radar_seen <= 0) reach = 0;
             }
-            if (TH.radar_seen <= 0) reach = 0;
+            if (reach) { aim = -1; best = d; }
         }
         if (t->cool > 0) continue;
-        if (!reach) { t->cool = 1; continue; }
-        if (t->kind != TGT_SAM && !sees_jet(t->x, t->y + 2.5, t->z)) { t->cool = 1.5f; continue; }
+        for (int h = 0; h < nhelo; h++) {
+            const Helo *hp = &helos[h];
+            if (!helo_live(hp) || hp->state == HS_WAIT || hp->state == HS_DONE) continue;
+            double dx = hp->x - t->x, dy = hp->y - t->y, dz = hp->z - t->z;
+            double d = sqrt(dx * dx + dy * dy + dz * dz);
+            if (d > HELO_RANGE[t->kind] || d >= best) continue;
+            if (hp->y - scene_ground(hp->x, hp->z) < sh->min_agl) continue;
+            if (!sees_point(t->x, t->y + 2.5, t->z, hp->x, hp->y + 1.5, hp->z)) continue;
+            aim = h; best = d;
+        }
+        if (aim == -2) { t->cool = 1; continue; }
+        if (aim == -1 && t->kind != TGT_SAM && !sees_jet(t->x, t->y + 2.5, t->z)) { t->cool = 1.5f; continue; }
+        t->aim = aim;
         if (t->kind == TGT_AAA) {
             t->burst = 1.0f + frand() * 0.6f;
             t->cool = sh->cool + frand() * 2;
         } else if (t->ammo > 0) {
-            /* only one SAM in the air from each site at a time is enough */
             int flying = 0;
             for (int k = 0; k < MAX_EMIS; k++) flying += emis[k].on;
             if (flying >= 2) { t->cool = 2; continue; }
@@ -1179,6 +1284,157 @@ static void update_threats(float dt)
             t->ammo--;
             t->cool = sh->cool + frand() * 4;
         }
+    }
+}
+
+/* ------------------------------------------------------------------ friendly helicopters */
+
+int weapons_add_helo(const char *name, double x, double z, float hdg)
+{
+    if (nhelo >= MAX_HELOS) return -1;
+    Helo *h = &helos[nhelo];
+    memset(h, 0, sizeof *h);
+    h->on = 1;
+    h->state = HS_WAIT;
+    snprintf(h->name, sizeof h->name, "%s", name);
+    h->x = x; h->z = z; h->y = scene_ground(x, z);
+    h->hdg = hdg;
+    h->hp = 100;
+    h->land_at = h->hold_at = -1;
+    return nhelo++;
+}
+
+void weapons_helo_route(int i, const double *wx, const double *wz, int n, int land_at, int hold_at, float ground_secs)
+{
+    if (i < 0 || i >= nhelo) return;
+    Helo *h = &helos[i];
+    if (n > HELO_WP) n = HELO_WP;
+    for (int k = 0; k < n; k++) { h->wx[k] = wx[k]; h->wz[k] = wz[k]; }
+    h->nw = n; h->wi = 0;
+    h->land_at = land_at; h->hold_at = hold_at;
+    h->ground_secs = ground_secs;
+}
+
+Helo *weapons_helo(int i) { return i >= 0 && i < nhelo ? &helos[i] : NULL; }
+int weapons_helo_count(void) { return nhelo; }
+int weapons_helos_alive(void)
+{
+    int n = 0;
+    for (int i = 0; i < nhelo; i++) n += helo_live(&helos[i]);
+    return n;
+}
+void weapons_clear_helos(void) { memset(helos, 0, sizeof helos); nhelo = 0; }
+
+static float wrap_pi(float a)
+{
+    while (a > 3.14159f) a -= 6.28318f;
+    while (a < -3.14159f) a += 6.28318f;
+    return a;
+}
+
+#define HELO_CRUISE 55.0f     /* m/s, about 107 knots */
+#define HELO_AGL 50.0f
+
+static void update_helos(float dt)
+{
+    for (int i = 0; i < nhelo; i++) {
+        Helo *h = &helos[i];
+        if (!h->on) continue;
+        double gy = scene_ground(h->x, h->z);
+        float spin = h->state == HS_WAIT || h->state == HS_DONE ? 6 : 24;
+        if (h->state == HS_DOWN) spin = h->fall_t < 6 ? 14 : 0;
+        h->rotor += spin * dt;
+        if (h->state == HS_DOWN) {
+            /* spinning down out of control, then a burning wreck */
+            if (h->y > gy + 0.1) {
+                h->fall_t += dt;
+                h->hdg += 2.5f * dt;
+                h->vy -= 9.8f * dt;
+                h->speed *= 1 - dt * 0.5f;
+                h->x += sinf(h->hdg) * h->speed * dt; h->z += cosf(h->hdg) * h->speed * dt;
+                h->y += h->vy * dt;
+                h->bank = 0.5f;
+                if (frand() < dt * 25) part_add(PK_SMOKE, h->x, h->y + 1.5f, h->z, 1.5f, 3, 3, 1);
+                if (h->y <= gy) {
+                    h->y = gy; h->vy = 0; h->speed = 0;
+                    part_add(PK_FLASH, h->x, h->y + 2, h->z, 10, 12, 0.4f, 0);
+                    for (int k = 0; k < 5; k++) part_add(PK_FIRE, h->x + srand1() * 3, h->y + 1.5f, h->z + srand1() * 3, 3, 4, 0.9f, 3);
+                    play_at(SND_EXPLODE, h->x, h->y, h->z, 0.9f, 9000);
+                }
+            } else {
+                h->y = gy; h->vy = 0;
+                h->fall_t = fmaxf(h->fall_t, 0.01f);   /* (shot up on the ground: a wreck straight away) */
+                h->burn_t += dt;
+            }
+            continue;
+        }
+        if (h->hp < 50 && frand() < dt * 8) part_add(PK_SMOKE, h->x, h->y + 2, h->z, 1.2f, 2.5f, 2.5f, 1);
+        if (h->state == HS_WAIT || h->state == HS_DONE) {
+            /* on the ground (or settling onto it) */
+            h->speed = 0;
+            if (h->y > gy + 0.2) h->y -= fmin(3 * dt, h->y - gy); else h->y = gy;
+            h->pitch = h->bank = 0;
+            continue;
+        }
+        if (h->state == HS_GROUND) {
+            h->y = gy; h->speed = 0; h->vy = 0;
+            h->ground_t += dt;
+            if (h->ground_t >= h->ground_secs) { h->wi++; h->state = HS_UP; }
+            continue;
+        }
+        if (h->wi >= h->nw) { h->state = HS_DONE; continue; }
+        double dx = h->wx[h->wi] - h->x, dz = h->wz[h->wi] - h->z;
+        double d = sqrt(dx * dx + dz * dz);
+        float want_spd = HELO_CRUISE, want_agl = HELO_AGL;
+        if (h->state == HS_FLY && h->wi == h->hold_at && h->hold && d < 400) h->state = HS_HOLD;
+        if (h->state == HS_HOLD) {
+            want_spd = 0;
+            if (!h->hold) h->state = HS_FLY;
+        }
+        if (h->state == HS_FLY && h->wi == h->land_at && d < 900) h->state = HS_LAND;
+        if (h->state == HS_LAND) {
+            want_spd = fminf(HELO_CRUISE, (float)d * 0.07f + 1.5f);
+            want_agl = d < 60 ? 0 : fminf(HELO_AGL, (float)d * 0.06f);
+            if (d < 60 && h->y - gy < 0.6) {
+                h->state = HS_GROUND; h->ground_t = 0; h->y = gy;
+                continue;
+            }
+        }
+        if (h->state == HS_UP) {
+            want_spd = h->y - gy > 15 ? HELO_CRUISE : 0;
+            if (h->y - gy > 25) h->state = HS_FLY;
+        }
+        if (h->state == HS_FLY && d < 150 && h->wi != h->land_at) {
+            h->wi++;
+            if (h->wi >= h->nw) { h->state = HS_DONE; continue; }
+        }
+        /* turn toward the waypoint, speed up or slow down, follow the ground ahead */
+        if (d > 1 && (h->speed > 3 || h->state == HS_HOLD || h->state == HS_UP)) {
+            float want = atan2f((float)dx, (float)dz);
+            float turn = wrap_pi(want - h->hdg);
+            float rate = 0.4f * dt;
+            float step = turn > rate ? rate : turn < -rate ? -rate : turn;
+            h->hdg = wrap_pi(h->hdg + step);
+            h->bank += (step / dt * 0.9f - h->bank) * fminf(1, dt * 3);
+        }
+        float acc = want_spd > h->speed ? 4.0f : 6.0f;
+        if (fabsf(want_spd - h->speed) < acc * dt) h->speed = want_spd;
+        else h->speed += want_spd > h->speed ? acc * dt : -acc * dt;
+        double ahead = scene_ground(h->x + sinf(h->hdg) * 300, h->z + cosf(h->hdg) * 300);
+        double floor_y = (h->state == HS_LAND || h->state == HS_UP) ? gy : fmax(gy, ahead);
+        double want_y = floor_y + want_agl;
+        if (h->state == HS_UP) want_y = gy + 30;
+        float vy_want = (float)(want_y - h->y) * 0.8f;
+        if (vy_want > 8) vy_want = 8;
+        if (vy_want < -6) vy_want = -6;
+        h->vy += (vy_want - h->vy) * fminf(1, dt * 2);
+        h->x += sinf(h->hdg) * h->speed * dt;
+        h->z += cosf(h->hdg) * h->speed * dt;
+        h->y += h->vy * dt;
+        if (h->y < gy) h->y = gy;
+        /* nose down when flying fast, nose up when slowing */
+        float pitch_want = -h->speed / HELO_CRUISE * 0.12f + (want_spd < h->speed - 2 ? 0.1f : 0);
+        h->pitch += (pitch_want - h->pitch) * fminf(1, dt * 2);
     }
 }
 
@@ -1210,6 +1466,7 @@ void weapons_update(float dt)
     update_proj(dt);
     update_targets(dt);
     update_threats(dt);
+    update_helos(dt);
     update_parts(dt);
     if (W.lock >= 0 && (W.lock >= ntg || !tg[W.lock].alive)) W.lock = -1;
     if (W.lock >= 0) {
@@ -1225,6 +1482,11 @@ void weapons_update(float dt)
             if (t->alive || t->burn_t > 120 || cam_dist(t->x, t->y, t->z) > 8000) continue;
             part_add(PK_SMOKE, t->x + srand1(), t->y + 2, t->z + srand1(), 2.5f, 3.5f, 5 + frand() * 2, 4 + frand() * 2);
             if (frand() < 0.5f) part_add(PK_FIRE, t->x + srand1(), t->y + 1.2f, t->z + srand1(), 1.5f, 1, 0.5f, 2);
+        }
+        for (int i = 0; i < nhelo; i++) {
+            Helo *h = &helos[i];
+            if (!h->on || h->state != HS_DOWN || h->vy != 0 || h->burn_t > 120 || cam_dist(h->x, h->y, h->z) > 8000) continue;
+            part_add(PK_SMOKE, h->x + srand1(), h->y + 2, h->z + srand1(), 2.5f, 3.5f, 5 + frand() * 2, 4 + frand() * 2);
         }
     }
     for (int i = 0; i < MAX_SMOKE; i++) {
@@ -1251,7 +1513,8 @@ void weapons_update(float dt)
 
 /* ------------------------------------------------------------------ drawing */
 
-static Mesh m_tgt[TGT_COUNT], m_rocket, m_panel;
+static Mesh m_tgt[TGT_COUNT], m_rocket, m_panel, m_helo, m_hrotor, m_trotor;
+#define HELO_SCALE 1.3f   /* the helicopter is built a bit small and scaled up */
 static int meshes_built;
 
 static void build_meshes(void)
@@ -1301,6 +1564,41 @@ static void build_meshes(void)
         mesh_box(m, s * 0.8f, 1.65f, 0, 0.12f, 0.13f, 0.12f, RGB(60, 66, 44));  /* helmet */
     }
     mesh_box(m, -0.8f, 1.6f, 0.2f, 0.07f, 0.07f, 0.8f, RGB(52, 60, 40));        /* launcher tube */
+    m = &m_tgt[TGT_PILOT];   /* a pilot in a green flight suit with an orange vest */
+    mesh_init(m, NULL, 0);
+    mesh_box(m, 0, 0.45f, 0, 0.22f, 0.45f, 0.14f, RGB(80, 92, 70));
+    mesh_box(m, 0, 1.2f, 0, 0.27f, 0.32f, 0.17f, RGB(230, 120, 40));
+    mesh_box(m, 0, 1.66f, 0, 0.12f, 0.13f, 0.12f, RGB(200, 160, 130));
+    mesh_box(m, 0.36f, 1.55f, 0, 0.07f, 0.3f, 0.07f, RGB(80, 92, 70));        /* waving arm */
+    /* a utility helicopter, olive drab, nose toward +z */
+    {
+        #define HS(v) ((v) * HELO_SCALE)
+        u32 drab = RGB(78, 86, 60), drab2 = RGB(66, 74, 52), glass = RGB(70, 90, 110), black = RGB(30, 30, 28);
+        m = &m_helo;
+        mesh_init(m, NULL, 0);
+        mesh_box(m, HS(0), HS(1.4f), HS(0.5f), HS(0.95f), HS(0.85f), HS(1.6f), drab);       /* cabin */
+        mesh_box(m, HS(0), HS(1.15f), HS(2.5f), HS(0.8f), HS(0.6f), HS(0.45f), drab);       /* nose */
+        mesh_box(m, HS(0), HS(1.75f), HS(2.45f), HS(0.78f), HS(0.38f), HS(0.42f), glass);   /* windscreen */
+        for (int sd = -1; sd <= 1; sd += 2) mesh_box(m, HS(sd * 0.96f), HS(1.35f), HS(0.4f), HS(0.02f), HS(0.55f), HS(0.75f), black);   /* open doors */
+        mesh_box(m, HS(0), HS(2.4f), HS(-0.3f), HS(0.55f), HS(0.32f), HS(1.15f), drab2);    /* engine */
+        mesh_box(m, HS(0), HS(2.8f), HS(0.3f), HS(0.1f), HS(0.15f), HS(0.1f), black);       /* rotor mast */
+        mesh_box(m, HS(0), HS(1.75f), HS(-3.6f), HS(0.22f), HS(0.22f), HS(2.6f), drab);     /* tail boom */
+        mesh_box(m, HS(0), HS(2.4f), HS(-6.0f), HS(0.08f), HS(0.72f), HS(0.38f), drab2);    /* fin */
+        mesh_box(m, HS(0), HS(1.75f), HS(-4.8f), HS(0.9f), HS(0.04f), HS(0.22f), drab2);    /* stabiliser */
+        for (int sd = -1; sd <= 1; sd += 2) {
+            mesh_box(m, HS(sd * 1.05f), HS(0.1f), HS(0.5f), HS(0.06f), HS(0.06f), HS(1.9f), black);   /* skids */
+            mesh_box(m, HS(sd * 0.98f), HS(0.38f), HS(1.3f), HS(0.05f), HS(0.3f), HS(0.05f), black);
+            mesh_box(m, HS(sd * 0.98f), HS(0.38f), HS(-0.5f), HS(0.05f), HS(0.3f), HS(0.05f), black);
+        }
+        mesh_init(&m_hrotor, NULL, 0);
+        mesh_box(&m_hrotor, HS(0), HS(2.97f), HS(0.3f), HS(0.2f), HS(0.03f), HS(7.2f), black);
+        mesh_box(&m_hrotor, HS(0), HS(2.97f), HS(0.3f), HS(7.2f), HS(0.03f), HS(0.2f), black);
+        mesh_box(&m_hrotor, HS(0), HS(2.97f), HS(0.3f), HS(0.3f), HS(0.08f), HS(0.3f), drab2);
+        mesh_init(&m_trotor, NULL, 0);
+        mesh_box(&m_trotor, HS(0.14f), HS(2.45f), HS(-6.1f), HS(0.03f), HS(1.0f), HS(0.1f), black);
+        mesh_box(&m_trotor, HS(0.14f), HS(2.45f), HS(-6.1f), HS(0.03f), HS(0.1f), HS(1.0f), black);
+        #undef HS
+    }
     mesh_init(&m_panel, NULL, 0);
     mesh_box(&m_panel, 0, 0.02f, 0, 0.7f, 0.02f, 0.9f, RGB(255, 120, 30));
     mesh_glow_last(&m_panel, 24);
@@ -1391,14 +1689,15 @@ void weapons_draw(void)
     /* targets and wrecks */
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
+        if (t->hidden) continue;
         double dx = t->x - cam->x, dz = t->z - cam->z;
         if (dx * dx + dz * dz > DRAW_TARGETS * DRAW_TARGETS) continue;
         Xform xf;
         xf_heading(&xf, t->x, t->y, t->z, t->hdg + (t->road_dir < 0 ? 3.14159f : 0));
         if (t->alive) {
             mesh_draw(&m_tgt[t->kind], &xf);
-            if (t->side) {   /* orange recognition panel on the roof */
-                static const float roof[TGT_COUNT] = {2.48f, 2.04f, 1.78f, 2.97f, 2.4f, 1.9f};
+            if (t->side && t->kind != TGT_PILOT) {   /* orange recognition panel on the roof */
+                static const float roof[TGT_COUNT] = {2.48f, 2.04f, 1.78f, 2.97f, 2.4f, 1.9f, 0};
                 Xform px;
                 xf_heading(&px, t->x, t->y + roof[t->kind], t->z, t->hdg);
                 mesh_draw(&m_panel, &px);
@@ -1410,6 +1709,36 @@ void weapons_draw(void)
                 model_glow(t->x, t->y + 1.6, t->z, 2.6f * fl, (int)(200 * fl), (int)(90 * fl), 20);
             }
         }
+    }
+    /* friendly helicopters */
+    for (int i = 0; i < nhelo; i++) {
+        const Helo *h = &helos[i];
+        double hdx = h->x - cam->x, hdz = h->z - cam->z;
+        if (!h->on || hdx * hdx + hdz * hdz > 9000.0 * 9000.0) continue;
+        Xform body, part;
+        body.x = h->x; body.y = h->y; body.z = h->z;
+        rot_from_hpb(body.rot, h->hdg, h->pitch, h->bank);
+        int wreck = h->state == HS_DOWN && h->fall_t > 0 && h->vy == 0;
+        if (wreck) {
+            mesh_draw_ex(&m_helo, &body, NULL, 0, 0.28f);
+            if (h->burn_t < 120) {
+                float fl = 0.7f + 0.3f * sinf(G.time_real * 17 + i * 3.1f);
+                model_glow(h->x, h->y + 1.6, h->z, 3.0f * fl, (int)(200 * fl), (int)(90 * fl), 20);
+            }
+            continue;
+        }
+        mesh_draw(&m_helo, &body);
+        if (fmodf(G.time_real + i * 0.37f, 1.2f) < 0.15f) {   /* red beacon on the tail boom, blinking */
+            float bp[3] = {0, 2.0f * HELO_SCALE, -4.4f * HELO_SCALE};
+            double bx = body.x + body.rot[0] * bp[0] + body.rot[3] * bp[1] + body.rot[6] * bp[2];
+            double by = body.y + body.rot[1] * bp[0] + body.rot[4] * bp[1] + body.rot[7] * bp[2];
+            double bz = body.z + body.rot[2] * bp[0] + body.rot[5] * bp[1] + body.rot[8] * bp[2];
+            model_glow(bx, by, bz, 0.9f, 255, 40, 30);
+        }
+        xf_local(&part, &body, 0, 2.97f * HELO_SCALE, 0.3f * HELO_SCALE, 1, h->rotor);
+        mesh_draw(&m_hrotor, &part);
+        xf_local(&part, &body, 0.14f * HELO_SCALE, 2.45f * HELO_SCALE, -6.1f * HELO_SCALE, 0, h->rotor * 3);
+        mesh_draw(&m_trotor, &part);
     }
     /* bombs, rockets and missiles */
     for (int i = 0; i < MAX_PROJ; i++) {
@@ -1473,6 +1802,7 @@ void weapons_draw(void)
         case PK_SMOKE_G: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(70 * shade), (int)(215 * shade), (int)(80 * shade)); break;
         case PK_SMOKE_R: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(230 * shade), (int)(70 * shade), (int)(55 * shade)); break;
         case PK_SMOKE_W: { int c = (int)(235 * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
+        case PK_SMOKE_O: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(250 * shade), (int)(130 * shade), (int)(30 * shade)); break;
         case PK_FIRE: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, (int)(255 * f), (int)(140 * f), (int)(40 * f)); break;
         case PK_SPARK: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, 255, (int)(220 * f), (int)(120 * f)); break;
         case PK_FLASH: batch_sprite(&g_add, p->x, p->y, p->z, p->size, spin, 255, (int)(230 * f), (int)(160 * f)); break;
@@ -1561,6 +1891,27 @@ void weapons_hud(int cockpit, int level)
             if (W.sel == WPN_ROCKETS) gfx_ring(sx, sy, 7, 1.5f, HUD_G);
             else { gfx_circle(sx, sy, 4, HUD_G); gfx_line(sx - 12, sy, sx - 6, sy, 1.5f, HUD_G); gfx_line(sx + 6, sy, sx + 12, sy, 1.5f, HUD_G); }
         }
+    }
+    /* friendly helicopters: a blue bracket with the callsign */
+    for (int i = 0; i < nhelo; i++) {
+        const Helo *h = &helos[i];
+        if (!helo_live(h)) continue;
+        double dx = h->x - a->x, dy = h->y - a->y, dz = h->z - a->z;
+        double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 15000) continue;
+        u32 hc = h->hp < 50 ? RGBA(255, 170, 90, 230) : RGBA(120, 200, 255, 230);
+        char hb[32];
+        fmt_km(buf, sizeof buf, d);
+        snprintf(hb, sizeof hb, "%s %s", h->name, buf);
+        if (d < 700) {   /* close enough to see: just the name, above it */
+            if (to_screen(h->x, h->y + 4 + d * 0.012, h->z, &sx, &sy)) gfx_text_c(sx, sy - 14, 11, hc, hb);
+            continue;
+        }
+        if (!to_screen(h->x, h->y + 2, h->z, &sx, &sy)) continue;
+        gfx_line(sx - 9, sy - 6, sx - 9, sy + 6, 1.5f, hc); gfx_line(sx + 9, sy - 6, sx + 9, sy + 6, 1.5f, hc);
+        gfx_line(sx - 9, sy - 6, sx - 5, sy - 6, 1.5f, hc); gfx_line(sx + 9, sy - 6, sx + 5, sy - 6, 1.5f, hc);
+        gfx_line(sx - 9, sy + 6, sx - 5, sy + 6, 1.5f, hc); gfx_line(sx + 9, sy + 6, sx + 5, sy + 6, 1.5f, hc);
+        gfx_text_c(sx, sy + 9, 11, hc, hb);
     }
     /* threat warnings: a missile in the air, or a SAM radar watching */
     if (TH.warn) {
