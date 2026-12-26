@@ -29,10 +29,14 @@ typedef struct {
     float alpha_stall;         /* radians */
     float cd0, k_ind;          /* drag: base and from lift */
     float flap_cl, flap_cd;    /* extra lift / drag with full flaps */
+    float spdbrk_cd;           /* extra drag with the speed brakes fully open */
+    float mach_crit;           /* above this Mach number the drag climbs steeply */
+    float g_limit, g_neg;      /* the most G the jet pulls (up) and pushes (down) */
     /* engines */
     float power;               /* watts (propeller planes), 0 for jets */
     float thrust;              /* newtons at full power standing still */
     float fuel_burn;           /* kg per second at full power */
+    float eng_yaw;             /* how hard one engine alone swings the nose (the engines sit off the middle) */
     /* handling */
     float vr;                  /* speed to lift the nose (m/s) */
     float pitch_rate;          /* how fast the nose moves (rad/s) */

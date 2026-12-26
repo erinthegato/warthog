@@ -90,6 +90,7 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/missile.ogg snd/missile.ogg
   FILE snd/release.ogg snd/release.ogg
   FILE snd/explosion.ogg snd/explosion.ogg
+  FILE snd/speed_brake.ogg snd/speed_brake.ogg
   FILE snd/apu.ogg snd/apu.ogg
   FILE snd/canopy.ogg snd/canopy.ogg
   FILE snd/click_button.ogg snd/click_button.ogg

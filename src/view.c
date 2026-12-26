@@ -99,7 +99,14 @@ static void cam_cockpit(const Aircraft *a)
     double x, y, z;
     ac_to_world(a, eye[0], eye[1], eye[2], &x, &y, &z);
     xf_local(&v1, &xf, 0, 0, 0, 1, G.look_yaw);
-    xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch);
+    /* the airframe shakes in the buffet near the stall, at high speed and with the speed brakes out */
+    static float ph;
+    float sh = 0;
+    if (a->buffet > 0.02f && !a->crashed) {
+        ph += 1.7f;
+        sh = a->buffet * 0.006f * (sinf(ph) + 0.6f * sinf(ph * 2.3f + 1.0f));
+    }
+    xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch + sh);
     cam_from_xf(&v2, x, y, z, 1.05f, 0.05f);
 }
 

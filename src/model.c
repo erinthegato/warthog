@@ -886,7 +886,16 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
     for (int side = 0; side < 2; side++) {
         Xform t;
         float sg = side ? 1.0f : -1.0f;
-        xf_local(&t, xf, pm->ail_hinge[side][0], pm->ail_hinge[side][1], pm->ail_hinge[side][2], 0, sg * a->ail * 0.35f);
+        float ail = sg * a->ail * 0.35f;
+        if (a->spd_brake > 0.01f && a->type == PLANE_A10) {
+            /* the A-10's speed brakes are its ailerons splitting open, top half up and bottom half down */
+            float sp = a->spd_brake * 0.55f;
+            xf_local(&t, xf, pm->ail_hinge[side][0], pm->ail_hinge[side][1], pm->ail_hinge[side][2], 0, ail + sp);
+            mesh_draw(&pm->ail[side], &t);
+            xf_local(&t, xf, pm->ail_hinge[side][0], pm->ail_hinge[side][1], pm->ail_hinge[side][2], 0, ail - sp);
+        } else {
+            xf_local(&t, xf, pm->ail_hinge[side][0], pm->ail_hinge[side][1], pm->ail_hinge[side][2], 0, ail);
+        }
         mesh_draw(&pm->ail[side], &t);
         xf_local(&t, xf, pm->flap_hinge[side][0], pm->flap_hinge[side][1], pm->flap_hinge[side][2], 0, -a->flaps * 0.26f);
         mesh_draw(&pm->flap[side], &t);

@@ -73,6 +73,9 @@ typedef struct {
     float heading, pitch, bank;    /* radians */
     float ias, gs, vs, aoa, slip, agl, g_load, vs_stall, mach;
     int stall;
+    float buffet;            /* 0..1 shaking: near the stall, too fast, or the speed brakes out */
+    float spd_brake;         /* speed brakes, 0 shut .. 1 open (they open while X is held) */
+    float thrust_n;          /* both engines' push right now (newtons) */
     float prop_spin;
     float gust[3];
     float wind_x, wind_z;
@@ -109,6 +112,7 @@ float ac_fuel_max(const Aircraft *a);
 const char *store_name(int s);       /* short name ("Mk-82") */
 const char *store_full_name(int s);  /* "Mk-82 500 lb bomb" */
 int store_mass(int s);               /* kg, empty tank for the drop tank */
+float store_drag(int s);             /* extra drag the store adds (share of the wing's drag number) */
 int ac_tanks(const Aircraft *a);     /* how many drop tanks hang on the plane */
 float ac_burn_rate(const Aircraft *a);     /* kg per second right now */
 float ac_range_km(const Aircraft *a);      /* how far the fuel left would take you at this speed */
