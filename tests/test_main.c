@@ -686,6 +686,8 @@ static void campaign_test(const Airport *ap)
         for (int i = 0; i < n; i++) sams += t[i].group == 1 && t[i].kind == TGT_SAM;
         if (CAMP.m.type == MIS_STRIKE) CHECK(bunkers == 3, "a deep strike should have 3 bunkers (%d)", bunkers);
         else if (CAMP.m.type == MIS_SAMHUNT) CHECK(sams == 3, "a SAM hunt should have 3 launchers (%d)", sams);
+        else if (CAMP.m.type == MIS_ESCORT) CHECK(weapons_helo_count() == 2, "an escort should have 2 helicopters (%d)", weapons_helo_count());
+        else if (CAMP.m.type == MIS_CSAR) CHECK(weapons_helo_count() == 1 && weapons_alive(1, 1) == 1, "a rescue should have a helicopter and a pilot");
         else CHECK(moving >= 6, "a convoy should be moving (%d)", moving);
         double d = world_dist(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
         printf("  %s at %s, %.0f km from base\n", campaign_type_name(CAMP.m.type), CAMP.m.grid, d / 1000);
@@ -707,6 +709,201 @@ static void fly_at(double x, double z, double agl, double tx, double tz, float s
     for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
     a->throttle = 0.8f;
     G.chase_hdg = hdg;
+}
+
+/* keep the jet flying beside a helicopter: behind it and a little above, same heading */
+static void tail_helo(const Helo *h, double back, double up, double side)
+{
+    float s = sinf(h->hdg), c = cosf(h->hdg);
+    double x = h->x - s * back + c * side, z = h->z - c * back - s * side;
+    fly_at(x, z, h->y - world_height(x, z) + up, h->x + s * 3000, h->z + c * 3000, 120);
+}
+
+static int helo_kind_left(int kind)
+{
+    const Target *t;
+    int n = weapons_targets(&t), k = 0;
+    for (int i = 0; i < n; i++) k += t[i].group == 1 && t[i].kind == kind && t[i].alive;
+    return k;
+}
+
+/* escort two troop helicopters to a landing zone: they hold short while it is hot, land when it is clear */
+static void escort_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    G.env.time = env_day(&G.env) * 86400.0 + 9.0 * 3600.0;   /* daylight for the pictures */
+    park_at(ap);
+    campaign_set_offer(1, MIS_ESCORT);
+    press(BTN_START); run(0.2f);
+    if (G.mode == M_PAUSE) { press(BTN_DOWN); press(BTN_CROSS); run(0.2f); }
+    CHECK(G.mode == M_BRIEF, "the briefing should open (mode %d)", G.mode);
+    press(BTN_DOWN); run(0.3f);
+    snap("96_briefing_escort");
+    press(BTN_CROSS); run(0.2f);
+    press(BTN_CIRCLE); run(0.2f);
+    if (G.mode == M_LOADOUT) { press(BTN_CROSS); run(0.2f); }
+    CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_ESCORT, "the escort should start (state %d type %d)", CAMP.state, CAMP.m.type);
+    CHECK(weapons_helo_count() == 2 && weapons_helos_alive() == 2, "two helicopters wait for you (%d)", weapons_helo_count());
+    CHECK(weapons_alive(1, 0) == 6, "six enemies on the way and at the LZ (%d)", weapons_alive(1, 0));
+    Helo *h1 = weapons_helo(0);
+    run(2);
+    CHECK(h1->state == HS_WAIT, "the helicopters wait until you come (state %d)", h1->state);
+
+    /* fly up to them: they lift */
+    double hdg = world_bearing(CAMP.hx, CAMP.hz, CAMP.m.x, CAMP.m.z);
+    fly_at(CAMP.hx - sin(hdg) * 3500, CAMP.hz - cos(hdg) * 3500, 400, CAMP.m.x, CAMP.m.z, 140);
+    run(1);
+    CHECK(h1->state == HS_FLY || h1->state == HS_UP, "the helicopters lift when you join them (state %d)", h1->state);
+    int shot_fly = 0, shot_flare = 0, held = 0, shot_hold = 0, shot_lz = 0, landed = 0;
+    float t = 0;
+    for (int i = 0; i < 60 * 600 && CAMP.state == CS_ACTIVE; i++) {
+        t += 1.0f / 60;
+        tail_helo(h1, 900, 3800, 300);   /* above what their guns and missile teams can reach */
+        frame();
+        if (!shot_fly && t > 14 && h1->state == HS_FLY) {
+            shot_fly = 1;
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            tail_helo(h1, 38, 14, 24);
+            snap("97_escort_helicopters");
+        }
+        /* the missile team on the way shoots at them: flares; then we take it out */
+        if (helo_kind_left(TGT_MANPADS) == 2 && (h1->launches || weapons_helo(1)->launches)) {
+            if (!shot_flare) {
+                shot_flare = 1;
+                run(0.5f);
+                Helo *hh = h1->launches ? h1 : weapons_helo(1);
+                G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+                tail_helo(hh, 45, 16, -26);
+                snap("98_helicopter_flares");
+            }
+            const Target *tt;
+            int n = weapons_targets(&tt);
+            for (int k = 0; k < n; k++)
+                if (tt[k].group == 1 && tt[k].kind == TGT_MANPADS && world_dist(tt[k].x, tt[k].z, CAMP.m.x, CAMP.m.z) > 3000) weapons_hit_target(k, 999);
+        }
+        if (h1->state == HS_HOLD && !held) {
+            held = 1;
+            CHECK(weapons_alive(1, 0) >= 4, "they hold short while the LZ is hot (%d enemy)", weapons_alive(1, 0));
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            fly_at(h1->x, h1->z, 500, CAMP.m.x, CAMP.m.z, 140);
+            weapons_set_armed(1);
+            run(0.3f);
+            snap("99_lz_hot_hud");
+            shot_hold = 1;
+            weapons_set_armed(0);
+            /* clear the LZ */
+            const Target *tt;
+            int n = weapons_targets(&tt);
+            for (int k = 0; k < n; k++) if (tt[k].group == 1 && tt[k].side == 0 && tt[k].alive) weapons_hit_target(k, 999);
+        }
+        if (h1->state == HS_GROUND && !shot_lz) {
+            shot_lz = 1; landed = 1;
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            float s2 = sinf(h1->hdg), c2 = cosf(h1->hdg);
+            double x = h1->x - s2 * 45 + c2 * 28, z = h1->z - c2 * 45 - s2 * 28;
+            fly_at(x, z, 30, h1->x + s2 * 300, h1->z + c2 * 300, 110);
+            snap("100_helicopters_at_lz");
+        }
+    }
+    printf("  escort: Lift 1 hp %.0f (%d hits, %d missiles), Lift 2 hp %.0f (%d missiles), %.0f s, state %d, %d fired at the jet\n", h1->hp, h1->hits, h1->launches,
+           weapons_helo(1)->hp, weapons_helo(1)->launches, t, CAMP.state, weapons_launches());
+    CHECK(shot_fly, "the helicopters should fly");
+    CHECK(shot_flare, "the missile team on the route should fire at the helicopters");
+    CHECK(held && shot_hold, "the helicopters should hold short of the hot LZ");
+    CHECK(landed, "the helicopters should land at the LZ once it is clear");
+    CHECK(CAMP.state == CS_DONE, "the escort finishes when the helicopters head home (state %d, %s)", CAMP.state, CAMP.why);
+    CHECK(weapons_helos_alive() >= 1, "at least one helicopter makes it (%d)", weapons_helos_alive());
+    campaign_debrief_begin();
+    G.mode = M_DEBRIEF; run(0.1f);
+    snap("101_debrief_escort");
+    CHECK(CAMP.result >= 1, "the escort counts as done (result %d)", CAMP.result);
+    press(BTN_CROSS); run(0.2f);
+    CHECK(CAMP.state == CS_NONE && weapons_helo_count() == 0, "after the debrief the helicopters are cleared");
+    (void)a;
+}
+
+/* combat rescue: hunters drive at a downed pilot; clear them and the rescue helicopter picks him up */
+static void csar_test(const Airport *ap)
+{
+    G.env.time = env_day(&G.env) * 86400.0 + 9.0 * 3600.0;
+    park_at(ap);
+    campaign_set_offer(1, MIS_CSAR);
+    campaign_pick(1);
+    campaign_start();
+    CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_CSAR, "the rescue should start (state %d)", CAMP.state);
+    Target *p = weapons_target(CAMP.pilot);
+    CHECK(p && p->kind == TGT_PILOT && p->side == 1, "a downed pilot is on the ground");
+    Helo *j = weapons_helo(0);
+    CHECK(j && j->state == HS_WAIT, "Jolly 1 waits behind the lines");
+    double hdg = world_bearing(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
+    double px = CAMP.m.x, pz = CAMP.m.z;
+    fly_at(px - sin(hdg) * 20000, pz - cos(hdg) * 20000, 800, px, pz, 140);
+    run(0.5f);
+    {
+        const Target *tt;
+        int n = weapons_targets(&tt), moving = 0;
+        for (int k = 0; k < n; k++) moving += tt[k].group == 1 && tt[k].seek && tt[k].speed > 0;
+        CHECK(moving == 3, "the three hunters start for the pilot (%d)", moving);
+    }
+    fly_at(px - sin(hdg) * 7000, pz - cos(hdg) * 7000, 600, px, pz, 140);
+    run(0.5f);
+    CHECK(j->state != HS_WAIT, "Jolly 1 launches once you are close (state %d)", j->state);
+    run(5);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    {
+        double rx = -cos(hdg) * 70, rz = sin(hdg) * 70;   /* off to the side so the jet doesn't hide it */
+        fly_at(px - sin(hdg) * 200 + rx, pz - cos(hdg) * 200 + rz, 35, px + sin(hdg) * 3000 + rx, pz + cos(hdg) * 3000 + rz, 110);
+    }
+    snap("102_csar_orange_smoke");
+    /* hold off while the hunters come; then destroy everything near him */
+    int shot_pick = 0;
+    float t = 0;
+    for (int i = 0; i < 60 * 600 && CAMP.state == CS_ACTIVE; i++) {
+        t += 1.0f / 60;
+        fly_at(px - sin(hdg) * 4000, pz - cos(hdg) * 4000, 3800, px, pz, 140);
+        frame();
+        if (j->state == HS_HOLD && weapons_alive(1, 0) > 0) {
+            const Target *tt;
+            int n = weapons_targets(&tt);
+            for (int k = 0; k < n; k++) if (tt[k].group == 1 && tt[k].side == 0 && tt[k].alive) weapons_hit_target(k, 999);
+        }
+        if (j->state == HS_GROUND && !shot_pick) {
+            shot_pick = 1;
+            float s2 = sinf(j->hdg), c2 = cosf(j->hdg);
+            fly_at(j->x - s2 * 45 - c2 * 28, j->z - c2 * 45 + s2 * 28, 22, j->x + s2 * 300, j->z + c2 * 300, 110);
+            snap("103_csar_pickup");
+        }
+    }
+    printf("  rescue: Jolly hp %.0f (%d hits), pilot rescued %d, %.0f s, state %d %s\n", j->hp, j->hits, CAMP.rescued, t, CAMP.state, CAMP.why);
+    CHECK(shot_pick, "Jolly 1 should land by the pilot");
+    CHECK(CAMP.rescued && CAMP.fr_lost == 0, "the pilot is picked up, not counted as hit by you (rescued %d, fr %d)", CAMP.rescued, CAMP.fr_lost);
+    CHECK(CAMP.state == CS_DONE, "the rescue finishes when Jolly gets away (state %d)", CAMP.state);
+    campaign_debrief_begin();
+    G.mode = M_DEBRIEF; run(0.1f);
+    snap("104_debrief_rescue");
+    CHECK(CAMP.result == 2, "a clean rescue is a full success (result %d)", CAMP.result);
+    press(BTN_CROSS); run(0.2f);
+
+    /* too slow: the hunters reach him first */
+    park_at(ap);
+    campaign_set_offer(1, MIS_CSAR);
+    campaign_pick(1);
+    campaign_start();
+    hdg = world_bearing(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
+    px = CAMP.m.x; pz = CAMP.m.z;
+    fly_at(px - sin(hdg) * 20000, pz - cos(hdg) * 20000, 800, px, pz, 140);
+    run(0.5f);
+    {
+        const Target *tt;
+        int n = weapons_targets(&tt);
+        for (int k = 0; k < n; k++) if (tt[k].group == 1 && tt[k].seek) weapons_target(k)->speed = 60;
+    }
+    for (int i = 0; i < 60 * 120 && CAMP.state == CS_ACTIVE; i++) {
+        fly_at(px - sin(hdg) * 20000, pz - cos(hdg) * 20000, 800, px, pz, 140);
+        frame();
+    }
+    CHECK(CAMP.state == CS_LOST && strstr(CAMP.why, "captured"), "the pilot is captured when the hunters reach him (state %d, %s)", CAMP.state, CAMP.why);
+    campaign_abort();
 }
 
 /* enemies shoot back: a SAM hunt with radar missiles, flares, flying under the radar, AA guns, damage */
@@ -1103,6 +1300,8 @@ int main(int argc, char **argv)
     weapons_test(&ap);
     campaign_test(&ap);
     threat_test(&ap);
+    escort_test(&ap);
+    csar_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

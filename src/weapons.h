@@ -14,7 +14,7 @@
 enum { WPN_MK82, WPN_GBU12, WPN_ROCKETS, WPN_MAVERICK, WPN_COUNT };
 
 /* things on the ground that can be shot */
-enum { TGT_TRUCK, TGT_TANK, TGT_AAA, TGT_BUNKER, TGT_SAM, TGT_MANPADS, TGT_COUNT };
+enum { TGT_TRUCK, TGT_TANK, TGT_AAA, TGT_BUNKER, TGT_SAM, TGT_MANPADS, TGT_PILOT, TGT_COUNT };
 
 #define GUN_ROUNDS 1150
 #define MAX_TARGETS 48
@@ -36,9 +36,14 @@ typedef struct {
     float cool;           /* seconds until it can shoot again */
     float burst;          /* an AA gun's burst still firing */
     int ammo;             /* missiles left */
+    int aim;              /* what it is shooting at: -1 the jet, 0.. a helicopter */
+    /* a unit driving straight to a spot (the trucks hunting a downed pilot) */
+    int seek;
+    double goal_x, goal_z;
+    int hidden;           /* taken away (a rescued pilot): not drawn or counted */
 } Target;
 
-enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE };
+enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE, SMOKE_ORANGE };
 
 /* a new game, or loading one: the range is put near the home airport and the jet is rearmed */
 void weapons_reset(void);
@@ -99,6 +104,34 @@ void weapons_repair(void);           /* fix the jet and refill the flares */
 int weapons_threat(void);            /* 0 quiet, 1 a SAM radar sees you, 2 a missile is coming */
 int weapons_hits_taken(void);
 int weapons_launches(void);          /* missiles fired at you since the last repair */
+
+/* ---- friendly helicopters (escort and rescue missions) ----
+ * They wait on the ground until told to go, then fly low (about 50 m up) along their waypoints.
+ * At hold_at they stop and hover while 'hold' is set (the landing zone is still hot); at land_at
+ * they land for ground_secs (troops out, or a pilot in), then fly on. The enemy's AA guns and
+ * missile teams shoot at them too, so clear the way. */
+#define MAX_HELOS 3
+#define HELO_WP 6
+enum { HS_WAIT, HS_FLY, HS_HOLD, HS_LAND, HS_GROUND, HS_UP, HS_DONE, HS_DOWN };
+typedef struct {
+    int on, state;        /* HS_* */
+    char name[12];
+    double x, y, z;
+    float hdg, speed, vy, pitch, bank;
+    float hp;
+    double wx[HELO_WP], wz[HELO_WP];
+    int nw, wi, land_at, hold_at;
+    int hold;             /* hover at hold_at until this is cleared */
+    float ground_t, ground_secs, rotor, flare_t, fall_t, burn_t;
+    int hits, launches;   /* counted up for the radio calls */
+} Helo;
+int weapons_add_helo(const char *name, double x, double z, float hdg);
+void weapons_helo_route(int h, const double *wx, const double *wz, int n, int land_at, int hold_at, float ground_secs);
+Helo *weapons_helo(int h);
+int weapons_helo_count(void);
+int weapons_helos_alive(void);
+void weapons_clear_helos(void);
+void weapons_helo_hit(int h, float damage, const char *by);   /* (the robot test uses it) */
 
 /* ---- the loadout ---- */
 #define NUM_LOADOUTS 7

@@ -18,8 +18,8 @@ Campaign CAMP;
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
 #define CAMP_VERSION 1
 
-static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt"};
-static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM"};
+static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue"};
+static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR"};
 static const char *JTAC = "Hammer (JTAC)", *AWACS = "Magic (AWACS)";
 
 const char *campaign_type_name(int type) { return type >= 0 && type < MIS_TYPES ? TYPE_NAME[type] : ""; }
@@ -108,6 +108,8 @@ static void make_offer(Mission *m, int type)
     case MIS_CAS:    along = C.front_km - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
     case MIS_STRIKE: along = C.front_km + 28 + rnd() * 18; across *= 1.4; m->loadout = LO_DEEP; m->threat = 2; m->need = 3; break;
     case MIS_SAMHUNT: along = C.front_km + 14 + rnd() * 14; m->loadout = LO_TANK; m->threat = 2; m->need = 3; break;
+    case MIS_ESCORT: along = C.front_km + 4; across *= 0.7; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 0; break;
+    case MIS_CSAR:   along = C.front_km + 9 + rnd() * 7; m->loadout = LO_STANDARD; m->threat = 1; m->need = 0; break;
     default:         along = C.front_km + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
     }
     front_point(along, across, &m->x, &m->z);
@@ -131,11 +133,12 @@ static void make_offers(void)
 {
     g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u);
     /* close air support is always on; the other two are picked from the rest */
-    int left_out = MIS_STRIKE + (int)(rnd() * 3) % 3;
-    int k = 0;
-    make_offer(&C.offer[k++], MIS_CAS);
-    for (int t = MIS_STRIKE; t < MIS_TYPES && k < CAMP_OFFERS; t++)
-        if (t != left_out) make_offer(&C.offer[k++], t);
+    int a = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 1)) % (MIS_TYPES - 1);
+    int b = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 2)) % (MIS_TYPES - 2);
+    if (b >= a) b++;
+    make_offer(&C.offer[0], MIS_CAS);
+    make_offer(&C.offer[1], a < b ? a : b);
+    make_offer(&C.offer[2], a < b ? b : a);
 }
 
 void campaign_set_offer(int i, int type)
@@ -179,6 +182,22 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("Its radar can't see you below 100 m (330 ft).");
         L("Fly in low, pop up to fire Mavericks, go low.");
         L("Threat heavy. Destroy all three launchers.");
+        break;
+    case MIS_ESCORT:
+        L("Two transport helicopters, Lift 1 and Lift 2,");
+        L("carry troops to a landing zone at grid %s.", m->grid);
+        L("Heading %s. Meet them behind our lines.", dist);
+        L("Missile teams and an AA gun guard the LZ.");
+        L("Kill them before the helicopters get there.");
+        L("Lose both helicopters and the mission fails.");
+        break;
+    case MIS_CSAR:
+        L("Saber 2, one of our pilots, was shot down");
+        L("at grid %s. Heading %s.", m->grid, dist);
+        L("Pact trucks are hunting him. Get there fast.");
+        L("He marks himself with orange smoke.");
+        L("Clear the area so Jolly 1 can land for him.");
+        L("If the Pact reach him, the mission fails.");
         break;
     default:
         L("A Pact supply convoy on a road at grid %s.", m->grid);
@@ -247,6 +266,57 @@ static void spawn(const Mission *m)
         AT(-420, -90, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
         C.enemies = 7; C.friendlies = 0;
         break;
+    case MIS_ESCORT: {
+        /* the helicopters wait 14 km back; the LZ is the mission's middle */
+        double hx, hz, wx[3], wz[3];
+        AT(-14000, 0, C.hx, C.hz);
+        static const char *names[2] = {"Lift 1", "Lift 2"};
+        for (int i = 0; i < 2; i++) {
+            float side = i * 70.0f;
+            AT(-14000 - i * 60, side, hx, hz);
+            AT(-5000 - i * 60, side, wx[0], wz[0]);   /* hold here while the LZ is hot */
+            AT(-i * 40, side * 0.8f, wx[1], wz[1]);    /* the LZ */
+            AT(-9000, side, wx[2], wz[2]);            /* home */
+            k = weapons_add_helo(names[i], hx, hz, m->axis);
+            weapons_helo_route(k, wx, wz, 3, 1, 0, 20);
+        }
+        C.helos_total = 2;
+        /* a missile team on the way in, more guarding the LZ */
+        AT(-8200, 380, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
+        AT(-600, 320, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
+        AT(500, -250, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(320, 100, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        AT(360, 150, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        AT(450, -80, x, z); weapons_add_target_ex(TGT_TANK, x, z, m->axis + 3.14159f, 0, 1);
+        C.enemies = 6; C.friendlies = 0;
+        break;
+    }
+    case MIS_CSAR: {
+        C.pilot = weapons_add_target_ex(TGT_PILOT, m->x, m->z, m->axis + 3.14159f, 1, 1);
+        /* the hunters come from the enemy side; they start moving once you are on the way */
+        static const int hk[3] = {TGT_TRUCK, TGT_TRUCK, TGT_TANK};
+        for (int i = 0; i < 3; i++) {
+            AT(2200 + i * 200, (i - 1) * 320.0f, x, z);
+            k = weapons_add_target_ex(hk[i], x, z, m->axis + 3.14159f, 0, 1);
+            if (k < 0) continue;
+            Target *t = weapons_target(k);
+            t->seek = 1; t->speed = 0;
+            t->goal_x = m->x + rnd2() * 15; t->goal_z = m->z + rnd2() * 15;
+        }
+        AT(900, 500, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(1300, -350, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
+        C.enemies = 5; C.friendlies = 1;
+        /* the rescue helicopter waits behind our lines */
+        double wx[3], wz[3];
+        AT(-16000, 0, C.hx, C.hz);
+        AT(-2500, 0, wx[0], wz[0]);
+        AT(-30, 20, wx[1], wz[1]);
+        AT(-16000, 0, wx[2], wz[2]);
+        k = weapons_add_helo("Jolly 1", C.hx, C.hz, m->axis);
+        weapons_helo_route(k, wx, wz, 3, 1, 0, 15);
+        C.helos_total = 1;
+        break;
+    }
     default: {
         /* a column on a straight road; it drives up and down 3 km of it */
         float rs2 = sinf(m->road), rc2 = cosf(m->road);
@@ -280,6 +350,11 @@ static void clear_sortie(void)
     C.why[0] = 0;
     C.prompt[0] = 0;
     memset(C.radio, 0, sizeof C.radio);
+    C.helos_total = C.helos_lost = 0;
+    memset(C.hhits, 0, sizeof C.hhits); memset(C.hlaunch, 0, sizeof C.hlaunch); memset(C.hdown, 0, sizeof C.hdown);
+    C.hcall_t = 99;
+    C.pilot = -1; C.rescued = 0;
+    weapons_clear_helos();
     weapons_clear_group(1);
     weapons_clear_smoke();
     weapons_set_area(0, 0, 0, NULL);
@@ -357,15 +432,19 @@ void campaign_start(void)
     for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
     g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
     spawn(&C.m);
-    weapons_set_area(1, C.m.x, C.m.z, LAB[C.m.type]);
+    if (C.m.type == MIS_ESCORT) weapons_set_area(1, C.hx, C.hz, "LIFT");
+    else weapons_set_area(1, C.m.x, C.m.z, LAB[C.m.type]);
     C.launch_t = 99;
     C.last_enemies = C.enemies;
     C.last_friendlies = C.friendlies;
     if (C.m.type == MIS_CAS) radio(JTAC, "Hammer standing by. Check in with me when you're close.");
     else if (C.m.type == MIS_STRIKE) radio(AWACS, "Warthog, Magic. Bunkers at grid %s. Expect AA guns. Good hunting.", C.m.grid);
     else if (C.m.type == MIS_SAMHUNT) radio(AWACS, "Warthog, Magic. SAM site active near grid %s. Come in low, under its radar.", C.m.grid);
+    else if (C.m.type == MIS_ESCORT) radio("Lift 1", "Warthog, Lift flight. Two helicopters loaded with troops. We go when you're with us.");
+    else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. Saber 2 is down near grid %s. Jolly 1 is ready to go in for him.", C.m.grid);
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
-    prompt("Take off and fly to the %s marker on the HUD", LAB[C.m.type]);
+    if (C.m.type == MIS_ESCORT) prompt("Take off and fly to the LIFT marker to meet the helicopters");
+    else prompt("Take off and fly to the %s marker on the HUD", LAB[C.m.type]);
     toast(RGB(255, 210, 120), "Sortie: %s at grid %s", TYPE_NAME[C.m.type], C.m.grid);
 }
 
@@ -434,6 +513,208 @@ static void cas_radio(float dt, double dist)
     }
 }
 
+/* any Pact unit still standing within r metres of (x, z) */
+static int enemies_near(double x, double z, double r)
+{
+    const Target *t;
+    int n = weapons_targets(&t), k = 0;
+    for (int i = 0; i < n; i++)
+        if (t[i].group == 1 && t[i].side == 0 && t[i].alive && world_dist(t[i].x, t[i].z, x, z) < r) k++;
+    return k;
+}
+
+static void mark_near(double x, double z, double r)
+{
+    const Target *t;
+    int n = weapons_targets(&t);
+    for (int i = 0; i < n; i++)
+        if (t[i].group == 1 && t[i].side == 0 && world_dist(t[i].x, t[i].z, x, z) < r) weapons_target(i)->marked = 1;
+}
+
+/* the helicopters call out what is happening to them; returns how many are still flying */
+static int helo_calls(float dt)
+{
+    C.hcall_t += dt;
+    int live = 0;
+    for (int i = 0; i < weapons_helo_count() && i < 3; i++) {
+        Helo *h = weapons_helo(i);
+        if (h->state == HS_DOWN) {
+            if (!C.hdown[i]) {
+                C.hdown[i] = 1;
+                C.helos_lost++;
+                radio(C.m.type == MIS_CSAR ? AWACS : (i ? "Lift 1" : "Lift 2"), "%s is down! %s is down!", h->name, h->name);
+            }
+            continue;
+        }
+        live++;
+        if (h->launches > C.hlaunch[i]) {
+            C.hlaunch[i] = h->launches;
+            radio(h->name, "Missile! Missile! Flares, flares!");
+            C.hcall_t = 0;
+        } else if (h->hits > C.hhits[i] && C.hcall_t > 12) {
+            radio(h->name, h->hp < 50 ? "We're hit bad! Get those guns off us!" : "Taking fire! Taking fire!");
+            C.hcall_t = 0;
+        }
+        C.hhits[i] = h->hits;
+    }
+    return live;
+}
+
+static void lose(const char *why)
+{
+    snprintf(C.why, sizeof C.why, "%s", why);
+    C.state = CS_LOST;
+}
+
+static void escort_update(float dt, Aircraft *a)
+{
+    Helo *h0 = weapons_helo(0);
+    if (!h0) return;
+    double to_lift = world_dist(a->x, a->z, C.hx, C.hz);
+    int hot = enemies_near(C.m.x, C.m.z, 2000);
+    for (int i = 0; i < weapons_helo_count(); i++) weapons_helo(i)->hold = hot > 0;
+    int live = helo_calls(dt);
+    if (live == 0) { lose("Both helicopters were shot down"); return; }
+    C.step_t += dt;
+    switch (C.step) {
+    case 0:
+        if (to_lift < 5000) {
+            for (int i = 0; i < weapons_helo_count(); i++) weapons_helo(i)->state = HS_FLY;
+            radio("Lift 1", "Lift flight lifting now. Stay ahead of us and clear the way, Warthog.");
+            weapons_set_area(1, C.m.x, C.m.z, "LZ");
+            prompt("Fly ahead of the helicopters and clear the way to the LZ");
+            C.step = 1; C.step_t = 0;
+        }
+        break;
+    case 1:
+        if (C.step_t > 8) {
+            /* the missile team on the way in */
+            float s = sinf(C.m.axis), c = cosf(C.m.axis);
+            double mx = C.m.x - s * 8200, mz = C.m.z - c * 8200;
+            mark_near(mx, mz, 1200);
+            radio(AWACS, "Magic: a missile team was seen near the route, about halfway there. Marked on your HUD.");
+            C.step = 2; C.step_t = 0;
+        }
+        break;
+    case 2:
+        if (world_dist(a->x, a->z, C.m.x, C.m.z) < 8000 || world_dist(h0->x, h0->z, C.m.x, C.m.z) < 7000) {
+            mark_near(C.m.x, C.m.z, 2000);
+            if (hot) {
+                radio("Lift 1", "The LZ is hot! AA gun and missile teams. We'll hold short until you clear it.");
+                prompt("Destroy the enemy at the LZ so the helicopters can land");
+            }
+            C.step = 3; C.step_t = 0; C.quiet_t = 0;
+        }
+        break;
+    case 3:
+        C.quiet_t += dt;
+        if (hot && h0->state == HS_HOLD && C.quiet_t > 60) {
+            radio("Lift 1", "Lift is holding short. The LZ is still hot, %d left down there.", hot);
+            C.quiet_t = 0;
+        }
+        if (!hot) {
+            radio("Lift 1", "LZ looks clear. Lift flight going in.");
+            prompt("Cover the helicopters while they land");
+            C.step = 4; C.step_t = 0;
+        }
+        break;
+    case 4:
+        for (int i = 0; i < weapons_helo_count(); i++)
+            if (weapons_helo(i)->state == HS_GROUND) {
+                radio(weapons_helo(i)->name, "Touchdown. Troops are out, go, go, go!");
+                C.step = 5; C.step_t = 0;
+                break;
+            }
+        break;
+    default: {
+        /* done once every flying helicopter has left the LZ well behind */
+        int away = 1;
+        for (int i = 0; i < weapons_helo_count(); i++) {
+            Helo *h = weapons_helo(i);
+            if (h->state == HS_DOWN) continue;
+            if (h->state != HS_DONE && (h->wi <= h->land_at || world_dist(h->x, h->z, C.m.x, C.m.z) < 6000)) away = 0;
+        }
+        if (away) {
+            radio("Lift 1", "Lift flight is clear and heading home. Thanks for the cover, Warthog!");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+    }
+}
+
+static void csar_update(float dt, double dist)
+{
+    Helo *j = weapons_helo(0);
+    Target *p = weapons_target(C.pilot);
+    if (!j || !p) return;
+    int hot = enemies_near(C.m.x, C.m.z, 1500);
+    j->hold = hot > 0;
+    if (helo_calls(dt) == 0) { lose("Jolly 1 was shot down"); return; }
+    if (!C.rescued) {
+        if (!p->alive) { lose("Saber 2 was killed"); return; }
+        const Target *t;
+        int n = weapons_targets(&t);
+        for (int i = 0; i < n; i++)
+            if (t[i].group == 1 && t[i].seek && t[i].alive && world_dist(t[i].x, t[i].z, p->x, p->z) < 45) {
+                radio("Saber 2", "They've found me! They've...");
+                lose("The Pact captured Saber 2");
+                return;
+            }
+    }
+    C.step_t += dt;
+    switch (C.step) {
+    case 0:
+        if (dist < 25000) {
+            const Target *t;
+            int n = weapons_targets(&t);
+            for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].seek) weapons_target(i)->speed = t[i].kind == TGT_TANK ? 3.2f : 4.0f;
+            radio(AWACS, "Magic: Pact trucks are closing on Saber 2. Hurry, Warthog.");
+            C.step = 1; C.step_t = 0;
+        }
+        break;
+    case 1:
+        if (dist < 8000) {
+            weapons_smoke(p->x, p->z, SMOKE_ORANGE, 900);
+            mark_near(p->x, p->z, 4000);
+            j->state = HS_FLY;
+            radio("Saber 2", "Warthog, Saber 2! Orange smoke is me. Trucks coming from the %s!", campaign_dir_word(C.m.axis));
+            prompt("Protect the pilot at the orange smoke: stop the trucks coming for him");
+            C.step = 2; C.step_t = 0; C.quiet_t = 0;
+        }
+        break;
+    case 2:
+        if (C.step_t > 7 && C.step_t - dt <= 7) radio("Jolly 1", "Jolly 1 on the way. We'll hold short until you clear the area.");
+        C.quiet_t += dt;
+        if (hot && j->state == HS_HOLD && C.quiet_t > 50) {
+            radio("Jolly 1", "Jolly holding short. Too hot to go in, %d enemy near him.", hot);
+            C.quiet_t = 0;
+        }
+        if (!hot && C.step_t > 8) {
+            radio("Jolly 1", "Area looks clear. Jolly going in for the pickup.");
+            prompt("Cover Jolly 1 while it picks up the pilot");
+            C.step = 3; C.step_t = 0;
+        }
+        break;
+    case 3:
+        if (j->state != HS_GROUND && j->wi > j->land_at) {
+            /* the pilot climbed aboard while it was on the ground */
+            p->hidden = 1; p->alive = 0; p->burn_t = 999;
+            C.rescued = 1;
+            C.last_friendlies--;
+            radio("Jolly 1", "Saber 2 is on board! Jolly heading home.");
+            C.step = 4; C.step_t = 0;
+        }
+        break;
+    default:
+        if (j->state == HS_DONE || world_dist(j->x, j->z, C.m.x, C.m.z) > 5000) {
+            radio("Saber 2", "We're clear. Thanks, Warthog, I owe you one!");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+}
+
 void campaign_update(float dt)
 {
     for (int i = 0; i < CAMP_RADIO; i++) if (C.radio[i].t > 0) C.radio[i].t -= dt;
@@ -451,6 +732,7 @@ void campaign_update(float dt)
         return;
     }
     if (C.state != CS_ACTIVE && C.state != CS_DONE) return;
+    if (C.state == CS_DONE && C.helos_total) helo_calls(dt);   /* the helicopters still call out on the way home */
     /* someone calls out missiles fired at you */
     C.launch_t += dt;
     if (weapons_threat() == 2 && C.launch_t > 20) {
@@ -499,6 +781,12 @@ void campaign_update(float dt)
         }
         break;
     }
+    case MIS_ESCORT:
+        escort_update(dt, a);
+        break;
+    case MIS_CSAR:
+        csar_update(dt, dist);
+        break;
     case MIS_SAMHUNT: {
         const Target *t;
         int n = weapons_targets(&t), sams = 0;
@@ -542,6 +830,13 @@ void campaign_update(float dt)
         if (base_airport(&ap)) prompt("Mission done. Fly back to %s and land", ap.code);
         toast(RGB(140, 240, 160), "Objective done: return to base");
     }
+    if (C.state == CS_LOST) {
+        weapons_set_area(0, 0, 0, NULL);
+        radio(AWACS, "Magic: %s. Nothing more to do there, Warthog. Return to base.", C.why);
+        Airport ap;
+        if (base_airport(&ap)) prompt("Mission lost. Fly back to %s and land", ap.code);
+        toast(RGB(255, 120, 100), "Mission lost: %s", C.why);
+    }
 }
 
 /* the jet is parked back at base (or was lost): work out how the sortie went, for the debrief */
@@ -549,13 +844,13 @@ void campaign_debrief_begin(void)
 {
     C.killed = C.enemies - weapons_alive(1, 0);
     int done = C.state == CS_DONE;
-    C.result = C.state == CS_FAILED ? 0 : done ? 2 : C.killed > 0 ? 1 : 0;
+    C.result = C.state == CS_FAILED || C.state == CS_LOST ? 0 : done ? (C.helos_lost ? 1 : 2) : C.killed > 0 ? 1 : 0;
     float ch = C.result == 2 ? 4.0f : C.result == 1 ? 1.0f : -3.0f;
     ch -= C.fr_lost * 1.5f;
     if (C.front_km + ch < 12) ch = 12 - C.front_km;
     if (C.front_km + ch > 80) ch = 80 - C.front_km;
     C.front_change = ch;
-    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) - C.fr_lost * 400;
+    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 - C.fr_lost * 400 - C.helos_lost * 200;
     C.rounds_used = C.rounds0 - weapons_gun_rounds();
     if (C.rounds_used < 0) C.rounds_used = 0;
     C.stores_used = 0;
@@ -690,6 +985,15 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
     front_point(C.front_km - 6, 0, &x0, &z0);
     to_screen(x0, z0, &lx, &ly);
     gfx_text_c(lx, ly, 13, RGBA(140, 200, 255, 230), "ALLIED LINES");
+    }
+    /* friendly helicopters */
+    for (int i = 0; i < weapons_helo_count(); i++) {
+        const Helo *h = weapons_helo(i);
+        if (!h->on || h->state == HS_DOWN) continue;
+        float px, py;
+        to_screen(h->x, h->z, &px, &py);
+        gfx_circle(px, py, 5, RGB(120, 200, 255));
+        gfx_text_c(px, py + 8, 12, RGB(120, 200, 255), h->name);
     }
     /* the target of this sortie */
     if (C.state == CS_ACTIVE) {
