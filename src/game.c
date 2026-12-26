@@ -58,6 +58,7 @@ static void settings_default(Settings *s)
     s->music_vol = 6;
     s->look_spring = 1;
     s->assist = 0;
+    s->gpu = 1;
 }
 
 static void path(char *out, int n, const char *file)

@@ -35,6 +35,7 @@ typedef struct {
     int music_vol;        /* 0..10 */
     int look_spring;      /* 0/1: the view in the cockpit goes back to the front when you let go */
     int assist;           /* 0 Easy (the plane won't stall, start hints), 1 Normal */
+    int gpu;              /* 0/1: draw the 3D on the graphics chip (Vita) */
 } Settings;
 
 enum { JOB_PAX, JOB_CARGO, JOB_MAIL };

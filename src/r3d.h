@@ -67,6 +67,7 @@ typedef struct {
     int snap;                  /* 1 = snap corners to whole pixels */
     int dither;                /* 1 = dither */
     int threads;               /* how many bands are drawn at once (set by the platform) */
+    int gpu;                   /* 1 = let the graphics chip draw when it is ready */
 } R3DOptions;
 
 extern R3DOptions r3d_opt;

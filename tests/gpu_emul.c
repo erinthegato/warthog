@@ -28,6 +28,7 @@ static float g_depth[R3D_W * R3D_H];
 
 int r3dg_init(void) { r3d_gpu = 1; return 1; }
 const char *r3dg_status(void) { return "GPU"; }
+int r3dg_ready(void) { return 1; }
 void r3dg_forget(R3DTex *t) { (void)t; }
 int r3dg_has_picture(void) { return g_has_pic; }
 void r3dg_show(float sx, float sy) { (void)sx; (void)sy; g_has_pic = 0; }

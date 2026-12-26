@@ -21,6 +21,8 @@
 #include "platform.h"
 
 int r3d_gpu;
+static int g_ready;
+int r3dg_ready(void) { return g_ready; }
 
 /* ---------------------------------------------------------------- small helpers */
 static char g_status[96] = "not started";
@@ -335,6 +337,7 @@ int r3dg_init(void)
     snprintf(g_status, sizeof g_status, g_dither_ok ? "GPU" : "GPU (no dither)");
     log_line(g_status);
     r3d_gpu = 1;
+    g_ready = 1;
     return 1;
 }
 
@@ -547,7 +550,7 @@ void r3dg_finish(void)
     g_has_pic = 1;
 }
 
-int r3dg_has_picture(void) { return g_has_pic; }
+int r3dg_has_picture(void) { return g_has_pic && r3d_gpu; }
 
 void r3dg_show(float sx, float sy)
 {

@@ -30,6 +30,7 @@ extern int r3d_gpu;            /* 1 = the graphics chip draws the 3D picture */
 
 int r3dg_init(void);           /* 1 if the graphics chip is ready; otherwise the CPU keeps drawing */
 const char *r3dg_status(void); /* a short note on why it is or isn't used */
+int r3dg_ready(void);          /* 1 if r3dg_init worked */
 void r3dg_begin(px16 clear, int dither);
 /* room for 3 corners of one triangle (NULL if the frame is full) */
 R3DGVert *r3dg_tri(const R3DTex *tex, int state);

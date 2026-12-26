@@ -11,7 +11,7 @@
 #define r3d_gpu 0
 #endif
 
-R3DOptions r3d_opt = {1, 1, 1, 1};
+R3DOptions r3d_opt = {1, 1, 1, 1, 1};
 int r3d_stat_tris, r3d_stat_drawn;
 
 static px16 *g_fb;
@@ -116,6 +116,9 @@ void r3d_begin(px16 clear)
     r3d_wait();
     clear |= 0x8000;
 #ifdef R3D_GPU
+#ifdef R3D_GPU
+    r3d_gpu = r3d_opt.gpu && r3dg_ready();   /* the setting can switch it each frame */
+#endif
     if (r3d_gpu) {
         g_ncmd = 0;
         r3d_stat_tris = r3d_stat_drawn = 0;
@@ -134,6 +137,7 @@ px16 *r3d_pixels(void) { return g_fb; }
 const char *r3d_mode(void)
 {
 #ifdef R3D_GPU
+    if (!r3d_gpu && r3dg_ready()) return "CPU (graphics chip off)";
     return r3dg_status();
 #else
     return "CPU";

@@ -1002,7 +1002,7 @@ static void map_input(const Input *in)
 
 /* ---- settings ---- */
 
-#define NUM_SETTINGS 20
+#define NUM_SETTINGS 21
 
 static void setting_text(int i, char *name, char *val, int n)
 {
@@ -1034,6 +1034,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 16: strcpy(name, "Sound effects volume"); if (s->sound_vol) snprintf(val, n, "%d", s->sound_vol); else snprintf(val, n, "Off"); break;
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
+    case 19: strcpy(name, "Draw 3D on graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
     }
 }
@@ -1062,6 +1063,7 @@ static void setting_change(int i, int d)
     case 16: s->sound_vol += d; if (s->sound_vol < 0) s->sound_vol = 0; if (s->sound_vol > 10) s->sound_vol = 10; break;
     case 17: s->music_vol += d; if (s->music_vol < 0) s->music_vol = 0; if (s->music_vol > 10) s->music_vol = 10; break;
     case 18: CYC(s->assist, 2); break;
+    case 19: CYC(s->gpu, 2); break;
     }
     #undef CYC
     audio_volumes(s->sound_vol / 10.0f, s->music_vol / 10.0f);
