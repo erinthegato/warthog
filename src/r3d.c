@@ -11,7 +11,7 @@
 #define r3d_gpu 0
 #endif
 
-R3DOptions r3d_opt = {1, 1, 1, 1, 1};
+R3DOptions r3d_opt = {1, 1, 1, 1, 1, 0};
 int r3d_stat_tris, r3d_stat_drawn;
 
 static px16 *g_fb;
@@ -155,8 +155,21 @@ void r3d_set_camera(const R3DCam *cam)
 
 const R3DCam *r3d_camera(void) { return &g_cam; }
 
+/* night vision: turn a colour into the goggles' green, brighter by r3d_opt.nvg */
+static inline void nvg_rgb(float *r, float *g, float *b)
+{
+    float l = (*r * 0.3f + *g * 0.59f + *b * 0.11f) * r3d_opt.nvg;
+    if (l > 255) l = 255;
+    *r = l * 0.32f; *g = l; *b = l * 0.38f;
+}
+
 void r3d_set_fog(int r, int g, int b, float start, float end)
 {
+    if (r3d_opt.nvg > 0) {
+        float fr = r, fg = g, fb = b;
+        nvg_rgb(&fr, &fg, &fb);
+        r = (int)fr; g = (int)fg; b = (int)fb;
+    }
     g_fog_r = r; g_fog_g = g; g_fog_b = b;
     g_fog_start = start;
     g_fog_end = end > start + 1 ? end : start + 1;
@@ -431,6 +444,7 @@ static inline void make_cv(const R3DVert *v, CV *o, int flags)
     to_cam(v->x, v->y, v->z, o->p);
     o->a[0] = v->u; o->a[1] = v->v;
     o->a[2] = v->r; o->a[3] = v->g; o->a[4] = v->b;
+    if (r3d_opt.nvg > 0) nvg_rgb(&o->a[2], &o->a[3], &o->a[4]);
     if (flags & (R3D_NO_FOG | R3D_SKY)) o->a[5] = 0;
     else {
         float d = sqrtf(o->p[0] * o->p[0] + o->p[1] * o->p[1] + o->p[2] * o->p[2]);

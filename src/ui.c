@@ -82,10 +82,10 @@ static void fmt_bearing(char *buf, int n, double x0, double z0, double x1, doubl
 
 /* the buttons along the top right */
 typedef struct { float x, y, w, h; const char *label; } Button;
-#define NUM_HUD_BTN 6
+#define NUM_HUD_BTN 7
 static const Button HUD_BTN[NUM_HUD_BTN] = {
-    {566, 8, 60, 38, "CAM"}, {630, 8, 60, 38, "TIME"}, {694, 8, 60, 38, "WALK"}, {758, 8, 60, 38, "MAP"}, {822, 8, 60, 38, "MENU"},
-    {886, 8, 64, 38, "ARM"},
+    {566, 8, 52, 38, "CAM"}, {621, 8, 52, 38, "TIME"}, {676, 8, 52, 38, "WALK"}, {731, 8, 52, 38, "MAP"}, {786, 8, 52, 38, "MENU"},
+    {841, 8, 52, 38, "NVG"}, {896, 8, 54, 38, "ARM"},
 };
 
 int ui_hud_touch(float x, float y)
@@ -100,13 +100,17 @@ static void draw_buttons(const int *on, const char *walk_label)
     for (int i = 0; i < NUM_HUD_BTN; i++) {
         const Button *b = &HUD_BTN[i];
         const char *label = i == 2 && walk_label ? walk_label : b->label;
-        int armed = i == 5 && on[i] && weapons_armed();
+        int armed = i == HB_ARM - 1 && on[i] && weapons_armed();
+        int nvg = i == HB_NVG - 1 && G.nvg;
         if (armed) label = "ARMED";
         float size = 16, tw = gfx_text_width(size, label);
         if (tw > b->w - 8) size *= (b->w - 8) / tw;
-        gfx_rect(b->x, b->y, b->w, b->h, armed ? RGBA(90, 16, 12, 200) : RGBA(8, 14, 24, on[i] ? 170 : 90));
-        gfx_frame(b->x, b->y, b->w, b->h, 2, armed ? RGBA(255, 110, 90, 220) : on[i] ? RGBA(120, 200, 255, 170) : RGBA(120, 140, 160, 80));
-        gfx_text_c(b->x + b->w / 2, b->y + 19 - size * 0.5f, size, armed ? RGB(255, 150, 130) : on[i] ? C_TEXT : RGBA(150, 160, 170, 120), label);
+        u32 fill = armed ? RGBA(90, 16, 12, 200) : nvg ? RGBA(20, 70, 24, 210) : RGBA(8, 14, 24, on[i] ? 170 : 90);
+        u32 edge = armed ? RGBA(255, 110, 90, 220) : nvg ? RGBA(120, 255, 130, 220) : on[i] ? RGBA(120, 200, 255, 170) : RGBA(120, 140, 160, 80);
+        u32 text = armed ? RGB(255, 150, 130) : nvg ? RGB(170, 255, 170) : on[i] ? C_TEXT : RGBA(150, 160, 170, 120);
+        gfx_rect(b->x, b->y, b->w, b->h, fill);
+        gfx_frame(b->x, b->y, b->w, b->h, 2, edge);
+        gfx_text_c(b->x + b->w / 2, b->y + 19 - size * 0.5f, size, text, label);
     }
 }
 
@@ -438,7 +442,7 @@ static void hud_fly(void)
         }
     }
     weapons_hud(cockpit, level);
-    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, a->type == PLANE_A10};
+    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
@@ -460,7 +464,7 @@ static void hud_walk(void)
     gfx_text(SCREEN_W - 318, 58, 15, C_DIM, buf);
     prompt_box(G.walk_prompt);
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
-    int on[NUM_HUD_BTN] = {0, 0, G.walk_target == 1, 1, 1, 0};
+    int on[NUM_HUD_BTN] = {0, 0, G.walk_target == 1, 1, 1, 1, 0};
     draw_buttons(on, "PLANE");
 }
 
@@ -478,7 +482,7 @@ static void hud_cabin(void)
     gfx_text(22, 38, 15, C_DIM, buf);
     if (G.tc_idx > 0) { snprintf(buf, sizeof buf, "TIME x%d", (int)game_tc()); gfx_text_r(546, 38, 15, C_WARN, buf); }
     prompt_box(G.walk_prompt);
-    int on[NUM_HUD_BTN] = {0, a->ap_on, 1, 1, 1, 0};
+    int on[NUM_HUD_BTN] = {0, a->ap_on, 1, 1, 1, 1, 0};
     draw_buttons(on, "SEAT");
 }
 
@@ -1134,7 +1138,7 @@ static void help_draw(void)
         "D-pad up/down: more / less power    D-pad left/right: flaps up / down",
         "X (hold): brakes    Circle: landing gear    Square: canopy    Triangle: autopilot",
         "With the autopilot on: D-pad sets height and heading, L / R set speed",
-        "SELECT or CAM: change camera    START: pause menu",
+        "SELECT or CAM: change camera    START: pause menu    NVG: night vision goggles",
         "STARTING THE ENGINES  (touch the switches in the cockpit)",
         "1. FUEL L and FUEL R on.  2. APU on, wait for APU READY.  3. Press START L.",
         "4. When it spins up, set throttle L to IDLE (left console, or D-pad up).  5. Same for the right.",

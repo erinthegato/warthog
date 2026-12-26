@@ -44,7 +44,7 @@ static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held 
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
 
 /* the middle of a button at the top right: 0 CAM, 1 TIME, 2 WALK, 3 MAP, 4 MENU */
-static void tap_hud(int i) { tap(566 + i * 64 + 30, 27); }
+static void tap_hud(int i) { tap(566 + i * 55 + 26, 27); }   /* 0 CAM 1 TIME 2 WALK 3 MAP 4 MENU 5 NVG 6 ARM */
 
 /* speed test (WARTHOG_TIMING=frames): at every screenshot, draw the same picture this many times
    and print how long one picture takes. It only draws, so the flight goes on the same way. */
@@ -312,9 +312,9 @@ static void weapons_test(const Airport *ap)
     /* safe on the ground: the buttons keep their jobs */
     in.held |= BTN_L | BTN_R; in.pressed |= BTN_L | BTN_R; frame(); in.held = 0; frame();
     CHECK(weapons_armed(), "L and R together should arm the weapons");
-    tap_hud(5);
+    tap_hud(6);
     CHECK(!weapons_armed(), "the ARM button should make them safe again");
-    tap_hud(5);
+    tap_hud(6);
     CHECK(weapons_armed(), "the ARM button should arm them");
 
     /* strafe the truck column with the gun */
@@ -547,7 +547,7 @@ static void weapons_test(const Airport *ap)
         }
     }
     CHECK(!a->crashed, "weapons runs: %s", a->crash_reason);
-    tap_hud(5);
+    tap_hud(6);
     CHECK(!weapons_armed(), "safe again");
 }
 
@@ -808,6 +808,18 @@ int main(int argc, char **argv)
     G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;
     run(1);
     snap("40_night_cockpit");
+    /* night vision */
+    tap_hud(5);
+    run(0.3f);
+    CHECK(G.nvg, "NVG button should switch night vision on");
+    snap("41_nvg_cockpit");
+    for (int i = 0; i < 8 && G.cam_shown != CAM_CHASE; i++) { tap_hud(0); run(0.1f); }
+    run(1.5f);
+    snap("42_nvg_outside");
+    for (int i = 0; i < 8 && G.cam_shown != CAM_COCKPIT; i++) { tap_hud(0); run(0.1f); }
+    tap_hud(5);
+    run(0.3f);
+    CHECK(!G.nvg, "NVG button should switch night vision off again");
     weapons_test(&ap);
     {
         double x, z;

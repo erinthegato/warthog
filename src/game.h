@@ -85,6 +85,7 @@ typedef struct {
     Settings set;
     int mode, back_mode;
     int tc_idx;           /* time compression level */
+    int nvg;              /* 1 = night vision goggles down */
     Controls ctl;         /* what the pilot asks for this frame */
     /* cameras */
     int cam;              /* CAM_* picked */
@@ -196,6 +197,6 @@ void fmt_vs(char *buf, int n, float ms);
 void fmt_money(char *buf, int n, int money);
 int ui_hud_touch(float x, float y);   /* one of HB_* or 0 */
 int ui_in_title_menus(void);          /* the title screen or a menu opened from it */
-enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_ARM };
+enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_NVG, HB_ARM };
 
 #endif

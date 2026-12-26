@@ -392,6 +392,8 @@ void view_draw(void)
     so.lights = G.set.lights;
 
     scene_light(&G.env, c->x, c->z, c->y);
+    /* night vision: brighter the darker it is; on the title screen it stays off */
+    r3d_opt.nvg = (G.nvg && m != M_TITLE) ? 1.1f + 2.8f * SL.night : 0;
     r3d_begin(0);
     r3d_set_camera(c);
     scene_draw(&G.env, &so, G.time_real);
