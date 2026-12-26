@@ -4,9 +4,11 @@
  * (texture colour times corner colour, fog, the same 4x4 dither, rounding down to 5 bits per colour),
  * and the picture is drawn at 480x272 and then shown at double size, just like before.
  *
- * Shaders are compiled when the game starts, with the Vita's own shader compiler (libshacccg.suprx,
- * which most homebrew that uses the GPU also needs). If it is missing, or anything here fails, the game
- * simply keeps drawing on the CPU; r3dg_status() says why (Show FPS displays it as "CPU"). */
+ * Shaders are compiled the first time the game starts, with the Vita's own shader compiler
+ * (libshacccg.suprx, which most homebrew that uses the GPU also needs), and the result is kept in
+ * ux0:data/Warthog/shaders.bin, so later starts don't need the compiler at all. If it is missing, or
+ * anything here fails, the game simply keeps drawing on the CPU; r3dg_status() says why (Show FPS
+ * displays it as "CPU"). Every step is written to ux0:data/Warthog/gpu_log.txt. */
 #include <psp2/gxm.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/clib.h>
@@ -27,6 +29,21 @@ int r3dg_ready(void) { return g_ready; }
 
 /* ---------------------------------------------------------------- small helpers */
 static char g_status[96] = "not started";
+
+static void log_line(const char *s);
+/* a step of the start-up, with how much memory is free, so the log shows where a crash happened */
+static void log_step(const char *s)
+{
+    char buf[160];
+    SceKernelFreeMemorySizeInfo fm;
+    memset(&fm, 0, sizeof fm);
+    fm.size = sizeof fm;
+    if (sceKernelGetFreeMemorySize(&fm) >= 0)
+        snprintf(buf, sizeof buf, "%s (free memory %d KB, video %d KB)", s, fm.size_user / 1024, fm.size_cdram / 1024);
+    else
+        snprintf(buf, sizeof buf, "%s", s);
+    log_line(buf);
+}
 
 static void log_line(const char *s)
 {
@@ -51,22 +68,39 @@ void r3dg_skip(const char *why) { snprintf(g_status, sizeof g_status, "CPU (%s)"
 
 /* A marker file is written before the graphics chip starts and removed once it has drawn a few
    seconds of frames. If the game crashes in between, the marker is still there next time, and the
-   game then starts with the CPU drawing instead of crashing again. */
+   game then starts with the CPU drawing instead of crashing again. The marker holds the number of
+   the start-up method below; only a new method (a real fix) gets one fresh try, so an ordinary game
+   update never crashes again on a Vita where the graphics chip start already failed. */
+#define GPU_START_REV "2"
+#ifndef GAME_VERSION
+#define GAME_VERSION "dev"
+#endif
 #define MARK_FRAMES 180
 static int g_mark_frames;
 static void mark_path(char *path, int n) { snprintf(path, n, "%sgpu_starting.txt", plat_data_dir()); }
 static int mark_exists(void)
 {
-    char path[128]; SceIoStat st;
+    char path[128], buf[32];
     mark_path(path, sizeof path);
-    return sceIoGetstat(path, &st) >= 0;
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    int n = sceIoRead(fd, buf, sizeof buf - 1);
+    sceIoClose(fd);
+    if (n < 0) n = 0;
+    buf[n] = 0;
+    char *nl = strchr(buf, '\n');
+    if (nl) *nl = 0;
+    if (strcmp(buf, GPU_START_REV) == 0) return 1;
+    log_line("an older version crashed while starting the graphics chip; trying once with the new start-up");
+    return 0;
 }
 static void mark_set(void)
 {
-    char path[128];
+    char path[128], buf[40];
     mark_path(path, sizeof path);
+    snprintf(buf, sizeof buf, "%s\n", GPU_START_REV);
     SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) { sceIoWrite(fd, "1\n", 2); sceIoClose(fd); }
+    if (fd >= 0) { sceIoWrite(fd, buf, strlen(buf)); sceIoClose(fd); }
 }
 void r3dg_retry(void)
 {
@@ -141,7 +175,7 @@ static void shark_log(const char *msg, shark_log_level level, int line)
     log_line(buf);
 }
 
-static SceGxmProgram *compile(const char *src, shark_type type)
+static SceGxmProgram *compile(const char *src, shark_type type, uint32_t *out_size)
 {
     uint32_t size = 0;
     SceGxmProgram *p = shark_compile_shader(src, &size, type);
@@ -151,37 +185,115 @@ static SceGxmProgram *compile(const char *src, shark_type type)
     if (copy) memcpy(copy, p, size);
     shark_clear_output();
     if (copy && sceGxmProgramCheck(copy) < 0) { free(copy); return NULL; }
+    *out_size = size;
     return copy;
 }
 
-static SceGxmProgram *compile_fragment(int textured, int dither)
+static void fragment_src(char *src, int n, int textured, int dither)
 {
-    static char src[4096];
-    snprintf(src, sizeof src, "%s%s%s%s", textured ? FSH_HEAD_TEX : FSH_HEAD_COL, FSH_FOG,
+    snprintf(src, n, "%s%s%s%s", textured ? FSH_HEAD_TEX : FSH_HEAD_COL, FSH_FOG,
              dither ? FSH_DITHER : FSH_NODITHER, FSH_TAIL);
-    return compile(src, SHARK_FRAGMENT_SHADER);
 }
 
 static const char *g_shark_lib, *g_shark_fail;
 static SceGxmProgram *g_vsh, *g_fsh[2][2];
+static uint32_t g_vsh_size, g_fsh_size[2][2];
+
+static SceGxmProgram *compile_step(const char *what, const char *src, shark_type type, uint32_t *size)
+{
+    char buf[96];
+    snprintf(buf, sizeof buf, "compiling the %s", what);
+    log_step(buf);
+    SceGxmProgram *p = compile(src, type, size);
+    log_line(p ? "  done" : "  did not compile");
+    return p;
+}
 
 static int shader_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
-    log_line("starting the shader compiler");
-    if (shark_init(g_shark_lib) < 0) { g_shark_fail = "shader compiler did not start"; return 0; }
+    log_step("loading the shader compiler");
+    /* the plain start: no patches to the compiler (the game's shaders don't need its extras) */
+    if (shark_init_simple(g_shark_lib) < 0) { g_shark_fail = "shader compiler did not start"; return 0; }
+    log_line("shader compiler loaded");
     shark_install_log_cb(shark_log);
-    log_line("compiling shaders");
-    g_vsh = compile(VSH, SHARK_VERTEX_SHADER);
-    for (int t = 0; t < 2; t++) {
-        g_fsh[t][0] = compile_fragment(t, 0);
-        g_fsh[t][1] = compile_fragment(t, 1);
-    }
+    static char src[4096];
+    g_vsh = compile_step("vertex shader", VSH, SHARK_VERTEX_SHADER, &g_vsh_size);
+    static const char *names[2][2] = {{"colour pixel shader", "colour pixel shader with dither"},
+                                      {"texture pixel shader", "texture pixel shader with dither"}};
+    for (int t = 0; t < 2 && g_vsh; t++)
+        for (int d = 0; d < 2; d++) {
+            fragment_src(src, sizeof src, t, d);
+            g_fsh[t][d] = compile_step(names[t][d], src, SHARK_FRAGMENT_SHADER, &g_fsh_size[t][d]);
+        }
+    log_step("closing the shader compiler");
     shark_end();
     return 0;
 }
 
-static int make_programs(void)
+/* ---------------------------------------------------------------- the shaders kept on the memory card */
+static uint32_t shader_key(void)
+{
+    /* changes whenever the shader text changes, so an old file is never used with new shaders */
+    static char src[4096];
+    uint32_t h = 2166136261u;
+    for (int i = -1; i < 4; i++) {
+        const char *t = VSH;
+        if (i >= 0) { fragment_src(src, sizeof src, i >> 1, i & 1); t = src; }
+        for (; *t; t++) h = (h ^ (unsigned char)*t) * 16777619u;
+    }
+    return h;
+}
+static void cache_path(char *path, int n) { snprintf(path, n, "%sshaders.bin", plat_data_dir()); }
+
+static void cache_save(void)
+{
+    char path[128];
+    cache_path(path, sizeof path);
+    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd < 0) return;
+    uint32_t head[2] = {0x48534857u /* "WHSH" */, shader_key()};
+    int ok = sceIoWrite(fd, head, sizeof head) == sizeof head;
+    SceGxmProgram *progs[5] = {g_vsh, g_fsh[0][0], g_fsh[0][1], g_fsh[1][0], g_fsh[1][1]};
+    uint32_t sizes[5] = {g_vsh_size, g_fsh_size[0][0], g_fsh_size[0][1], g_fsh_size[1][0], g_fsh_size[1][1]};
+    for (int i = 0; i < 5 && ok; i++) {
+        uint32_t n = progs[i] ? sizes[i] : 0;
+        ok = sceIoWrite(fd, &n, 4) == 4 && (!n || sceIoWrite(fd, progs[i], n) == (int)n);
+    }
+    sceIoClose(fd);
+    if (!ok) sceIoRemove(path);
+    else log_line("shaders saved for next time");
+}
+
+static int cache_load(void)
+{
+    char path[128];
+    cache_path(path, sizeof path);
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    uint32_t head[2] = {0, 0};
+    int ok = sceIoRead(fd, head, sizeof head) == sizeof head && head[0] == 0x48534857u && head[1] == shader_key();
+    SceGxmProgram *progs[5] = {0};
+    uint32_t sizes[5] = {0};
+    for (int i = 0; i < 5 && ok; i++) {
+        ok = sceIoRead(fd, &sizes[i], 4) == 4 && sizes[i] < 64 * 1024;
+        if (!ok || !sizes[i]) continue;
+        progs[i] = (SceGxmProgram *)malloc(sizes[i]);
+        ok = progs[i] && sceIoRead(fd, progs[i], sizes[i]) == (int)sizes[i] && sceGxmProgramCheck(progs[i]) >= 0;
+    }
+    sceIoClose(fd);
+    if (ok) ok = progs[0] && progs[1] && progs[3];
+    if (!ok) {
+        for (int i = 0; i < 5; i++) free(progs[i]);
+        log_line("the saved shaders don't match this version, so they will be compiled again");
+        return 0;
+    }
+    g_vsh = progs[0]; g_fsh[0][0] = progs[1]; g_fsh[0][1] = progs[2]; g_fsh[1][0] = progs[3]; g_fsh[1][1] = progs[4];
+    log_line("using the shaders saved last time");
+    return 1;
+}
+
+static int compile_all(void)
 {
     const char *lib = NULL;
     static const char *paths[] = {"ur0:data/libshacccg.suprx", "ur0:data/external/libshacccg.suprx"};
@@ -206,9 +318,16 @@ static int make_programs(void)
     }
     if (!ok) return fail("could not start the shader thread");
     if (g_shark_fail) return fail(g_shark_fail);
+    log_line("shaders compiled");
+    if (g_vsh && g_fsh[0][0] && g_fsh[1][0]) cache_save();
+    return 1;
+}
+
+static int make_programs(void)
+{
+    if (!cache_load() && !compile_all()) return 0;
     SceGxmProgram *vsh = g_vsh;
     SceGxmProgram *(*fsh)[2] = g_fsh;
-    log_line("shaders compiled");
     if (!vsh || !fsh[0][0] || !fsh[1][0]) return fail("shader did not compile");
     if (!fsh[0][1] || !fsh[1][1]) {   /* no dither then, but still the graphics chip */
         g_dither_ok = 0;
@@ -387,11 +506,11 @@ int r3dg_init(void)
 {
     r3d_gpu = 0;
     if (mark_exists()) {
-        log_line("the graphics chip start did not finish last time, so the CPU draws");
+        log_line("the graphics chip start did not finish last time, so the CPU draws (turn \"Draw 3D on graphics chip\" off and on in Settings to try again)");
         return fail("graphics chip crashed last time");
     }
     mark_set();
-    log_line("graphics chip starting");
+    log_step("graphics chip starting, game version " GAME_VERSION);
     g_ctx = vita2d_get_context();
     g_patcher = vita2d_get_shader_patcher();
     if (!g_ctx || !g_patcher) { r3dg_retry(); return fail("vita2d not ready"); }
