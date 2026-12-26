@@ -1349,6 +1349,7 @@ static void debrief_draw(void)
     if (CAMP.launches) ROW("Missiles fired at you: %d", CAMP.launches);
     if (CAMP.helos_total) ROW("Helicopters brought home: %d of %d", CAMP.helos_total - CAMP.helos_lost, CAMP.helos_total);
     if (CAMP.m.type == MIS_CSAR) ROW("Saber 2: %s", CAMP.rescued ? "rescued" : "not rescued");
+    if (CAMP.m.type == MIS_SPOTTER) ROW("Hawg flight: %d bomb runs, %d destroyed", CAMP.runs_called, weapons_strike_kills());
     ROW("Score this sortie: %+d", CAMP.gained);
     float nf = CAMP.front_km + CAMP.front_change;
     if (CAMP.front_change > 0.05f) snprintf(buf, sizeof buf, "The front moved %.0f km away from base (now %.0f km)", CAMP.front_change, nf);

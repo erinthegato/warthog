@@ -18,8 +18,8 @@ Campaign CAMP;
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
 #define CAMP_VERSION 1
 
-static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue"};
-static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR"};
+static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
+static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
 static const char *JTAC = "Hammer (JTAC)", *AWACS = "Magic (AWACS)";
 
 const char *campaign_type_name(int type) { return type >= 0 && type < MIS_TYPES ? TYPE_NAME[type] : ""; }
@@ -110,6 +110,7 @@ static void make_offer(Mission *m, int type)
     case MIS_SAMHUNT: along = C.front_km + 14 + rnd() * 14; m->loadout = LO_TANK; m->threat = 2; m->need = 3; break;
     case MIS_ESCORT: along = C.front_km + 4; across *= 0.7; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 0; break;
     case MIS_CSAR:   along = C.front_km + 9 + rnd() * 7; m->loadout = LO_STANDARD; m->threat = 1; m->need = 0; break;
+    case MIS_SPOTTER: along = C.front_km + 5 + rnd() * 6; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
     default:         along = C.front_km + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
     }
     front_point(along, across, &m->x, &m->z);
@@ -198,6 +199,14 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("He marks himself with orange smoke.");
         L("Clear the area so Jolly 1 can land for him.");
         L("If the Pact reach him, the mission fails.");
+        break;
+    case MIS_SPOTTER:
+        L("You are the airborne spotter today. Pact");
+        L("armour is hiding near grid %s.", m->grid);
+        L("Heading %s. Find it and mark it", dist);
+        L("with a rocket: Hawg flight bombs your mark.");
+        L("Our troops are at the green smoke. Never");
+        L("mark near them. Destroy at least six.");
         break;
     default:
         L("A Pact supply convoy on a road at grid %s.", m->grid);
@@ -317,6 +326,30 @@ static void spawn(const Mission *m)
         C.helos_total = 1;
         break;
     }
+    case MIS_SPOTTER: {
+        /* two groups of armour hiding past the marker, guarded by an AA gun and a missile team */
+        static const int ka[6] = {TGT_TANK, TGT_TANK, TGT_TANK, TGT_TANK, TGT_TANK, TGT_TRUCK};
+        float side = rnd() < 0.5f ? -1.0f : 1.0f;
+        for (int g = 0; g < 2; g++) {
+            double gf = g ? 700 + rnd() * 200 : 250 + rnd() * 200;
+            double gr = (g ? 420 : -480) * side + rnd2() * 120;
+            for (int i = 0; i < 3; i++) {
+                AT(gf + (i - 1) * 22 + rnd2() * 6, gr + (i - 1) * 26 + rnd2() * 6, x, z);
+                weapons_add_target_ex(ka[g * 3 + i], x, z, m->axis + 3.14159f + rnd2() * 0.4f, 0, 1);
+            }
+        }
+        AT(480, -40 * side, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(950, 160 * side, x, z); weapons_add_target_ex(TGT_MANPADS, x, z, m->axis + 3.14159f, 0, 1);
+        /* our troops behind the green smoke */
+        for (int i = 0; i < 2; i++) {
+            AT(-1100 - i * 25, (i - 0.5f) * 50, x, z);
+            weapons_add_target_ex(TGT_TANK, x, z, m->axis + rnd2() * 0.2f, 1, 1);
+        }
+        AT(-1080, 0, x, z); weapons_smoke(x, z, SMOKE_GREEN, 1800);
+        C.enemies = 8; C.friendlies = 2;
+        C.runs_left = 3;
+        break;
+    }
     default: {
         /* a column on a straight road; it drives up and down 3 km of it */
         float rs2 = sinf(m->road), rc2 = cosf(m->road);
@@ -354,7 +387,10 @@ static void clear_sortie(void)
     memset(C.hhits, 0, sizeof C.hhits); memset(C.hlaunch, 0, sizeof C.hlaunch); memset(C.hdown, 0, sizeof C.hdown);
     C.hcall_t = 99;
     C.pilot = -1; C.rescued = 0;
+    C.runs_left = C.runs_called = C.found = C.bad_marks = 0;
+    C.blasts0 = weapons_blasts(); C.mark_t = 99;
     weapons_clear_helos();
+    weapons_clear_strike();
     weapons_clear_group(1);
     weapons_clear_smoke();
     weapons_set_area(0, 0, 0, NULL);
@@ -442,6 +478,7 @@ void campaign_start(void)
     else if (C.m.type == MIS_SAMHUNT) radio(AWACS, "Warthog, Magic. SAM site active near grid %s. Come in low, under its radar.", C.m.grid);
     else if (C.m.type == MIS_ESCORT) radio("Lift 1", "Warthog, Lift flight. Two helicopters loaded with troops. We go when you're with us.");
     else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. Saber 2 is down near grid %s. Jolly 1 is ready to go in for him.", C.m.grid);
+    else if (C.m.type == MIS_SPOTTER) radio("Hawg 2", "Warthog, Hawg flight. Three jets with laser bombs, waiting on your marks.");
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
     if (C.m.type == MIS_ESCORT) prompt("Take off and fly to the LIFT marker to meet the helicopters");
     else prompt("Take off and fly to the %s marker on the HUD", LAB[C.m.type]);
@@ -715,6 +752,69 @@ static void csar_update(float dt, double dist)
     }
 }
 
+/* the airborne spotter: find the armour, mark it with a rocket, Hawg flight bombs the mark */
+static const char *HAWG[3] = {"Hawg 2", "Hawg 3", "Hawg 4"};
+
+static void spotter_update(float dt, Aircraft *a, double dist)
+{
+    const Target *t;
+    int n = weapons_targets(&t);
+    C.mark_t += dt;
+    if (C.step == 0 && dist < 12000) {
+        radio(AWACS, "Magic: the armour is somewhere past the SPOT marker. Our troops are at the green smoke.");
+        prompt("Search past the SPOT marker for Pact vehicles (fly within 2.5 km)");
+        C.step = 1;
+    }
+    /* you spot what you fly near */
+    int newly = 0;
+    for (int i = 0; i < n; i++) {
+        if (t[i].group != 1 || t[i].side || t[i].marked || !t[i].alive) continue;
+        if (world_dist(a->x, a->z, t[i].x, t[i].z) < 2500) { weapons_target(i)->marked = 1; newly++; }
+    }
+    if (newly && !C.found) {
+        C.found = 1;
+        radio(HAWG[0], "You have eyes on them? Put a rocket right on them and we'll bomb your smoke.");
+        prompt("Mark the vehicles: fire a rocket so it lands within 300 m of them");
+    }
+    /* a new blast of yours is a mark */
+    int nb = weapons_blasts();
+    if (nb == C.blasts0) return;
+    C.blasts0 = nb;
+    if (weapons_strike_busy() || C.runs_left <= 0) return;
+    double b[3];
+    weapons_last_blast(b);
+    int best = -1, near_fr = 0;
+    double bd = 300;
+    for (int i = 0; i < n; i++) {
+        if (t[i].group != 1 || !t[i].alive || t[i].hidden) continue;
+        double d = world_dist(b[0], b[2], t[i].x, t[i].z);
+        if (t[i].side) { if (d < 450) near_fr = 1; continue; }
+        if (t[i].kind == TGT_MANPADS) continue;   /* too small to be worth a bomb */
+        if (d < bd) { bd = d; best = i; }
+    }
+    const char *who = HAWG[C.runs_called % 3];
+    if (near_fr) {
+        if (C.mark_t > 8) radio(who, "Negative! That smoke is right next to our troops. Mark again, further from them.");
+        C.mark_t = 0;
+        C.bad_marks++;
+        return;
+    }
+    if (best < 0) {
+        if (C.mark_t > 15 && C.found) radio(who, "Nothing near your smoke, Warthog. Put the rocket closer to the vehicles.");
+        C.mark_t = 0;
+        return;
+    }
+    weapons_smoke(b[0], b[2], SMOKE_WHITE, 90);
+    weapons_strike(who, t[best].x, t[best].z, C.m.axis);
+    float br = world_bearing(b[0], b[2], t[best].x, t[best].z);
+    if (bd < 40) radio(who, "%s has your smoke. Target is right on it. In hot!", who);
+    else radio(who, "%s has your smoke. Target %d metres %s of it. In hot!", who, (int)(bd / 10) * 10, campaign_dir_word(br));
+    C.runs_left--; C.runs_called++;
+    C.mark_t = 0;
+    if (C.runs_left > 0) prompt("Bombs on the way. Mark the next group (%d bomb run%s left)", C.runs_left, C.runs_left == 1 ? "" : "s");
+    else prompt("That was Hawg flight's last bomb run: finish the rest with your gun and rockets");
+}
+
 void campaign_update(float dt)
 {
     for (int i = 0; i < CAMP_RADIO; i++) if (C.radio[i].t > 0) C.radio[i].t -= dt;
@@ -752,6 +852,7 @@ void campaign_update(float dt)
     if (en < C.last_enemies) {
         static const char *good[4] = {"Good hits!", "Shack! Target destroyed.", "Good effects. Keep it coming.", "That one's burning. Nice work."};
         const char *who = C.m.type == MIS_CAS ? JTAC : AWACS;
+        if (C.m.type == MIS_SPOTTER && weapons_strike_busy()) who = weapons_strike_name();   /* the bombs were Hawg flight's */
         if (en > 0) radio(who, "%s %d left.", good[(C.enemies - en) & 3], en);
         C.quiet_t = 0;
     }
@@ -786,6 +887,13 @@ void campaign_update(float dt)
         break;
     case MIS_CSAR:
         csar_update(dt, dist);
+        break;
+    case MIS_SPOTTER:
+        spotter_update(dt, a, dist);
+        if (C.enemies - en >= C.m.need) {
+            radio(AWACS, "Great spotting, Warthog. That armour is finished. Head home.");
+            C.state = CS_DONE;
+        }
         break;
     case MIS_SAMHUNT: {
         const Target *t;
@@ -850,7 +958,7 @@ void campaign_debrief_begin(void)
     if (C.front_km + ch < 12) ch = 12 - C.front_km;
     if (C.front_km + ch > 80) ch = 80 - C.front_km;
     C.front_change = ch;
-    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 - C.fr_lost * 400 - C.helos_lost * 200;
+    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200;
     C.rounds_used = C.rounds0 - weapons_gun_rounds();
     if (C.rounds_used < 0) C.rounds_used = 0;
     C.stores_used = 0;
@@ -994,6 +1102,14 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
         to_screen(h->x, h->z, &px, &py);
         gfx_circle(px, py, 5, RGB(120, 200, 255));
         gfx_text_c(px, py + 8, 12, RGB(120, 200, 255), h->name);
+    }
+    /* the strike flight */
+    double sp[4];
+    if (weapons_strike_where(sp)) {
+        float px, py;
+        to_screen(sp[0], sp[2], &px, &py);
+        gfx_circle(px, py, 5, RGB(120, 200, 255));
+        gfx_text_c(px, py + 8, 12, RGB(120, 200, 255), weapons_strike_name());
     }
     /* the target of this sortie */
     if (C.state == CS_ACTIVE) {

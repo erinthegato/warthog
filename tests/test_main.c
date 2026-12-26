@@ -688,6 +688,7 @@ static void campaign_test(const Airport *ap)
         else if (CAMP.m.type == MIS_SAMHUNT) CHECK(sams == 3, "a SAM hunt should have 3 launchers (%d)", sams);
         else if (CAMP.m.type == MIS_ESCORT) CHECK(weapons_helo_count() == 2, "an escort should have 2 helicopters (%d)", weapons_helo_count());
         else if (CAMP.m.type == MIS_CSAR) CHECK(weapons_helo_count() == 1 && weapons_alive(1, 1) == 1, "a rescue should have a helicopter and a pilot");
+        else if (CAMP.m.type == MIS_SPOTTER) CHECK(weapons_alive(1, 0) == 8 && weapons_alive(1, 1) == 2, "a spotter mission should have hidden armour and our troops");
         else CHECK(moving >= 6, "a convoy should be moving (%d)", moving);
         double d = world_dist(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
         printf("  %s at %s, %.0f km from base\n", campaign_type_name(CAMP.m.type), CAMP.m.grid, d / 1000);
@@ -904,6 +905,121 @@ static void csar_test(const Airport *ap)
     }
     CHECK(CAMP.state == CS_LOST && strstr(CAMP.why, "captured"), "the pilot is captured when the hunters reach him (state %d, %s)", CAMP.state, CAMP.why);
     campaign_abort();
+}
+
+/* a rocket run at target ti from about 2.6 km: fly the rocket dot onto it and fire one pair */
+static int rocket_run(int ti, float hdg)
+{
+    Aircraft *a = &G.ac;
+    const Target *t; weapons_targets(&t);
+    int b0 = weapons_blasts(), fired = 0;
+    setup_run(ti, hdg, 2600, 500, 140);
+    for (int i = 0; i < 60 * 20 && !a->crashed && !fired; i++) {
+        double p[3];
+        if (weapons_drop_point(p) && i % 15 == 0) {
+            float d = target_dist(ti), miss = (float)world_dist(p[0], p[2], t[ti].x, t[ti].z);
+            if (d < 1300 && (miss < 8 || d < 1000)) { press(BTN_CIRCLE); fired = 1; continue; }
+        }
+        aim_with(ti, 0, 1);
+        frame();
+    }
+    for (int i = 0; i < 60 * 4 && weapons_blasts() == b0; i++) { steer(0.3f, 0); frame(); }
+    for (int i = 0; i < 60 * 2; i++) { steer(0.3f, 0); frame(); }
+    return weapons_blasts() != b0;
+}
+
+/* the airborne spotter: find the armour, mark it with rockets, Hawg flight bombs the marks */
+static void spotter_test(const Airport *ap)
+{
+    G.env.time = env_day(&G.env) * 86400.0 + 9.0 * 3600.0;
+    park_at(ap);
+    campaign_set_offer(1, MIS_SPOTTER);
+    press(BTN_START); run(0.2f);
+    if (G.mode == M_PAUSE) { press(BTN_DOWN); press(BTN_CROSS); run(0.2f); }
+    CHECK(G.mode == M_BRIEF, "the briefing should open (mode %d)", G.mode);
+    press(BTN_DOWN); run(0.3f);
+    snap("105_briefing_spotter");
+    press(BTN_CROSS); run(0.2f);
+    press(BTN_CIRCLE); run(0.2f);
+    if (G.mode == M_LOADOUT) { press(BTN_CROSS); run(0.2f); }
+    CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_SPOTTER, "the spotter mission should start (state %d type %d)", CAMP.state, CAMP.m.type);
+    CHECK(weapons_alive(1, 0) == 8 && weapons_alive(1, 1) == 2, "eight enemies and two of ours (%d, %d)", weapons_alive(1, 0), weapons_alive(1, 1));
+    CHECK(CAMP.runs_left == 3, "Hawg flight has three bomb runs (%d)", CAMP.runs_left);
+    loadout_apply(&G.ac, LO_ROCKETS);
+    weapons_rearm();
+    const Target *t;
+    int n = weapons_targets(&t), seen = 0;
+    for (int i = 0; i < n; i++) seen += t[i].group == 1 && !t[i].side && t[i].marked;
+    CHECK(seen == 0, "the armour is hidden until you find it (%d shown)", seen);
+
+    double hdg = world_bearing(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
+    double mx = CAMP.m.x, mz = CAMP.m.z;
+    fly_at(mx - sin(hdg) * 9000, mz - cos(hdg) * 9000, 800, mx, mz, 140);
+    run(0.5f);
+    CHECK(CAMP.step == 1, "the search starts near the marker (step %d)", CAMP.step);
+    /* the first group: fly near it, then mark the middle tank */
+    int f = -1;
+    for (int i = 0; i < n && f < 0; i++) if (t[i].group == 1 && !t[i].side) f = i;
+    int a0 = f + 1, b0 = f + 4;   /* the middle vehicle of each group */
+    CHECK(f >= 0 && t[a0].kind == TGT_TANK && t[b0].group == 1, "two groups of armour");
+    fly_at(t[a0].x - sin(hdg) * 2200, t[a0].z - cos(hdg) * 2200, 300, t[a0].x, t[a0].z, 140);
+    run(0.3f);
+    CHECK(CAMP.found && t[a0].marked, "you spot the armour when you fly near it (found %d)", CAMP.found);
+    weapons_set_armed(1);
+    while (weapons_selected() != WPN_ROCKETS) press(BTN_TRIANGLE);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    CHECK(rocket_run(a0, (float)hdg), "the marking rockets go off");
+    CHECK(CAMP.runs_called == 1 && weapons_strike_busy(), "a good mark calls in Hawg 2 (runs %d, busy %d)", CAMP.runs_called, weapons_strike_busy());
+    /* watch Hawg 2 come in from beside the target */
+    double sx = t[a0].x - sin(hdg) * 200 + cos(hdg) * 900, sz = t[a0].z - cos(hdg) * 200 - sin(hdg) * 900;
+    double lx = t[a0].x - sin(hdg) * 600, lz = t[a0].z - cos(hdg) * 600;
+    int k0 = weapons_strike_kills(), shot_in = 0, shot_boom = 0;
+    for (int i = 0; i < 60 * 60 && weapons_strike_busy(); i++) {
+        fly_at(sx, sz, 200, lx, lz, 140);
+        frame();
+        double hp[4];
+        if (!shot_in && i == 60 * 11 && weapons_strike_where(hp)) {
+            /* beside and a little behind Hawg 2, looking where it is going */
+            float s2 = sinf((float)hp[3]), c2 = cosf((float)hp[3]);
+            fly_at(hp[0] - s2 * 25 + c2 * 30, hp[2] - c2 * 25 - s2 * 30, hp[1] - world_height(hp[0], hp[2]) + 6, t[a0].x, t[a0].z, 210);
+            snap("106_spotter_hawg_inbound");
+            shot_in = 1;
+        }
+        if (!shot_boom && weapons_strike_kills() > k0) { run(0.4f); snap("107_spotter_bombs"); shot_boom = 1; }
+    }
+    int k1 = weapons_strike_kills();
+    printf("  spotter: first run destroyed %d (alive enemies %d)\n", k1, weapons_alive(1, 0));
+    CHECK(k1 >= 2, "Hawg 2's bombs should destroy at least two vehicles (%d)", k1);
+    CHECK(weapons_alive(1, 1) == 2 && CAMP.fr_lost == 0, "our troops are fine");
+
+    /* the second group */
+    fly_at(t[b0].x - sin(hdg) * 2200, t[b0].z - cos(hdg) * 2200, 300, t[b0].x, t[b0].z, 140);
+    run(0.3f);
+    int tb = t[b0].alive ? b0 : -1;
+    for (int i = 0; i < n && tb < 0; i++) if (t[i].group == 1 && !t[i].side && t[i].alive && t[i].kind != TGT_MANPADS && world_dist(t[i].x, t[i].z, t[b0].x, t[b0].z) < 100) tb = i;
+    CHECK(tb >= 0 && rocket_run(tb, (float)hdg), "the second mark goes off");
+    CHECK(CAMP.runs_called == 2, "the second mark calls Hawg 3 (%d)", CAMP.runs_called);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    fly_at(t[tb].x - sin(hdg) * 3000, t[tb].z - cos(hdg) * 3000, 500, t[tb].x, t[tb].z, 140);
+    weapons_set_armed(1);
+    run(0.2f);
+    snap("108_spotter_cockpit_mark");
+    for (int i = 0; i < 60 * 60 && weapons_strike_busy(); i++) {
+        fly_at(t[tb].x - sin(hdg) * 3000, t[tb].z - cos(hdg) * 3000, 500, t[tb].x, t[tb].z, 140);
+        frame();
+    }
+    int k2 = weapons_strike_kills();
+    printf("  spotter: second run, Hawg kills %d, alive enemies %d, state %d\n", k2, weapons_alive(1, 0), CAMP.state);
+    CHECK(k2 > k1, "Hawg 3 destroys more (%d)", k2);
+    /* finish off what is left */
+    for (int i = 0; i < n && CAMP.state == CS_ACTIVE; i++)
+        if (t[i].group == 1 && !t[i].side && t[i].alive) { weapons_hit_target(i, 9999); run(0.1f); }
+    CHECK(CAMP.state == CS_DONE, "the mission is done (state %d)", CAMP.state);
+    campaign_debrief_begin();
+    G.mode = M_DEBRIEF; run(0.1f);
+    snap("109_debrief_spotter");
+    CHECK(CAMP.result == 2, "a clean spotter mission is a full success (result %d)", CAMP.result);
+    press(BTN_CROSS); run(0.2f);
 }
 
 /* enemies shoot back: a SAM hunt with radar missiles, flares, flying under the radar, AA guns, damage */
@@ -1302,6 +1418,7 @@ int main(int argc, char **argv)
     threat_test(&ap);
     escort_test(&ap);
     csar_test(&ap);
+    spotter_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

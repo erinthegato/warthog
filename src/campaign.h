@@ -9,7 +9,7 @@
 
 #include "platform.h"
 
-enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_TYPES };
+enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_SPOTTER, MIS_TYPES };
 /* where the current sortie stands */
 /* CS_LOST: the mission went wrong (helicopters down, pilot taken) but you are still flying home */
 enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED, CS_LOST };
@@ -62,6 +62,9 @@ typedef struct {
     float hcall_t;
     int pilot, rescued;                 /* the downed pilot's target, and whether he was picked up */
     double hx, hz;                      /* where the helicopters start */
+    /* airborne spotter: you mark targets with rockets, Hawg flight bombs them */
+    int runs_left, runs_called, blasts0, found, bad_marks;
+    float mark_t;                       /* since the last "can't use that mark" call */
 } Campaign;
 
 extern Campaign CAMP;
