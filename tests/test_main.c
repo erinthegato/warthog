@@ -14,6 +14,9 @@
 #include "../src/audio.h"
 #include "../src/cockpit.h"
 #include "../src/r3d.h"
+#ifdef R3D_GPU
+#include "../src/r3d_gpu.h"
+#endif
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -217,6 +220,9 @@ int main(int argc, char **argv)
     if (system(cmd)) return 1;
     Aircraft *a = &G.ac;
 
+#ifdef R3D_GPU
+    r3dg_init();   /* the graphics-chip stand-in (gpu_emul.c) draws the 3D */
+#endif
     game_init();
     run(3);
     snap("01_title");

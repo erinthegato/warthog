@@ -5,8 +5,13 @@
 #include "r3d.h"
 #include "platform.h"
 #include "font5x7.h"
+#ifdef R3D_GPU
+#include "r3d_gpu.h"
+#else
+#define r3d_gpu 0
+#endif
 
-R3DOptions r3d_opt = {1, 1, 1, 1};
+R3DOptions r3d_opt = {1, 1, 1, 1, 1};
 int r3d_stat_tris, r3d_stat_drawn;
 
 static px16 *g_fb;
@@ -87,6 +92,9 @@ R3DTex *tex_new(int wbits, int hbits)
 void tex_free(R3DTex *t)
 {
     if (!t) return;
+#ifdef R3D_GPU
+    r3dg_forget(t);
+#endif
     free(t->pix);
     free(t);
 }
@@ -106,7 +114,18 @@ void r3d_begin(px16 clear)
 {
     r3d_init();
     r3d_wait();
-    clear |= 0x8000;   /* every pixel solid, so the picture can be copied to the screen as it is */
+    clear |= 0x8000;
+#ifdef R3D_GPU
+#ifdef R3D_GPU
+    r3d_gpu = r3d_opt.gpu && r3dg_ready();   /* the setting can switch it each frame */
+#endif
+    if (r3d_gpu) {
+        g_ncmd = 0;
+        r3d_stat_tris = r3d_stat_drawn = 0;
+        r3dg_begin(clear, r3d_opt.dither);
+        return;
+    }
+#endif   /* every pixel solid, so the picture can be copied to the screen as it is */
     for (int i = 0; i < R3D_W * R3D_H; i++) g_fb[i] = clear;
     memset(g_zb, 0, sizeof(float) * R3D_W * R3D_H);
     g_ncmd = 0;
@@ -114,6 +133,16 @@ void r3d_begin(px16 clear)
 }
 
 px16 *r3d_pixels(void) { return g_fb; }
+
+const char *r3d_mode(void)
+{
+#ifdef R3D_GPU
+    if (!r3d_gpu && r3dg_ready()) return "CPU (graphics chip off)";
+    return r3dg_status();
+#else
+    return "CPU";
+#endif
+}
 
 void r3d_set_camera(const R3DCam *cam)
 {
@@ -224,8 +253,83 @@ static int clip_poly(CV *in, int n, CV *out, int plane)
     return m;
 }
 
+#ifdef R3D_GPU
+/* GPU mode: the same screen corners as below, written for the graphics chip instead of being drawn here */
+static void gpu_corners(R3DGVert *o, const CV *const v[3], const float *sx, const float *sy, const float *iz,
+                        float fu, float fv, float zk, int persp, int flags)
+{
+    uint8_t a = (flags & R3D_HALF) ? 128 : 255;
+    for (int i = 0; i < 3; i++) {
+        float w = persp ? v[i]->p[2] : 1.0f;
+        o[i].x = (sx[i] * (2.0f / R3D_W) - 1.0f) * w;
+        o[i].y = (1.0f - sy[i] * (2.0f / R3D_H)) * w;
+        o[i].z = iz[i] * zk * w;
+        o[i].w = w;
+        o[i].u = v[i]->a[0] - fu;
+        o[i].v = v[i]->a[1] - fv;
+        for (int k = 0; k < 3; k++) {
+            float c = v[i]->a[2 + k] + 0.5f;
+            (&o[i].r)[k] = (uint8_t)(c <= 0 ? 0 : c >= 255 ? 255 : c);
+        }
+        o[i].a = a;
+        float f = v[i]->a[5] + 0.5f;
+        o[i].fr = (uint8_t)g_fog_r; o[i].fg = (uint8_t)g_fog_g; o[i].fb = (uint8_t)g_fog_b;
+        o[i].ff = (uint8_t)(f <= 0 ? 0 : f >= 255 ? 255 : f);
+    }
+}
+
+static void gpu_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
+{
+    const CV *const v[3] = {v0, v1, v2};
+    int textured = tex && (flags & R3D_TEX);
+    int persp = (!r3d_opt.affine || (flags & R3D_DECAL)) && textured;
+    float sx[3], sy[3], iz[3];
+    for (int i = 0; i < 3; i++) {
+        iz[i] = 1.0f / v[i]->p[2];
+        sx[i] = R3D_W * 0.5f + v[i]->p[0] * g_f * iz[i];
+        sy[i] = R3D_H * 0.5f - v[i]->p[1] * g_f * iz[i];
+        if (r3d_opt.snap) { sx[i] = floorf(sx[i] + 0.5f); sy[i] = floorf(sy[i] + 0.5f); }
+    }
+    float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+    if (fabsf(area) < 1e-4f) return;
+    /* skip triangles that cover no pixel row, as the CPU renderer does */
+    float y0 = fminf(sy[0], fminf(sy[1], sy[2])), y1 = fmaxf(sy[0], fmaxf(sy[1], sy[2]));
+    int ymin = (int)ceilf(y0 - 0.5f), ymax = (int)ceilf(y1 - 0.5f);
+    if (ymin < 0) ymin = 0;
+    if (ymax > R3D_H) ymax = R3D_H;
+    if (ymin >= ymax) return;
+    float fu = 0, fv = 0;
+    if (textured) {
+        fu = floorf(fminf(v0->a[0], fminf(v1->a[0], v2->a[0])));
+        fv = floorf(fminf(v0->a[1], fminf(v1->a[1], v2->a[1])));
+    }
+    int zt = !(flags & (R3D_NO_ZTEST | R3D_SKY)), zw = !(flags & (R3D_NO_ZWRITE | R3D_SKY));
+    int state = ((flags & R3D_HALF) ? 1 : (flags & R3D_ADD) ? 2 : 0) | (zt ? G_ZTEST : 0) | (zw ? G_ZWRITE : 0);
+    /* depth is 1/distance scaled into 0..1 (near = big), the same value the CPU renderer compares */
+    float zk = g_cam.znear * 0.95f;
+    const R3DTex *t = textured ? tex : NULL;
+    r3d_stat_drawn++;
+    if (flags & R3D_DECAL) {
+        /* a ground marking wins against the ground just under it (2.5% nearer for the test), but
+           stores its true depth, like the CPU renderer: drawn once for colour, once for depth */
+        R3DGVert *o = r3dg_tri(t, state & ~G_ZWRITE);
+        if (o) gpu_corners(o, v, sx, sy, iz, fu, fv, zk * 1.025f, persp, flags);
+        if (zw && o) {
+            R3DGVert *d = r3dg_tri(t, state | G_DEPTH_ONLY);
+            if (d) gpu_corners(d, v, sx, sy, iz, fu, fv, zk, persp, flags);
+        }
+        return;
+    }
+    R3DGVert *o = r3dg_tri(t, state);
+    if (o) gpu_corners(o, v, sx, sy, iz, fu, fv, zk, persp, flags);
+}
+#endif
+
 static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
 {
+#ifdef R3D_GPU
+    if (r3d_gpu) { gpu_tri(v0, v1, v2, tex, flags); return; }
+#endif
     if (g_ncmd >= MAX_CMDS) r3d_flush();   /* the batch is full: send it off and start the next */
     if (!g_cmds || g_ncmd >= MAX_CMDS) return;
     const CV *v[3] = {v0, v1, v2};
@@ -585,7 +689,7 @@ static void r3d_wait(void)
 
 void r3d_flush(void)
 {
-    if (g_ncmd == 0) return;
+    if (g_ncmd == 0 || r3d_gpu) return;
     r3d_stat_drawn += g_ncmd;
     pack_init();
     Batch *bt = &g_batch[g_cur];
@@ -623,6 +727,9 @@ void r3d_flush(void)
 
 void r3d_clear_depth(void)
 {
+#ifdef R3D_GPU
+    if (r3d_gpu) { r3dg_clear_depth(); return; }
+#endif
     r3d_flush();
     r3d_wait();
     memset(g_zb, 0, sizeof(float) * R3D_W * R3D_H);
@@ -630,6 +737,9 @@ void r3d_clear_depth(void)
 
 px16 *r3d_finish(void)
 {
+#ifdef R3D_GPU
+    if (r3d_gpu) { r3dg_finish(); return g_fb; }
+#endif
     r3d_flush();
     r3d_wait();
     return g_fb;
@@ -638,6 +748,7 @@ px16 *r3d_finish(void)
 /* ---------- 2D drawing into textures ---------- */
 void cv_clear(R3DTex *t, px16 c)
 {
+    t->rev++;
     for (int i = 0; i < t->w * t->h; i++) t->pix[i] = c;
 }
 
@@ -645,6 +756,7 @@ void cv_rect(R3DTex *t, int x, int y, int w, int h, px16 c)
 {
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > t->w ? t->w : x + w, y1 = y + h > t->h ? t->h : y + h;
+    t->rev++;
     for (int j = y0; j < y1; j++)
         for (int i = x0; i < x1; i++) t->pix[j * t->w + i] = c;
 }
@@ -660,6 +772,7 @@ void cv_tri(R3DTex *t, float x0, float y0, float x1, float y1, float x2, float y
     if (ix1 > t->w) ix1 = t->w;
     if (iy1 > t->h) iy1 = t->h;
     float s = area > 0 ? 1.0f : -1.0f;
+    t->rev++;
     for (int y = iy0; y < iy1; y++)
         for (int x = ix0; x < ix1; x++) {
             float px = x + 0.5f, py = y + 0.5f;
@@ -687,6 +800,7 @@ void cv_ring(R3DTex *t, float cx, float cy, float r, float width, px16 c)
     if (x0 < 0) x0 = 0;
     if (y1 > t->h) y1 = t->h;
     if (x1 > t->w) x1 = t->w;
+    t->rev++;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
             float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = dx * dx + dy * dy;

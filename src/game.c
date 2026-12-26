@@ -58,6 +58,7 @@ static void settings_default(Settings *s)
     s->music_vol = 6;
     s->look_spring = 1;
     s->assist = 0;
+    s->gpu = 1;
 }
 
 static void path(char *out, int n, const char *file)
@@ -1479,7 +1480,8 @@ void game_frame(const Input *in, float dt)
     if (G.fps_acc >= 0.5f) {
         G.fps = G.fps_frames / G.fps_acc;
         G.work_ms = G.work_acc * 1000.0f / G.fps_frames;
-        G.fps_acc = 0; G.fps_frames = 0; G.work_acc = 0;
+        G.d3_ms = G.d3_acc * 1000.0f / G.fps_frames;
+        G.fps_acc = 0; G.fps_frames = 0; G.work_acc = 0; G.d3_acc = 0;
     }
     /* messages are hidden in the pause menu, settings and controls, so their time stops there too */
     if (G.mode != M_PAUSE && G.mode != M_SETTINGS && G.mode != M_HELP)
@@ -1533,7 +1535,11 @@ void game_frame(const Input *in, float dt)
 void game_draw(void)
 {
     if (ui_wants_map()) ui_map_image();
-    else view_draw();
+    else {
+        double t0 = plat_seconds();
+        view_draw();
+        G.d3_acc += (float)(plat_seconds() - t0);
+    }
     ui_hud();
     ui_draw_mode();
 }

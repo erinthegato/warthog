@@ -21,7 +21,7 @@ set(FS2D_PAD "0" CACHE STRING "bytes of padding after the code (works around a v
 set(VITA_VERSION  "${FS2D_APP_VER}")
 
 set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -ffast-math -Wall -Wno-format-truncation -DGAME_VERSION=\\\"${FS2D_GAME_VER}\\\" -DFS2D_PAD=${FS2D_PAD}")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -ffast-math -Wall -Wno-format-truncation -DGAME_VERSION=\\\"${FS2D_GAME_VER}\\\" -DFS2D_PAD=${FS2D_PAD} -DR3D_GPU")
 
 add_executable(${PROJECT_NAME}
   src/plat_vita.c
@@ -33,6 +33,7 @@ add_executable(${PROJECT_NAME}
   src/game.c
   src/view.c
   src/r3d.c
+  src/r3d_gxm.c
   src/tex.c
   src/mesh.c
   src/scene.c
@@ -47,6 +48,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE src)
 
 target_link_libraries(${PROJECT_NAME}
   vita2d
+  vitashark
+  SceShaccCgExt
+  taihen_stub_weak
+  SceShaccCg_stub_weak
   SceDisplay_stub
   SceGxm_stub
   SceSysmodule_stub
