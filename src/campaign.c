@@ -1,0 +1,630 @@
+/* campaign.c - the dynamic campaign: missions, the radio, the front line and the debrief.
+ * See campaign.h for how it fits together. The Kessar Pact and every name here are made up. */
+#include <math.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include "campaign.h"
+#include "game.h"
+#include "weapons.h"
+#include "world.h"
+#include "audio.h"
+#include "r3d.h"
+#include "noise.h"
+
+Campaign CAMP;
+#define C CAMP
+
+#define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
+#define CAMP_VERSION 1
+
+static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt"};
+static const char *JTAC = "Hammer (JTAC)", *AWACS = "Magic (AWACS)";
+
+const char *campaign_type_name(int type) { return type >= 0 && type < MIS_TYPES ? TYPE_NAME[type] : ""; }
+
+/* ------------------------------------------------------------------ small helpers */
+
+static uint32_t g_rng = 12345;
+static float rnd(void) { g_rng = hash32(g_rng + 0x9e3779b9u); return (g_rng & 0xffffff) / 16777216.0f; }
+static float rnd2(void) { return rnd() * 2 - 1; }
+
+const char *campaign_dir_word(float ang)
+{
+    static const char *w[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    float a = fmodf(ang, 6.2832f);
+    if (a < 0) a += 6.2832f;
+    return w[(int)floorf(a / 0.7854f + 0.5f) % 8];
+}
+
+static void path(char *out, int n) { snprintf(out, n, "%scampaign.bin", plat_data_dir()); }
+
+static int base_airport(Airport *ap)
+{
+    if (C.base_cell && airport_by_id(C.base_cell, ap)) return 1;
+    return world_start_airport(ap);
+}
+
+static void radio(const char *who, const char *fmt, ...)
+{
+    for (int i = CAMP_RADIO - 1; i > 0; i--) C.radio[i] = C.radio[i - 1];
+    snprintf(C.radio[0].who, sizeof C.radio[0].who, "%s", who);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(C.radio[0].text, sizeof C.radio[0].text, fmt, ap);
+    va_end(ap);
+    C.radio[0].t = 14;
+    audio_play(SND_CLICK_BUTTON, 0.7f, 1.9f);   /* the squelch click */
+}
+
+static void prompt(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(C.prompt, sizeof C.prompt, fmt, ap);
+    va_end(ap);
+}
+
+/* a point 'along' km toward the enemy and 'across' km sideways from the base */
+static void front_point(double along, double across, double *x, double *z)
+{
+    Airport ap;
+    double bx = 0, bz = 0;
+    if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
+    float s = sinf(C.axis), c = cosf(C.axis);
+    *x = bx + s * along * 1000 + c * across * 1000;
+    *z = bz + c * along * 1000 - s * across * 1000;
+}
+
+/* the way toward the enemy: the direction with the most dry land between 15 and 90 km out */
+static float pick_axis(void)
+{
+    Airport ap;
+    if (!base_airport(&ap)) return 0.8f;
+    float best = 0, best_a = 0.8f;
+    for (int k = 0; k < 12; k++) {
+        float a = k * 0.5236f + 0.26f;
+        float land = 0;
+        for (int d = 15; d <= 90; d += 5)
+            for (int s = -2; s <= 2; s++) {
+                double x = ap.x + sin(a) * d * 1000 + cos(a) * s * 8000, z = ap.z + cos(a) * d * 1000 - sin(a) * s * 8000;
+                land += !world_is_water(x, z);
+            }
+        land += rnd() * 0.5f;
+        if (land > best) { best = land; best_a = a; }
+    }
+    return best_a;
+}
+
+/* ------------------------------------------------------------------ missions */
+
+static void make_offer(Mission *m, int type)
+{
+    memset(m, 0, sizeof *m);
+    m->type = type;
+    double along, across = rnd2() * 14;
+    switch (type) {
+    case MIS_CAS:    along = C.front_km - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
+    case MIS_STRIKE: along = C.front_km + 28 + rnd() * 18; across *= 1.4; m->loadout = LO_DEEP; m->threat = 2; m->need = 3; break;
+    default:         along = C.front_km + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
+    }
+    front_point(along, across, &m->x, &m->z);
+    weapons_find_site(&m->x, &m->z, 3000);
+    Airport ap;
+    m->axis = C.axis;
+    if (base_airport(&ap)) {   /* the enemy side faces back toward the base from where the target really is */
+        float b = world_bearing(ap.x, ap.z, m->x, m->z);
+        float d = b - C.axis;
+        while (d > 3.14159f) d -= 6.28318f;
+        while (d < -3.14159f) d += 6.28318f;
+        m->axis = C.axis + d * 0.5f;
+    }
+    m->road = m->axis + 1.5708f + rnd2() * 0.5f;
+    /* a made-up map grid: two letters and two numbers */
+    int gx = (int)floor(m->x / 10000.0), gz = (int)floor(m->z / 10000.0);
+    snprintf(m->grid, sizeof m->grid, "%c%c %02d-%02d", 'K' + (((gx / 10) % 6) + 6) % 6, 'N' + (((gz / 10) % 6) + 6) % 6, ((gx % 100) + 100) % 100, ((gz % 100) + 100) % 100);
+}
+
+static void make_offers(void)
+{
+    g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u);
+    for (int i = 0; i < CAMP_OFFERS; i++) make_offer(&C.offer[i], i % MIS_TYPES);
+}
+
+int campaign_brief(const Mission *m, char out[][96], int max)
+{
+    int n = 0;
+    Airport ap;
+    char dist[24] = "";
+    if (base_airport(&ap)) {
+        double d = world_dist(ap.x, ap.z, m->x, m->z);
+        int deg = (int)lroundf(world_bearing(ap.x, ap.z, m->x, m->z) * 57.29578f) % 360;
+        if (G.set.units == 0) snprintf(dist, sizeof dist, "%03d, %d NM", deg ? deg : 360, (int)(d / 1852 + 0.5));
+        else snprintf(dist, sizeof dist, "%03d, %d km", deg ? deg : 360, (int)(d / 1000 + 0.5));
+    }
+    #define L(...) do { if (n < max) snprintf(out[n++], 96, __VA_ARGS__); } while (0)
+    switch (m->type) {
+    case MIS_CAS:
+        L("Our tanks are fighting Pact armour at grid %s.", m->grid);
+        L("Heading %s from base.", dist);
+        L("The JTAC, callsign Hammer, talks you on by radio.");
+        L("Friendlies: green smoke, orange roof panels.");
+        L("Hammer marks the enemy with red smoke.");
+        L("Threat light. Destroy the tanks and the AA gun.");
+        break;
+    case MIS_STRIKE:
+        L("Three Pact command bunkers at grid %s,", m->grid);
+        L("deep behind the front. Heading %s.", dist);
+        L("Take the fuel tanks: it is a long way.");
+        L("Bombs work best on bunkers.");
+        L("Threat heavy: two AA guns guard them.");
+        L("Destroy all three bunkers, then come home.");
+        break;
+    default:
+        L("A Pact supply convoy on a road at grid %s.", m->grid);
+        L("Heading %s from base.", dist);
+        L("Eight vehicles, two of them AA guns.");
+        L("Rockets and the gun are good for trucks.");
+        L("Threat medium. Destroy at least six.");
+        break;
+    }
+    L("Suggested loadout: %s", loadout_name(m->loadout));
+    #undef L
+    return n;
+}
+
+/* put the mission's units on the ground */
+static void spawn(const Mission *m)
+{
+    weapons_clear_group(1);
+    weapons_clear_smoke();
+    float s = sinf(m->axis), c = cosf(m->axis);     /* toward the enemy */
+    float rs = c, rc = -s;                          /* to the right of that */
+    #define AT(f, r, X, Z) do { X = m->x + s * (f) + rs * (r); Z = m->z + c * (f) + rc * (r); } while (0)
+    double x, z;
+    int k;
+    switch (m->type) {
+    case MIS_CAS:
+        /* friendlies 300 m on our side of the middle, facing the enemy */
+        for (int i = 0; i < 4; i++) {
+            AT(-300 - (i & 1) * 30, (i - 1.5f) * 45, x, z);
+            weapons_add_target_ex(i < 3 ? TGT_TANK : TGT_TRUCK, x, z, m->axis + rnd2() * 0.2f, 1, 1);
+        }
+        AT(-300, 0, x, z);
+        weapons_smoke(x, z, SMOKE_GREEN, 900);
+        /* the enemy 500..800 m beyond, facing back */
+        {
+            float off = 500 + rnd() * 300, side = rnd2() * 150;
+            static const int kinds[6] = {TGT_TANK, TGT_TANK, TGT_TANK, TGT_AAA, TGT_TRUCK, TGT_TRUCK};
+            for (int i = 0; i < 6; i++) {
+                AT(off + (i % 3) * 40 + rnd2() * 15, side + (i - 2.5f) * 50, x, z);
+                weapons_add_target_ex(kinds[i], x, z, m->axis + 3.14159f + rnd2() * 0.3f, 0, 1);
+            }
+        }
+        C.enemies = 6; C.friendlies = 4;
+        break;
+    case MIS_STRIKE:
+        for (int i = 0; i < 3; i++) {
+            AT(rnd2() * 40, (i - 1) * 130, x, z);
+            k = weapons_add_target_ex(TGT_BUNKER, x, z, m->axis + 3.14159f, 0, 1);
+            if (k >= 0) weapons_target(k)->marked = 1;   /* the intelligence people know where these are */
+        }
+        AT(260, 120, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(-240, -150, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis, 0, 1);
+        AT(60, -260, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        AT(-70, 250, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->road, 0, 1);
+        C.enemies = 7; C.friendlies = 0;
+        break;
+    default: {
+        /* a column on a straight road; it drives up and down 3 km of it */
+        float rs2 = sinf(m->road), rc2 = cosf(m->road);
+        for (int i = 0; i < 8; i++) {
+            int kind = (i == 2 || i == 6) ? TGT_AAA : TGT_TRUCK;
+            double s0 = i * 40 - 600;
+            k = weapons_add_target_ex(kind, m->x + rs2 * s0, m->z + rc2 * s0, m->road, 0, 1);
+            if (k < 0) break;
+            Target *t = weapons_target(k);
+            t->speed = 8;
+            t->road_x = m->x; t->road_z = m->z;
+            t->road_len = 3000;
+            t->road_s = (float)s0;
+            t->road_dir = 1;
+        }
+        C.enemies = 8; C.friendlies = 0;
+        break;
+    }
+    }
+    #undef AT
+}
+
+/* ------------------------------------------------------------------ state */
+
+static void clear_sortie(void)
+{
+    C.state = CS_NONE;
+    C.airborne = 0;
+    C.step = 0; C.step_t = C.quiet_t = 0;
+    C.fr_lost = 0;
+    C.why[0] = 0;
+    C.prompt[0] = 0;
+    memset(C.radio, 0, sizeof C.radio);
+    weapons_clear_group(1);
+    weapons_clear_smoke();
+    weapons_set_area(0, 0, 0, NULL);
+}
+
+void campaign_new(void)
+{
+    memset(&C, 0, sizeof C);
+    Airport ap;
+    if (world_start_airport(&ap)) C.base_cell = ap.cell;
+    g_rng = hash32((uint32_t)G.seed + 4242u);
+    C.day = 1;
+    C.axis = pick_axis();
+    C.front_km = 30;
+    make_offers();
+    clear_sortie();
+}
+
+void campaign_save(void)
+{
+    char p[256];
+    plat_make_data_dir();
+    path(p, sizeof p);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    unsigned head[2] = {CAMP_MAGIC, CAMP_VERSION};
+    fwrite(head, sizeof head, 1, f);
+    fwrite(&C.day, sizeof C.day, 1, f);
+    fwrite(&C.axis, sizeof C.axis, 1, f);
+    fwrite(&C.front_km, sizeof C.front_km, 1, f);
+    fwrite(&C.sorties, sizeof(int), 3, f);   /* sorties, wins, losses */
+    fwrite(&C.score, sizeof C.score, 1, f);
+    fwrite(&C.base_cell, sizeof C.base_cell, 1, f);
+    fwrite(C.offer, sizeof C.offer, 1, f);
+    fclose(f);
+}
+
+void campaign_load(void)
+{
+    char p[256];
+    path(p, sizeof p);
+    FILE *f = fopen(p, "rb");
+    unsigned head[2] = {0, 0};
+    int ok = 0;
+    if (f) {
+        ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && head[1] == CAMP_VERSION &&
+             fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
+             fread(&C.front_km, sizeof C.front_km, 1, f) == 1 && fread(&C.sorties, sizeof(int), 3, f) == 3 &&
+             fread(&C.score, sizeof C.score, 1, f) == 1 && fread(&C.base_cell, sizeof C.base_cell, 1, f) == 1 &&
+             fread(C.offer, sizeof C.offer, 1, f) == 1;
+        fclose(f);
+    }
+    if (!ok) { campaign_new(); return; }
+    clear_sortie();
+}
+
+int campaign_at_base(void)
+{
+    Airport ap;
+    if (G.ac.type != PLANE_A10 || !game_at_airport(&ap)) return 0;
+    return ap.cell == C.base_cell || !C.base_cell;
+}
+
+void campaign_pick(int i)
+{
+    if (i < 0 || i >= CAMP_OFFERS) return;
+    C.m = C.offer[i];
+}
+
+void campaign_start(void)
+{
+    clear_sortie();
+    C.state = CS_ACTIVE;
+    C.rounds0 = weapons_gun_rounds();
+    for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
+    g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
+    spawn(&C.m);
+    static const char *lab[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY"};
+    weapons_set_area(1, C.m.x, C.m.z, lab[C.m.type]);
+    C.last_enemies = C.enemies;
+    C.last_friendlies = C.friendlies;
+    if (C.m.type == MIS_CAS) radio(JTAC, "Hammer standing by. Check in with me when you're close.");
+    else if (C.m.type == MIS_STRIKE) radio(AWACS, "Warthog, Magic. Bunkers at grid %s. Expect AA guns. Good hunting.", C.m.grid);
+    else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
+    prompt("Take off and fly to the %s marker on the HUD", lab[C.m.type]);
+    toast(RGB(255, 210, 120), "Sortie: %s at grid %s", TYPE_NAME[C.m.type], C.m.grid);
+}
+
+void campaign_abort(void)
+{
+    clear_sortie();
+    toast(RGB(200, 230, 255), "Sortie called off");
+}
+
+int campaign_want_debrief(void)
+{
+    if (C.state == CS_NONE || !C.airborne) return 0;
+    return campaign_at_base() && !G.ac.crashed;
+}
+
+/* ------------------------------------------------------------------ flying the sortie */
+
+static void cas_radio(float dt, double dist)
+{
+    const char *dir = campaign_dir_word(C.m.axis);
+    C.step_t += dt;
+    switch (C.step) {
+    case 0:
+        if (dist < 25000) {
+            radio(JTAC, "Warthog, Hammer. Troops in contact, we need you overhead now.");
+            C.step = 1; C.step_t = 0;
+        }
+        break;
+    case 1:
+        if (C.step_t > 6) {
+            radio(JTAC, "Friendly armour is marked with green smoke. Orange panels on the roofs.");
+            prompt("Look for the green smoke near the CAS marker");
+            C.step = 2; C.step_t = 0;
+        }
+        break;
+    case 2:
+        if (C.step_t > 6) {
+            radio(JTAC, "Enemy tanks are about 600 metres %s of the green smoke.", dir);
+            C.step = 3; C.step_t = 0;
+        }
+        break;
+    case 3:
+        if (dist < 6000) {
+            /* the JTAC's mortar puts red smoke on the enemy */
+            const Target *t;
+            int n = weapons_targets(&t);
+            double ex = 0, ez = 0;
+            int ne = 0;
+            for (int i = 0; i < n; i++) {
+                Target *w = weapons_target(i);
+                if (w->group == 1 && w->side == 0 && w->alive) { ex += w->x; ez += w->z; ne++; w->marked = 1; }
+            }
+            if (ne) weapons_smoke(ex / ne, ez / ne, SMOKE_RED, 600);
+            radio(JTAC, "Marking the target with red smoke. From the red smoke, enemy armour. Cleared hot!");
+            prompt("Attack the vehicles at the red smoke, not the green");
+            C.step = 4; C.step_t = 0; C.quiet_t = 0;
+        }
+        break;
+    default:
+        C.quiet_t += dt;
+        if (C.quiet_t > 100) {
+            radio(JTAC, "Hammer: targets are still %s of the green smoke, 600 metres. Cleared hot.", dir);
+            C.quiet_t = 0;
+        }
+        break;
+    }
+}
+
+void campaign_update(float dt)
+{
+    for (int i = 0; i < CAMP_RADIO; i++) if (C.radio[i].t > 0) C.radio[i].t -= dt;
+    if (C.state == CS_NONE) return;
+    Aircraft *a = &G.ac;
+    if (!a->on_ground) C.airborne = 1;
+    if (a->crashed && C.state != CS_FAILED) {
+        C.state = CS_FAILED;
+        snprintf(C.why, sizeof C.why, "%s", a->crash_reason[0] ? a->crash_reason : "The jet was lost");
+        weapons_set_area(0, 0, 0, NULL);
+        return;
+    }
+    if (C.state != CS_ACTIVE) return;
+    double dist = world_dist(a->x, a->z, C.m.x, C.m.z);
+    int en = weapons_alive(1, 0), fr = weapons_alive(1, 1);
+    /* friendlies lost to your weapons */
+    if (fr < C.last_friendlies) {
+        C.fr_lost += C.last_friendlies - fr;
+        radio(C.m.type == MIS_CAS ? JTAC : AWACS, "Cease fire! Cease fire! You hit friendlies!");
+        prompt("Check your aim: green smoke and orange panels are friendly");
+    }
+    C.last_friendlies = fr;
+    if (en < C.last_enemies) {
+        static const char *good[4] = {"Good hits!", "Shack! Target destroyed.", "Good effects. Keep it coming.", "That one's burning. Nice work."};
+        const char *who = C.m.type == MIS_CAS ? JTAC : AWACS;
+        if (en > 0) radio(who, "%s %d left.", good[(C.enemies - en) & 3], en);
+        C.quiet_t = 0;
+    }
+    C.last_enemies = en;
+    switch (C.m.type) {
+    case MIS_CAS:
+        cas_radio(dt, dist);
+        if (en == 0) {
+            radio(JTAC, "All targets destroyed. Thanks Warthog, you saved us. Cleared to return to base.");
+            C.state = CS_DONE;
+        }
+        break;
+    case MIS_STRIKE: {
+        int bunkers = 0;
+        const Target *t;
+        int n = weapons_targets(&t);
+        for (int i = 0; i < n; i++) bunkers += t[i].group == 1 && t[i].kind == TGT_BUNKER && t[i].alive;
+        if (C.step == 0 && dist < 9000) {
+            for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->marked = 1;
+            radio(AWACS, "Your targeting pod has the bunkers now. Cleared to attack.");
+            prompt("Destroy the three bunkers (bombs work best)");
+            C.step = 1;
+        }
+        if (bunkers == 0) {
+            radio(AWACS, "Good effects on all three bunkers. Head home, Warthog.");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+    default: {
+        const Target *t;
+        int n = weapons_targets(&t);
+        if (C.step == 0 && dist < 8000) {
+            for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->marked = 1;
+            radio(AWACS, "You should see the convoy on the road now. Weapons free.");
+            prompt("Destroy at least six vehicles in the convoy");
+            C.step = 1;
+        }
+        if (C.enemies - en >= C.m.need) {
+            radio(AWACS, "That convoy isn't going anywhere. Good work, return to base.");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+    }
+    if (C.state == CS_DONE) {
+        weapons_set_area(0, 0, 0, NULL);
+        Airport ap;
+        if (base_airport(&ap)) prompt("Mission done. Fly back to %s and land", ap.code);
+        toast(RGB(140, 240, 160), "Objective done: return to base");
+    }
+}
+
+/* the jet is parked back at base (or was lost): work out how the sortie went, for the debrief */
+void campaign_debrief_begin(void)
+{
+    C.killed = C.enemies - weapons_alive(1, 0);
+    int done = C.state == CS_DONE;
+    C.result = C.state == CS_FAILED ? 0 : done ? 2 : C.killed > 0 ? 1 : 0;
+    float ch = C.result == 2 ? 4.0f : C.result == 1 ? 1.0f : -3.0f;
+    ch -= C.fr_lost * 1.5f;
+    if (C.front_km + ch < 12) ch = 12 - C.front_km;
+    if (C.front_km + ch > 80) ch = 80 - C.front_km;
+    C.front_change = ch;
+    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) - C.fr_lost * 400;
+    C.rounds_used = C.rounds0 - weapons_gun_rounds();
+    if (C.rounds_used < 0) C.rounds_used = 0;
+    C.stores_used = 0;
+    for (int w = 0; w < WPN_COUNT && w < 8; w++) {
+        int u = C.count0[w] - weapons_count(w);
+        if (u > 0) C.stores_used += u;
+    }
+    weapons_set_area(0, 0, 0, NULL);
+}
+
+/* the debrief has been read: move the front, make new missions and save */
+void campaign_finish(void)
+{
+    C.front_km += C.front_change;
+    C.score += C.gained;
+    C.sorties++;
+    if (C.result == 2) C.wins++;
+    if (C.result == 0) C.losses++;
+    C.day++;
+    make_offers();
+    clear_sortie();
+    campaign_save();
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+/* draws s in lines no wider than maxw (or only counts them when draw is 0); returns how many lines */
+static int wrap_text(float x, float y, float size, float maxw, u32 col, const char *s, int max_lines, int draw)
+{
+    char line[128];
+    int lines = 0;
+    const char *p = s;
+    while (*p && lines < max_lines) {
+        const char *q = p, *cut = NULL;
+        int n = 0;
+        while (*q) {
+            while (*q && *q != ' ') q++;
+            int len = (int)(q - p);
+            if (len >= (int)sizeof line) break;
+            memcpy(line, p, len); line[len] = 0;
+            if (cut && gfx_text_width(size, line) > maxw) break;
+            cut = q; n = len;
+            while (*q == ' ') q++;
+        }
+        if (!cut) break;
+        memcpy(line, p, n); line[n] = 0;
+        if (draw) gfx_text(x, y + lines * (size + 3), size, col, line);
+        lines++;
+        p = cut;
+        while (*p == ' ') p++;
+    }
+    return lines;
+}
+
+void campaign_hud(int cockpit)
+{
+    if (C.state == CS_NONE && C.radio[0].t <= 0) return;
+    Aircraft *a = &G.ac;
+    /* the target area on the HUD: a diamond with the distance */
+    if (C.state == CS_ACTIVE && !a->crashed) {
+        float sx, sy, d;
+        double gy = world_height(C.m.x, C.m.z) + 30;
+        if (r3d_project(C.m.x, gy, C.m.z, &sx, &sy, &d) && d > 1) {
+            sx *= SCREEN_W / (float)R3D_W;
+            sy *= SCREEN_H / (float)R3D_H;
+            if (sx > 0 && sx < SCREEN_W && sy > 50 && sy < SCREEN_H) {
+                u32 col = RGBA(255, 210, 120, 230);
+                float r = 9;
+                gfx_line(sx, sy - r, sx + r, sy, 2, col); gfx_line(sx + r, sy, sx, sy + r, 2, col);
+                gfx_line(sx, sy + r, sx - r, sy, 2, col); gfx_line(sx - r, sy, sx, sy - r, 2, col);
+                char buf[24];
+                double m = world_dist(a->x, a->z, C.m.x, C.m.z);
+                if (G.set.units == 0) snprintf(buf, sizeof buf, "%.1f NM", m / 1852);
+                else snprintf(buf, sizeof buf, "%.1f KM", m / 1000);
+                gfx_text_c(sx, sy + 12, 11, col, buf);
+            }
+        }
+    }
+    /* the radio, under the top-left panel: newest call first, older ones dimmer */
+    float x = 10, w = 440, y = cockpit ? 56 : 178;
+    const float ts = 13, head = 14;
+    int shown[CAMP_RADIO], nl[CAMP_RADIO], ns = 0;
+    float h = 6;
+    for (int i = 0; i < 2; i++) {          /* the newest two calls */
+        if (C.radio[i].t <= 0) break;
+        nl[ns] = wrap_text(0, 0, ts, w - 20, 0, C.radio[i].text, 3, 0);
+        h += head + nl[ns] * (ts + 3) + 5;
+        shown[ns++] = i;
+    }
+    if (C.prompt[0] && C.state != CS_NONE) h += 20;
+    if (h <= 6) return;
+    gfx_rect(x, y, w, h, RGBA(6, 12, 20, 170));
+    gfx_frame(x, y, w, h, 1, RGBA(120, 200, 255, 90));
+    float ly = y + 5;
+    for (int k = 0; k < ns; k++) {
+        int i = shown[k];
+        u32 al = k == 0 ? 255 : 150;
+        char hd[40];
+        snprintf(hd, sizeof hd, "RADIO  %s", C.radio[i].who);
+        gfx_text(x + 10, ly, 11, RGBA(120, 210, 255, al), hd);
+        wrap_text(x + 10, ly + head, ts, w - 20, RGBA(235, 242, 250, al), C.radio[i].text, 3, 1);
+        ly += head + nl[k] * (ts + 3) + 5;
+    }
+    if (C.prompt[0] && C.state != CS_NONE) gfx_text(x + 10, ly + 1, 13, RGB(255, 210, 120), C.prompt);
+    (void)cockpit;
+}
+
+void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
+{
+    /* the front line: a red dashed line across the way to the enemy */
+    double x0, z0;
+    float pxa = 0, pya = 0, px0 = 0, py0 = 0;
+    for (int i = -12; i <= 12; i++) {
+        front_point(C.front_km, i * 10.0, &x0, &z0);
+        float px, py;
+        to_screen(x0, z0, &px, &py);
+        if (i > -12 && (i & 1)) gfx_line(pxa, pya, px, py, 3, RGBA(255, 80, 70, 210));
+        if (i == -12) { px0 = px; py0 = py; }
+        pxa = px; pya = py;
+    }
+    if (hypotf(pxa - px0, pya - py0) > 220) {   /* names only when zoomed in enough to read them */
+    float lx, ly;
+    front_point(C.front_km + 6, 0, &x0, &z0);
+    to_screen(x0, z0, &lx, &ly);
+    gfx_text_c(lx, ly, 13, RGBA(255, 120, 110, 230), "KESSAR PACT");
+    front_point(C.front_km - 6, 0, &x0, &z0);
+    to_screen(x0, z0, &lx, &ly);
+    gfx_text_c(lx, ly, 13, RGBA(140, 200, 255, 230), "ALLIED LINES");
+    }
+    /* the target of this sortie */
+    if (C.state == CS_ACTIVE) {
+        float px, py;
+        to_screen(C.m.x, C.m.z, &px, &py);
+        gfx_ring(px, py, 10, 3, RGB(255, 210, 120));
+        gfx_text_c(px, py - 28, 13, RGB(255, 210, 120), C.m.grid);
+    }
+}

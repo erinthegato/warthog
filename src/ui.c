@@ -4,6 +4,7 @@
 #include <string.h>
 #include "game.h"
 #include "weapons.h"
+#include "campaign.h"
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
@@ -375,7 +376,7 @@ static void hud_fly(void)
         float rx = SCREEN_W - 200;
         gfx_panel(rx, 52, 190, 104);
         bar(rx + 12, 62, 16, 84, a->throttle, C_ACC);
-        float ff = a->fuel / s->fuel_max;
+        float ff = a->fuel / ac_fuel_max(a);
         bar(rx + 36, 62, 16, 84, ff, ff < 0.1f ? C_BAD : ff < 0.25f ? C_WARN : C_GOOD);
         snprintf(buf, sizeof buf, "POWER %d%%", (int)(a->throttle * 100));
         gfx_text(rx + 62, 60, 15, C_TEXT, buf);
@@ -442,6 +443,7 @@ static void hud_fly(void)
         }
     }
     weapons_hud(cockpit, level);
+    campaign_hud(cockpit);
     int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
@@ -477,7 +479,7 @@ static void hud_cabin(void)
     fmt_speed(b1, sizeof b1, a->ias);
     snprintf(buf, sizeof buf, "%s  %s   %s", b2, b1, a->ap_on ? "AUTOPILOT ON" : "AUTOPILOT OFF!");
     gfx_text(22, 14, 18, a->ap_on ? C_TEXT : C_BAD, buf);
-    snprintf(buf, sizeof buf, "Fuel %d%%   %s%s", (int)(a->fuel / PLANES[a->type].fuel_max * 100), env_weather_name(&G.env, a->x, a->z),
+    snprintf(buf, sizeof buf, "Fuel %d%%   %s%s", (int)(a->fuel / ac_fuel_max(a) * 100), env_weather_name(&G.env, a->x, a->z),
              G.tc_idx ? "" : "   SELECT: speed up time");
     gfx_text(22, 38, 15, C_DIM, buf);
     if (G.tc_idx > 0) { snprintf(buf, sizeof buf, "TIME x%d", (int)game_tc()); gfx_text_r(546, 38, 15, C_WARN, buf); }
@@ -612,7 +614,9 @@ choose:
 
 /* ---- pause ---- */
 
-enum { P_RESUME, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE };
+static void loadout_open(int from_brief);
+
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE };
 
 static int pause_items(Item *it)
 {
@@ -621,6 +625,9 @@ static int pause_items(Item *it)
     int at = game_at_airport(&ap);
     #define ADD(ID, TXT, EN) do { it[n].id = ID; snprintf(it[n].label, sizeof it[n].label, "%s", TXT); it[n++].enabled = EN; } while (0)
     ADD(P_RESUME, "Resume", 1);
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base())
+        ADD(P_MISSIONS, "Missions (the war)", 1);
+    if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE) ADD(P_ABORT, "Call off this sortie", 1);
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
@@ -638,7 +645,7 @@ static int pause_items(Item *it)
 
 static void pause_draw(void)
 {
-    Item it[12];
+    Item it[14];
     int n = pause_items(it);
     float h = 60 + n * 40;
     menu_box(SCREEN_W / 2 - 200, SCREEN_H / 2 - h / 2, 400, h, "Paused");
@@ -647,7 +654,7 @@ static void pause_draw(void)
 
 static void pause_input(const Input *in)
 {
-    Item it[12];
+    Item it[14];
     int n = pause_items(it);
     G.cursor = move_cursor(in, G.cursor, n);
     if ((in->pressed & (BTN_CIRCLE | BTN_START))) { G.mode = G.back_mode; return; }
@@ -661,7 +668,9 @@ static void pause_input(const Input *in)
     case P_RESUME: G.mode = G.back_mode; break;
     case P_AUTOSTART: G.mode = G.back_mode; game_autostart(); break;
     case P_FUEL: game_refuel(1.0f); G.mode = G.back_mode; break;
-    case P_LOADOUT: G.mode = M_LOADOUT; G.cursor2 = 0; break;
+    case P_MISSIONS: G.mode = M_BRIEF; G.cursor2 = 0; break;
+    case P_ABORT: campaign_abort(); G.mode = G.back_mode; break;
+    case P_LOADOUT: loadout_open(0); break;
     case P_WALK:
         if (G.back_mode == M_WALK || G.back_mode == M_CABIN) game_back_to_cockpit();
         else game_start_walk();
@@ -739,15 +748,15 @@ static void fuel_draw(void)
     const PlaneSpec *s = &PLANES[G.ac.type];
     char buf[96], m[32];
     float price = fuel_price(&ap);
-    snprintf(buf, sizeof buf, "%s: %d / %d kg   price $%.2f per kg", s->name, (int)G.ac.fuel, (int)s->fuel_max, price);
+    snprintf(buf, sizeof buf, "%s: %d / %d kg   price $%.2f per kg", s->name, (int)G.ac.fuel, (int)ac_fuel_max(&G.ac), price);
     gfx_text(SCREEN_W / 2 - 240, 146, 17, C_TEXT, buf);
     float x = SCREEN_W / 2 - 240, y = 180, w = 480;
     gfx_rect(x, y, w, 26, RGBA(255, 255, 255, 30));
-    gfx_rect(x, y, w * G.ac.fuel / s->fuel_max, 26, C_GOOD);
+    gfx_rect(x, y, w * G.ac.fuel / ac_fuel_max(&G.ac), 26, C_GOOD);
     static const float opt[4] = {0.25f, 0.5f, 0.75f, 1.0f};
     for (int i = 0; i < 4; i++) {
         float bx = x + i * 122, by = 230;
-        float add = s->fuel_max * opt[i] - G.ac.fuel;
+        float add = ac_fuel_max(&G.ac) * opt[i] - G.ac.fuel;
         int cost = add > 0 ? (int)ceilf(add * price) : 0;
         if (i == G.fuel_choice) gfx_rect(bx, by, 112, 80, RGBA(80, 160, 230, 120));
         gfx_frame(bx, by, 112, 80, 2, RGBA(120, 200, 255, 150));
@@ -942,6 +951,7 @@ static void map_draw(void)
         gfx_rect(px - r + 1.5f, py - r + 1.5f, r * 2 - 3, r * 2 - 3, col);
         if (G.map_zoom <= 1 || m->size >= AP_REGIONAL) gfx_text_c(px, py + r + 2, 12, col, m->code);
     }
+    campaign_map(map_to_screen);
     /* the job's destination, even when far away */
     if (G.job.active) {
         float px, py;
@@ -1150,6 +1160,7 @@ static void help_draw(void)
         "Armed, in the air: X (hold) fires the gun, Circle drops a bomb or fires a rocket pair or Maverick",
         "Triangle: next weapon    Square: lock the next target (Mavericks need a lock, GBU-12s steer to it)",
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
+        "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "WALKING  (tap WALK when stopped)",
         "Left stick: walk   Right stick: look   R: run   Circle: jump   X: climb back in",
         "CREDITS",
@@ -1195,14 +1206,14 @@ static void loadout_draw(void)
             int st = r - 1, k = a->stores[st];
             snprintf(buf, sizeof buf, "%2d  %s", st + 1, station_where(st));
             gfx_text(x + 14, y + 6, 16, C_DIM, buf);
-            gfx_text(x + 268, y + 5, 17, k ? C_TEXT : RGBA(140, 150, 160, 160), k ? A10_STORES[k].full_name : "empty");
+            gfx_text(x + 268, y + 5, 17, k ? C_TEXT : RGBA(140, 150, 160, 160), k ? store_full_name(k) : "empty");
             if (r == G.cursor2) gfx_text_r(x + w - 12, y + 6, 15, C_ACC, "< >");
         } else {
             gfx_text(x + 14, y + 5, 18, C_GOOD, "Done: load them and close");
         }
     }
     int kg = 0;
-    for (int i = 0; i < AC_STATIONS; i++) kg += A10_STORES[a->stores[i]].mass_kg;
+    for (int i = 0; i < AC_STATIONS; i++) kg += store_mass(a->stores[i]);
     snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier jet needs more runway and turns slower).  Gun: %d rounds", kg, GUN_ROUNDS);
     float sz = 14, tw = gfx_text_width(sz, buf);
     if (tw > w - 20) sz *= (w - 20) / tw;
@@ -1227,12 +1238,128 @@ static void loadout_change(int row, int d)
     audio_play(SND_CLICK_KNOB, 0.5f, 1.0f);
 }
 
+static int g_lo_tanks0, g_lo_brief;
+
+/* opens the loadout screen (from the pause menu, or from the briefing with the suggested loadout) */
+static void loadout_open(int from_brief)
+{
+    g_lo_tanks0 = ac_tanks(&G.ac);
+    g_lo_brief = from_brief;
+    if (from_brief) { g_preset = CAMP.m.loadout; loadout_apply(&G.ac, g_preset); }
+    G.mode = M_LOADOUT;
+    G.cursor2 = from_brief ? LO_ROWS - 1 : 0;
+}
+
 static void loadout_close(void)
 {
+    Aircraft *a = &G.ac;
     weapons_rearm();
+    /* new fuel tanks come full; tanks taken off take their fuel with them */
+    int d = ac_tanks(a) - g_lo_tanks0;
+    if (d > 0) a->fuel += d * TANK_FUEL_KG;
+    if (a->fuel > ac_fuel_max(a)) a->fuel = ac_fuel_max(a);
     audio_play(SND_GEAR, 0.4f, 1.3f);
-    toast(C_GOOD, "Weapons loaded and the gun is full");
+    toast(C_GOOD, d > 0 ? "Weapons loaded, gun and fuel tanks full" : "Weapons loaded and the gun is full");
     G.mode = M_FLY;
+    if (g_lo_brief) { g_lo_brief = 0; campaign_start(); }
+}
+
+/* ---- the campaign briefing and debrief ---- */
+
+static void brief_draw(void)
+{
+    char buf[160];
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Briefing");
+    snprintf(buf, sizeof buf, "Day %d of the war   Front line %.0f km %s of base", CAMP.day, CAMP.front_km, campaign_dir_word(CAMP.axis));
+    gfx_text_r(SCREEN_W - 50, 24, 15, C_DIM, buf);
+    gfx_text(50, 62, 15, C_TEXT, "The Kessar Pact has crossed the border. Pick a mission, fly it, land back here.");
+    /* the three missions on the left */
+    for (int i = 0; i < CAMP_OFFERS; i++) {
+        float y = 96 + i * 62;
+        const Mission *m = &CAMP.offer[i];
+        if (i == G.cursor2) gfx_rect(48, y, 300, 56, RGBA(80, 160, 230, 110));
+        else gfx_rect(48, y, 300, 56, RGBA(255, 255, 255, 18));
+        gfx_text(60, y + 7, 19, C_TEXT, campaign_type_name(m->type));
+        static const char *thr[3] = {"light threat", "medium threat", "heavy threat"};
+        snprintf(buf, sizeof buf, "grid %s   %s", m->grid, thr[m->threat]);
+        gfx_text(60, y + 33, 13, m->threat == 2 ? C_WARN : C_DIM, buf);
+    }
+    snprintf(buf, sizeof buf, "Sorties %d   Done %d   Failed %d", CAMP.sorties, CAMP.wins, CAMP.losses);
+    gfx_text(56, 296, 14, C_DIM, buf);
+    snprintf(buf, sizeof buf, "Score %d", CAMP.score);
+    gfx_text(56, 318, 14, C_DIM, buf);
+    /* what the chosen one is about */
+    const Mission *m = &CAMP.offer[G.cursor2 < CAMP_OFFERS ? G.cursor2 : 0];
+    char lines[8][96];
+    int n = campaign_brief(m, lines, 8);
+    gfx_panel(366, 96, SCREEN_W - 416, 300);
+    gfx_text(382, 106, 19, C_ACC, campaign_type_name(m->type));
+    for (int i = 0; i < n; i++) {
+        float sz = 14, w = gfx_text_width(sz, lines[i]), room = SCREEN_W - 416 - 32;
+        if (w > room) sz *= room / w;
+        gfx_text(382, 140 + i * 26, sz, i == n - 1 ? C_GOOD : C_TEXT, lines[i]);
+    }
+    gfx_rect(366, 410, SCREEN_W - 416, 42, RGBA(80, 160, 230, 90));
+    gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission: choose the loadout");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: take it   O: back");
+}
+
+static void brief_take(void)
+{
+    campaign_pick(G.cursor2);
+    audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+    loadout_open(1);
+    G.cursor2 = 0;   /* start on the ready-made row so the suggested loadout is easy to change */
+}
+
+static void brief_input(const Input *in)
+{
+    G.cursor2 = move_cursor(in, G.cursor2, CAMP_OFFERS);
+    if (in->tapped) {
+        for (int i = 0; i < CAMP_OFFERS; i++)
+            if (in->tx > 48 && in->tx < 348 && in->ty >= 96 + i * 62 && in->ty < 152 + i * 62) {
+                if (G.cursor2 == i) { brief_take(); return; }
+                G.cursor2 = i;
+            }
+        if (in->tx > 366 && in->ty > 410 && in->ty < 452) { brief_take(); return; }
+    }
+    if (in->pressed & BTN_CROSS) { brief_take(); return; }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) { G.mode = M_PAUSE; G.cursor = 0; }
+}
+
+static void debrief_draw(void)
+{
+    char buf[160];
+    static const char *res[3] = {"Mission failed", "Partly done", "Mission done"};
+    menu_box(SCREEN_W / 2 - 300, 40, 600, SCREEN_H - 80, "Debrief");
+    u32 col = CAMP.result == 2 ? C_GOOD : CAMP.result == 1 ? C_WARN : C_BAD;
+    snprintf(buf, sizeof buf, "%s: %s", campaign_type_name(CAMP.m.type), res[CAMP.result]);
+    gfx_text_c(SCREEN_W / 2, 96, 24, col, buf);
+    float y = 140;
+    #define ROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(SCREEN_W / 2 - 260, y, 17, C_TEXT, buf); y += 30; } while (0)
+    if (CAMP.why[0]) { gfx_text_c(SCREEN_W / 2, y, 16, C_BAD, CAMP.why); y += 30; }
+    ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
+    if (CAMP.friendlies || CAMP.fr_lost) ROW("Friendlies you hit: %d", CAMP.fr_lost);
+    ROW("Gun rounds fired: %d", CAMP.rounds_used);
+    ROW("Bombs, rockets and missiles used: %d", CAMP.stores_used);
+    ROW("Score this sortie: %+d", CAMP.gained);
+    float nf = CAMP.front_km + CAMP.front_change;
+    if (CAMP.front_change > 0.05f) snprintf(buf, sizeof buf, "The front moved %.0f km away from base (now %.0f km)", CAMP.front_change, nf);
+    else if (CAMP.front_change < -0.05f) snprintf(buf, sizeof buf, "The Pact pushed the front %.0f km closer (now %.0f km)", -CAMP.front_change, nf);
+    else snprintf(buf, sizeof buf, "The front held at %.0f km", nf);
+    gfx_text(SCREEN_W / 2 - 260, y + 6, 17, CAMP.front_change >= 0 ? C_GOOD : C_BAD, buf);
+    #undef ROW
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 90, 15, C_DIM, "New missions are waiting in the briefing (pause menu, Missions).");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 62, 18, C_ACC, "X: continue");
+}
+
+static void debrief_input(const Input *in)
+{
+    if ((in->pressed & (BTN_CROSS | BTN_CIRCLE)) || in->tapped) {
+        campaign_finish();
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+        G.mode = M_FLY;
+    }
 }
 
 static void loadout_input(const Input *in)
@@ -1295,6 +1422,8 @@ void ui_draw_mode(void)
     case M_CRASH: crash_draw(); break;
     case M_CONFIRM_NEW: confirm_draw(); break;
     case M_LOADOUT: loadout_draw(); break;
+    case M_BRIEF: brief_draw(); break;
+    case M_DEBRIEF: debrief_draw(); break;
     default: break;
     }
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
@@ -1316,6 +1445,8 @@ void ui_input(const Input *in)
     case M_HELP: if (in->pressed & (BTN_CIRCLE | BTN_CROSS | BTN_START) || in->tapped) G.mode = help_from; break;
     case M_CRASH: if (in->pressed & BTN_CROSS || in->tapped) game_recover(); break;
     case M_LOADOUT: loadout_input(in); break;
+    case M_BRIEF: brief_input(in); break;
+    case M_DEBRIEF: debrief_input(in); break;
     case M_CONFIRM_NEW:
         if (in->pressed & BTN_CROSS) game_new();
         else if (in->pressed & BTN_CIRCLE) G.mode = M_TITLE;

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "game.h"
 #include "weapons.h"
+#include "campaign.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -122,6 +123,7 @@ void game_save(void)
     d.unlocked = G.unlocked; d.job = G.job; d.home_cell = G.home_cell;
     fwrite(&d, sizeof d, 1, f);
     fclose(f);
+    campaign_save();
     G.has_save = 1;
 }
 
@@ -168,6 +170,7 @@ int game_load(void)
     G.board_n = 0;
     reset_view();
     weapons_reset();
+    campaign_load();
     return 1;
 }
 
@@ -257,6 +260,7 @@ void game_new(void)
     world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
     weapons_reset();
+    campaign_new();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -426,8 +430,7 @@ void game_refuel(float to_frac)
 {
     Airport ap;
     if (!game_at_airport(&ap)) return;
-    const PlaneSpec *s = &PLANES[G.ac.type];
-    float want = s->fuel_max * to_frac - G.ac.fuel;
+    float want = ac_fuel_max(&G.ac) * to_frac - G.ac.fuel;
     if (want <= 0.5f) { toast(RGB(200, 230, 255), "Tanks already have that much."); return; }
     G.ac.fuel += want;
     G.ac.fuel_out = 0;
@@ -801,7 +804,7 @@ static void flight_events(void)
         toast(RGB(255, 100, 100), "Out of fuel! Both engines stopped. Glide back to the base.");
         G.tc_idx = 0;
     }
-    float frac = a->fuel / PLANES[a->type].fuel_max;
+    float frac = a->fuel / ac_fuel_max(a);
     if (frac < 0.1f && a->engine_on && !G.low_fuel_warned && !a->on_ground) {
         G.low_fuel_warned = 1;
         toast(RGB(255, 180, 90), "Low fuel: about %d km left", (int)ac_range_km(a));
@@ -1542,7 +1545,17 @@ void game_frame(const Input *in, float dt)
     }
     {
         int m = G.mode;
-        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH) weapons_update(dt * game_tc());
+        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH) {
+            weapons_update(dt * game_tc());
+            campaign_update(dt * game_tc());
+        }
+        /* back at base after a sortie (or given a new jet after losing one): the debrief */
+        if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {
+            campaign_debrief_begin();
+            for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;   /* the debrief says it all */
+            G.mode = M_DEBRIEF;
+            audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+        }
     }
     ladder_update(dt);
     view_update(in, dt);

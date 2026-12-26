@@ -1,0 +1,79 @@
+/* campaign.h - the dynamic campaign: a Cold War gone hot.
+ *
+ * The (made-up) Kessar Pact has crossed the border. A front line runs across the map some way from
+ * your base; each sortie you pick a mission from the briefing, load the jet, fly it and land back at
+ * base for the debrief. Good sorties push the front back, bad ones let it come closer, and the next
+ * missions are made from where the front is now. Kept in its own file (campaign.bin) next to the save. */
+#ifndef CAMPAIGN_H
+#define CAMPAIGN_H
+
+#include "platform.h"
+
+enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_TYPES };
+/* where the current sortie stands */
+enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED };
+
+#define CAMP_OFFERS 3
+#define CAMP_RADIO 3          /* radio lines kept on screen */
+
+typedef struct {
+    int type;                 /* MIS_* */
+    double x, z;              /* middle of the target area */
+    float axis;               /* toward the enemy here (radians, 0 = north) */
+    float road;               /* the convoy's road */
+    char grid[12];            /* "NK 12-07" */
+    int loadout;              /* the suggested loadout (LO_*) */
+    int threat;               /* 0 light .. 2 heavy */
+    int need;                 /* how many targets to destroy */
+} Mission;
+
+typedef struct {
+    /* ---- kept in campaign.bin ---- */
+    int day;                  /* day of the war (starts at 1) */
+    float axis;               /* from the base toward the enemy */
+    float front_km;           /* how far the front line is from the base */
+    int sorties, wins, losses;
+    int score;
+    int64_t base_cell;        /* the base you fly from */
+    Mission offer[CAMP_OFFERS];
+    /* ---- this sortie (not kept) ---- */
+    int state;                /* CS_* */
+    Mission m;
+    int airborne;             /* took off since the sortie started */
+    int enemies, friendlies;  /* how many were put down */
+    int fr_lost;              /* friendlies hit by you */
+    int rounds0, count0[8];   /* ammo when the sortie started */
+    int step;                 /* where the radio story is */
+    float step_t, quiet_t;
+    int last_enemies, last_friendlies;
+    char why[64];             /* why it failed */
+    struct { char who[24]; char text[120]; float t; } radio[CAMP_RADIO];
+    char prompt[80];          /* what to do next */
+    /* the debrief */
+    int result;               /* 0 failed, 1 partly done, 2 done */
+    float front_change;
+    int killed, gained, rounds_used, stores_used;
+} Campaign;
+
+extern Campaign CAMP;
+
+void campaign_new(void);       /* a new war (new game) */
+void campaign_load(void);      /* after a save is loaded (or a fresh one if there is none) */
+void campaign_save(void);
+void campaign_update(float dt);    /* every frame while flying */
+void campaign_hud(int cockpit);    /* the radio, the prompt and the marker on the HUD */
+int campaign_at_base(void);        /* parked at the campaign base (the briefing is open here) */
+const char *campaign_type_name(int type);
+/* the briefing lines for an offer (n lines into out, returns how many) */
+int campaign_brief(const Mission *m, char out[][96], int max);
+void campaign_pick(int i);         /* chose a mission: the loadout screen comes next */
+void campaign_start(void);         /* the loadout is done: fly */
+void campaign_abort(void);         /* give up this sortie (no debrief) */
+int campaign_want_debrief(void);   /* the sortie is over and the jet is parked at base */
+void campaign_debrief_begin(void); /* work out the results for the debrief screen */
+void campaign_finish(void);        /* after the debrief: move the front, new offers, save */
+/* the front line and the target on the world map */
+void campaign_map(void (*to_screen)(double x, double z, float *px, float *py));
+const char *campaign_dir_word(float ang);   /* "north-east" */
+
+#endif
