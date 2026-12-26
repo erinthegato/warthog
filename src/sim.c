@@ -33,7 +33,9 @@ static float wrap_pi(float a)
 float ac_mass(const Aircraft *a)
 {
     const PlaneSpec *s = &PLANES[a->type];
-    return s->mass_empty + a->fuel + a->payload;
+    float stores = 0;
+    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] < NUM_STORES) stores += A10_STORES[a->stores[i]].mass_kg;
+    return s->mass_empty + a->fuel + a->payload + stores;
 }
 
 static void update_angles(Aircraft *a)

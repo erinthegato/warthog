@@ -831,6 +831,8 @@ void model_glow(double x, double y, double z, float size, int r, int g, int b)
 }
 
 static void draw_ladder(const Xform *xf);
+static float g_gun_spin;
+void model_set_gun_spin(float a) { g_gun_spin = a; }
 
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time)
 {
@@ -846,8 +848,12 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
     if (!inside) {
         mesh_draw(&pm->fus, xf);
         mesh_draw(&pm->glass, xf);
-        if (pm->gun.nv) mesh_draw(&pm->gun, xf);
         Xform t;
+        if (pm->gun.nv) {
+            /* the barrels turn while the gun fires */
+            xf_local(&t, xf, pm->gun_hinge[0], pm->gun_hinge[1], pm->gun_hinge[2], 2, g_gun_spin);
+            mesh_draw(&pm->gun, &t);
+        }
         xf_local(&t, xf, pm->elev_hinge[0], pm->elev_hinge[1], pm->elev_hinge[2], 0, -a->elev * 0.35f);
         mesh_draw(&pm->elev, &t);
         xf_local(&t, xf, pm->rud_hinge[0], pm->rud_hinge[1], pm->rud_hinge[2], 1, a->rud * 0.4f);

@@ -14,6 +14,7 @@ enum {
     SND_ENGINE_EXT,     /* both engines heard from outside */
     SND_APU, SND_WIND, SND_RAIN,
     SND_CABIN, SND_AIRFIELD, SND_STALL,
+    SND_GUN,            /* the GAU-8 firing */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
@@ -23,6 +24,8 @@ enum {
     SND_FLAPS, SND_CANOPY, SND_ENG_START, SND_ENG_STOP, SND_AP_OFF,
     SND_CAUTION,        /* master caution tone */
     SND_V_STALL, SND_V_PULL_UP, SND_V_LOW_FUEL, SND_V_ENGINE_OUT,  /* cockpit warning voice */
+    SND_GUN_HIT,        /* 30 mm rounds landing */
+    SND_ROCKET, SND_MISSILE, SND_RELEASE, SND_EXPLODE,
     SND_COUNT
 };
 

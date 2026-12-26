@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stddef.h>
 #include "game.h"
+#include "weapons.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -166,6 +167,7 @@ int game_load(void)
     G.mode = M_FLY;
     G.board_n = 0;
     reset_view();
+    weapons_reset();
     return 1;
 }
 
@@ -242,6 +244,8 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
     G.ac.throttle = 0;
     G.ac.park_brake = 1;
     G.home_cell = ap->cell;
+    weapons_set_armed(0);
+    weapons_rearm();
     reset_view();
 }
 
@@ -252,6 +256,7 @@ void game_new(void)
     Airport ap;
     world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
+    weapons_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -685,6 +690,7 @@ static int hud_button(int b)
         return 1;
     case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; return 1;
     case HB_MENU: open_pause(); return 1;
+    case HB_ARM: weapons_set_armed(!weapons_armed()); return 1;
     }
     return 0;
 }
@@ -703,6 +709,8 @@ static void fly_input(const Input *in, float dt)
     /* touching: the buttons on the screen first, then the cockpit */
     if (in->tapped && hud_button(ui_hud_touch(in->tx, in->ty))) return;
     view_cockpit_input(in, dt);
+    /* armed in the air, X O triangle square fire the weapons instead (L+R together arms) */
+    unsigned used = weapons_input(in, dt);
 
     float pitch = dead(in->ly, 0.1f), roll = dead(in->lx, 0.1f);
     if (G.set.invert_pitch) pitch = -pitch;
@@ -714,8 +722,8 @@ static void fly_input(const Input *in, float dt)
     G.ctl.roll = roll;
 
     if (a->ap_on) {
-        if (in->pressed & BTN_R) pad_action(ACT_SPD, 1);
-        if (in->pressed & BTN_L) pad_action(ACT_SPD, -1);
+        if ((in->pressed & BTN_R) && !(used & BTN_R)) pad_action(ACT_SPD, 1);
+        if ((in->pressed & BTN_L) && !(used & BTN_L)) pad_action(ACT_SPD, -1);
         if (in->pressed & BTN_UP) pad_action(ACT_ALT, 1);
         if (in->pressed & BTN_DOWN) pad_action(ACT_ALT, -1);
         if (in->pressed & BTN_RIGHT) pad_action(ACT_HDG, 1);
@@ -731,17 +739,18 @@ static void fly_input(const Input *in, float dt)
         if (in->held & BTN_DOWN) a->throttle = fmaxf(0, a->throttle - dt * 0.5f);
         if (in->pressed & BTN_LEFT) pad_action(ACT_FLAPS, -1);
         if (in->pressed & BTN_RIGHT) pad_action(ACT_FLAPS, 1);
-        if (in->held & BTN_L) G.ctl.yaw = -1;
-        if (in->held & BTN_R) G.ctl.yaw = 1;
+        if ((in->held & BTN_L) && !(used & BTN_L)) G.ctl.yaw = -1;
+        if ((in->held & BTN_R) && !(used & BTN_R)) G.ctl.yaw = 1;
         if ((in->held & BTN_UP) && a->park_brake && a->on_ground && a->throttle > 0.3f) {
             a->park_brake = 0;
             toast(RGB(200, 230, 255), "Parking brake off");
         }
     }
-    G.ctl.brakes = (in->held & BTN_CROSS) != 0;
-    if (in->pressed & BTN_SQUARE) pad_action(ACT_CANOPY, 0);
-    if (in->pressed & BTN_CIRCLE) pad_action(ACT_GEAR, 0);
-    if (in->pressed & BTN_TRIANGLE) pad_action(ACT_AP, 0);
+    unsigned btn = in->pressed & ~used;
+    G.ctl.brakes = (in->held & BTN_CROSS & ~used) != 0;
+    if (btn & BTN_SQUARE) pad_action(ACT_CANOPY, 0);
+    if (btn & BTN_CIRCLE) pad_action(ACT_GEAR, 0);
+    if (btn & BTN_TRIANGLE) pad_action(ACT_AP, 0);
     (void)s;
 }
 
@@ -1425,6 +1434,11 @@ static void sounds_update(float dt)
         if ((m == M_WALK || m == M_CABIN) && step != prev_step && G.walk_phase > 0 && (m == M_CABIN || G.walk_jump <= 0))
             audio_play(SND_FOOTSTEP, m == M_CABIN ? 0.35f : 0.5f, (step & 1) ? 0.95f : 1.05f);
         prev_step = step;
+        /* the gun: a deep buzz while it fires */
+        if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY) {
+            want[SND_GUN] = view_in_cockpit() ? 0.9f : 1.0f;
+            pitch[SND_GUN] = 1.0f;
+        }
     } else {
         run = 0; thr = 0;
     }
@@ -1520,6 +1534,10 @@ void game_frame(const Input *in, float dt)
         ui_input(in);
         /* a menu opened in flight pauses the game */
         break;
+    }
+    {
+        int m = G.mode;
+        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH) weapons_update(dt * game_tc());
     }
     ladder_update(dt);
     view_update(in, dt);

@@ -57,7 +57,8 @@ typedef struct {
 enum {
     M_TITLE, M_FLY, M_WALK, M_CABIN, M_PAUSE, M_JOBS, M_FUEL, M_HANGAR,
     M_MAP, M_SETTINGS, M_HELP, M_CRASH, M_CONFIRM_NEW,
-    M_BOARD               /* getting into the A-10: the ladder, the climb, strapping in */
+    M_BOARD,              /* getting into the A-10: the ladder, the climb, strapping in */
+    M_LOADOUT             /* choosing what hangs on the hardpoints */
 };
 
 /* the steps of boarding (G.board_phase) */
@@ -195,6 +196,6 @@ void fmt_vs(char *buf, int n, float ms);
 void fmt_money(char *buf, int n, int money);
 int ui_hud_touch(float x, float y);   /* one of HB_* or 0 */
 int ui_in_title_menus(void);          /* the title screen or a menu opened from it */
-enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU };
+enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_ARM };
 
 #endif

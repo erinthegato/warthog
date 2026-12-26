@@ -42,6 +42,7 @@ add_executable(${PROJECT_NAME}
   src/ui.c
   src/audio.c
   src/a10_data.c
+  src/weapons.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
@@ -82,6 +83,12 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
   FILE snd/airfield.ogg snd/airfield.ogg
+  FILE snd/gun.ogg snd/gun.ogg
+  FILE snd/gun_hit.ogg snd/gun_hit.ogg
+  FILE snd/rocket.ogg snd/rocket.ogg
+  FILE snd/missile.ogg snd/missile.ogg
+  FILE snd/release.ogg snd/release.ogg
+  FILE snd/explosion.ogg snd/explosion.ogg
   FILE snd/apu.ogg snd/apu.ogg
   FILE snd/canopy.ogg snd/canopy.ogg
   FILE snd/click_button.ogg snd/click_button.ogg
