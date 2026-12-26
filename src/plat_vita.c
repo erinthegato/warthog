@@ -287,8 +287,10 @@ int main(void)
     par_init();
     r3d_opt.threads = plat_cores();
     plat_make_data_dir();
-    r3dg_init();   /* draw the 3D with the graphics chip if it can; otherwise the CPU does it as before */
-    game_init();
+    game_init();   /* loads the settings too */
+    /* draw the 3D with the graphics chip if it can; otherwise the CPU does it as before */
+    if (G.set.gpu) r3dg_init();
+    else r3dg_skip("graphics chip off in Settings");
     audio_start();
 
     unsigned prev = 0;

@@ -103,6 +103,7 @@ int r3d_project_model(float x, float y, float z, float *sx, float *sy, float *de
 
 /* which renderer draws the 3D: "CPU", or "GPU" on the Vita when the graphics chip is used */
 const char *r3d_mode(void);
+void r3d_gpu_retry(void);   /* the Settings switch was turned on: try the graphics chip again next start */
 
 /* stats from the last frame */
 extern int r3d_stat_tris, r3d_stat_drawn;

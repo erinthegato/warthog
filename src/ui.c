@@ -1077,7 +1077,7 @@ static void setting_change(int i, int d)
     case 16: s->sound_vol += d; if (s->sound_vol < 0) s->sound_vol = 0; if (s->sound_vol > 10) s->sound_vol = 10; break;
     case 17: s->music_vol += d; if (s->music_vol < 0) s->music_vol = 0; if (s->music_vol > 10) s->music_vol = 10; break;
     case 18: CYC(s->assist, 2); break;
-    case 19: CYC(s->gpu, 2); break;
+    case 19: CYC(s->gpu, 2); if (s->gpu) r3d_gpu_retry(); break;
     }
     #undef CYC
     audio_volumes(s->sound_vol / 10.0f, s->music_vol / 10.0f);
