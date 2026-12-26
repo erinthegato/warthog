@@ -9,9 +9,8 @@ jobs:
     steps:
       - run: |
           L=$VITASDK/arm-vita-eabi/lib
-          ls $L | grep -i "shacc\|shark"
-          mkdir /tmp/s && cd /tmp/s && arm-vita-eabi-ar x $L/libvitashark.a
-          arm-vita-eabi-objdump -dr --no-show-raw-insn vitashark.o | awk '/<shark_init>:|<shark_init_simple>:|<shark_compile_shader_extended>:|<shark_end>:|<shark_set_allocators>:/{p=1} /^$/{p=0} p'
-          arm-vita-eabi-nm vitashark.o | grep " U "
-          for f in $L/libSceShaccCgExt*.a $L/libtaihen_stub_weak.a; do echo "== $f"; arm-vita-eabi-nm $f | head -40; done
-          echo "== heap"; grep -rn "_newlib_heap_size_user" $VITASDK/arm-vita-eabi/include | head; arm-vita-eabi-nm $L/libc.a 2>/dev/null | grep -i "_newlib_heap" | head
+          mkdir /tmp/e && cd /tmp/e && arm-vita-eabi-ar x $L/libSceShaccCgExt.a
+          arm-vita-eabi-nm shacccg_ext.c.obj | grep -v " r \| t \.\| b \.\| d \."
+          arm-vita-eabi-objdump -dr --no-show-raw-insn shacccg_ext.c.obj | awk '/<sceShaccCgExtEnableExtensions>:/{p=1} /^$/{p=0} p' | head -150
+          arm-vita-eabi-strings -a shacccg_ext.c.obj | head -60
+          mkdir /tmp/c && cd /tmp/c && arm-vita-eabi-ar t $L/libc.a | grep -i "sbrk\|vita\|init" ; for m in $(arm-vita-eabi-ar t $L/libc.a | grep -i "sbrk"); do arm-vita-eabi-ar x $L/libc.a $m; arm-vita-eabi-objdump -dr --no-show-raw-insn $m | head -150; done
