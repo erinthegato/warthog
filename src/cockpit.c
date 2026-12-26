@@ -649,24 +649,29 @@ static void build(Cockpit *ck, int type)
         /* the canopy bow behind the seat */
         float p[4][3] = {{-cw, ysill, E[2] - 0.45f}, {-0.26f, E[1] + 0.3f, E[2] - 0.45f}, {0.26f, E[1] + 0.3f, E[2] - 0.45f}, {cw, ysill, E[2] - 0.45f}};
         for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
-        /* HUD: a box on the glareshield, two side plates and a top bar holding the glass */
-        float h0[3], h1[3], t0[3], t1[3];
-        fpt(ck, FR_PANEL, -0.11f, 0.18f, -0.09f, h0);
-        fpt(ck, FR_PANEL, 0.11f, 0.18f, -0.09f, h1);
-        t0[0] = h0[0]; t0[1] = E[1] - 0.05f; t0[2] = h0[2] - 0.03f;
-        t1[0] = h1[0]; t1[1] = t0[1]; t1[2] = t0[2];
-        beam(ck, h0, t0, 0.011f, RGB(24, 25, 26));
-        beam(ck, h1, t1, 0.011f, RGB(24, 25, 26));
-        beam(ck, t0, t1, 0.008f, RGB(24, 25, 26));
+        /* HUD: a frame of two side posts and a top bar standing on the glareshield, big enough to go
+         * all the way round the HUD picture (24 degrees wide with its numbers at the sides, 7 degrees
+         * above the gun line to 15 below), and a box at its foot */
         float hb[3];
-        fpt(ck, FR_PANEL, 0, 0.18f, -0.08f, hb);
-        fbox(ck, FR_PLANE, 0, hb[1], hb[2], 0.115f, 0.012f, 0.035f, RGB(26, 27, 28));
+        fpt(ck, FR_PANEL, 0, 0.18f, -0.09f, hb);
+        float zd = hb[2] - E[2];                       /* how far in front of the eye the frame stands */
+        float hx = zd * 0.374f;                        /* tan 20.5 degrees: past the speed and height numbers */
+        float h0[3], h1[3], t0[3], t1[3];
+        fpt(ck, FR_PANEL, -hx, 0.18f, -0.09f, h0);
+        fpt(ck, FR_PANEL, hx, 0.18f, -0.09f, h1);
+        t0[0] = h0[0]; t0[2] = h0[2] - 0.035f;
+        t0[1] = E[1] + (t0[2] - E[2]) * 0.141f;        /* tan 8 degrees: just above the heading tape */
+        t1[0] = h1[0]; t1[1] = t0[1]; t1[2] = t0[2];
+        beam(ck, h0, t0, 0.012f, RGB(24, 25, 26));
+        beam(ck, h1, t1, 0.012f, RGB(24, 25, 26));
+        beam(ck, t0, t1, 0.01f, RGB(24, 25, 26));
+        fbox(ck, FR_PLANE, 0, hb[1], hb[2] + 0.01f, hx + 0.015f, 0.012f, 0.035f, RGB(26, 27, 28));
         /* the keypad block in front of the HUD, and a small standby gauge on each side */
         fbox(ck, FR_PANEL, 0, 0.19f, -0.09f, 0.08f, 0.02f, 0.025f, RGB(26, 27, 28));
         face_at(ck, FR_PANEL, I_UFC, 0, 0.19f, -0.115f, 0.15f, 0.036f);
         for (int side = -1; side <= 1; side += 2) {
-            fbox(ck, FR_PANEL, side * 0.17f, 0.2f, -0.09f, 0.026f, 0.026f, 0.015f, RGB(26, 27, 28));
-            face_at(ck, FR_PANEL, I_STBY, side * 0.17f, 0.2f, -0.105f, 0.042f, 0.042f);
+            fbox(ck, FR_PANEL, side * 0.21f, 0.2f, -0.09f, 0.026f, 0.026f, 0.015f, RGB(26, 27, 28));
+            face_at(ck, FR_PANEL, I_STBY, side * 0.21f, 0.2f, -0.105f, 0.042f, 0.042f);
         }
         /* behind the seat: the seat's back and head box, a wall, and the top of the plane going
          * back behind the canopy, so looking over a shoulder shows the jet, not a hole */
