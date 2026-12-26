@@ -10,9 +10,12 @@
 
 #define PI_F 3.14159265f
 
-enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_ENG, I_GEARP, I_RPLATE, I_START, I_LCON, I_TAD, I_FUEL, I_COUNT };
+enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_ENG, I_GEARP, I_RPLATE, I_START, I_LCON, I_TAD, I_FUEL,
+       I_EGAUGE, I_UFC, I_CDU, I_SWP, I_STBY, I_COUNT };
+/* these never change, so they are drawn once */
+#define I_FIRST_STATIC I_UFC
 enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL };
-enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD };
+enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_COUNT };
 
 typedef struct {
     int kind, action, frame;
@@ -30,7 +33,7 @@ typedef struct {
     Mesh inst[I_COUNT];      /* faces of the instruments */
     Ctl ctl[40];
     int nctl;
-    Xform fr[4];             /* frames in plane space */
+    Xform fr[FR_COUNT];      /* frames in plane space */
     float eye[3];
     float stick[3];          /* where the stick's foot is */
 } Cockpit;
@@ -287,13 +290,13 @@ static void draw_rplate(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
     cv_clear(t, C(44, 46, 48));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), dim = C(150, 150, 150);
-    cv_text_c(t, 22, 3, 1, w, "AUTO");
-    cv_text_c(t, 22, 12, 1, w, "START");
-    cv_text_c(t, 22, 54, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
+    cv_text_c(t, 18, 3, 1, w, "AUTO");
+    cv_text_c(t, 18, 12, 1, w, "START");
+    cv_text_c(t, 18, 54, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
     cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
-    cv_text_c(t, 106, 3, 1, w, "AUTO");
-    cv_text_c(t, 106, 12, 1, w, "PILOT");
-    cv_text_c(t, 106, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
+    cv_text_c(t, 110, 3, 1, w, "AUTO");
+    cv_text_c(t, 110, 12, 1, w, "PILOT");
+    cv_text_c(t, 110, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
 }
 
 /* the engine start strip under the instruments: six labelled slots */
@@ -340,6 +343,85 @@ static void draw_lcon(R3DTex *t, const Aircraft *a)
     }
 }
 
+
+/* a tiny round gauge with a needle, for the engine block */
+static void mini_dial(R3DTex *t, float cx, float cy, float r, float v, px16 nc)
+{
+    cv_circle(t, cx, cy, r, C(12, 12, 14));
+    cv_ring(t, cx, cy, r, 1, C(80, 80, 86));
+    float a = -2.4f + 4.8f * clampf(v, 0, 1);
+    cv_line(t, cx, cy, cx + sinf(a) * (r - 2), cy - cosf(a) * (r - 2), 1, nc);
+}
+
+/* engine gauges right of the heading dial (128 x 64): four across, three down, left and right
+ * engine side by side (temperature and fan, core and fuel flow, oil and hydraulics) */
+static void draw_egauge(R3DTex *t, const Aircraft *a)
+{
+    cv_clear(t, C(44, 46, 48));
+    for (int row = 0; row < 3; row++)
+        for (int col = 0; col < 4; col++) {
+            int e = col & 1;
+            float n = clampf(a->eng_n[e], 0, 1);
+            float v = row == 0 ? (col < 2 ? n * 0.8f : n) : row == 1 ? (col < 2 ? n : n * 0.7f) : (n > 0.3f ? 0.6f : n * 2);
+            px16 nc = a->eng_state[e] == SYS_RUN ? C(250, 250, 250) : a->eng_state[e] == SYS_STARTING ? C(250, 175, 40) : C(150, 150, 150);
+            mini_dial(t, 16 + col * 32, 11 + row * 21, 9.5f, v, nc);
+        }
+}
+
+/* the keypad under the HUD (64 x 32): rows of small keys */
+static void draw_ufc(R3DTex *t)
+{
+    cv_clear(t, C(30, 31, 33));
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 8; k++) cv_rect(t, 3 + k * 7 + (r == 1 ? 0 : 0), 4 + r * 9, 5, 6, C(78, 80, 84));
+    cv_rect(t, 3, 1, 58, 2, C(20, 60, 30));
+}
+
+/* the keypad and screen on the centre pedestal (64 x 64) */
+static void draw_cdu(R3DTex *t)
+{
+    cv_clear(t, C(36, 38, 40));
+    cv_rect(t, 6, 3, 52, 18, C(4, 8, 6));
+    for (int k = 0; k < 4; k++) cv_rect(t, 9, 5 + k * 4, 30 - k * 5, 1, C(70, 235, 100));
+    for (int r = 0; r < 5; r++)
+        for (int k = 0; k < 6; k++) cv_rect(t, 4 + k * 10, 25 + r * 8, 7, 5, C(80, 82, 86));
+}
+
+/* switch panels for the long side consoles (64 x 128): panels split by lines, each with a few
+ * switches, knobs and a lamp */
+static void draw_swp(R3DTex *t)
+{
+    cv_clear(t, C(42, 44, 46));
+    px16 line = C(70, 74, 78), sw = C(180, 180, 186), knob = C(20, 20, 22), lab = C(200, 200, 205);
+    for (int p = 0; p < 4; p++) {
+        int y = p * 32;
+        cv_rect(t, 0, y, 64, 1, line);
+        cv_rect(t, 6, y + 4, 22, 2, lab);
+        if (p & 1) {
+            for (int k = 0; k < 3; k++) cv_circle(t, 12 + k * 20, y + 19, 5, knob);
+        } else {
+            for (int k = 0; k < 4; k++) cv_rect(t, 8 + k * 14, y + 13, 3, 10, sw);
+            cv_circle(t, 54, y + 6, 2, p ? C(250, 175, 40) : C(70, 235, 100));
+        }
+    }
+}
+
+/* the small standby gauges beside the HUD (32 x 32) */
+static void draw_stby(R3DTex *t)
+{
+    cv_clear(t, C(30, 31, 33));
+    cv_circle(t, 15.5f, 15.5f, 13, C(12, 12, 14));
+    cv_ring(t, 15.5f, 15.5f, 13, 1, C(90, 90, 96));
+    cv_line(t, 15.5f, 15.5f, 15.5f, 5, 1, C(240, 240, 240));
+}
+
+static void draw_static(void)
+{
+    draw_ufc(g_tex[I_UFC]);
+    draw_cdu(g_tex[I_CDU]);
+    draw_swp(g_tex[I_SWP]);
+    draw_stby(g_tex[I_STBY]);
+}
 
 static void glow_all(Mesh *m)
 {
@@ -399,8 +481,10 @@ static void build_parts(void)
     mesh_box(&m_stick, 0, 0.3f, 0.034f, 0.006f, 0.012f, 0.006f, RGB(60, 60, 64));  /* trigger */
     Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
-    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {8, 5}, {6, 7}, {6, 6}, {6, 6}};
+    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {8, 5}, {6, 7}, {6, 6}, {6, 6},
+                             {7, 6}, {6, 5}, {6, 6}, {6, 7}, {5, 5}};
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new(sizes[i][0], sizes[i][1]);
+    draw_static();
     g_parts_built = 1;
 }
 
@@ -449,14 +533,15 @@ static void beam(Cockpit *ck, const float *a, const float *b, float h, u32 col)
     mesh_slab(&ck->fixed, p, d, col);
 }
 
-/* an instrument face: a square (w x h) on a frame at (cx, cy), facing the pilot */
-static void face(Cockpit *ck, int fr, int inst, float cx, float cy, float w, float h)
+/* an instrument face: a square (w x h) on a frame at (cx, cy), facing the pilot, cz in front of
+ * the frame's plane (negative is toward the pilot) */
+static void face_at(Cockpit *ck, int fr, int inst, float cx, float cy, float cz, float w, float h)
 {
     const Xform *f = &ck->fr[fr];
     float lp[4][2] = {{cx - w / 2, cy - h / 2}, {cx + w / 2, cy - h / 2}, {cx + w / 2, cy + h / 2}, {cx - w / 2, cy + h / 2}};
     float p[4][3];
     for (int k = 0; k < 4; k++) {
-        float lz = -0.002f;
+        float lz = cz - 0.002f;
         p[k][0] = (float)f->x + f->rot[0] * lp[k][0] + f->rot[3] * lp[k][1] + f->rot[6] * lz;
         p[k][1] = (float)f->y + f->rot[1] * lp[k][0] + f->rot[4] * lp[k][1] + f->rot[7] * lz;
         p[k][2] = (float)f->z + f->rot[2] * lp[k][0] + f->rot[5] * lp[k][1] + f->rot[8] * lz;
@@ -470,6 +555,11 @@ static void face(Cockpit *ck, int fr, int inst, float cx, float cy, float w, flo
     float in[3] = {mid[0] + (behind[0] - (float)f->x), mid[1] + (behind[1] - (float)f->y), mid[2] + (behind[2] - (float)f->z)};
     mesh_quad(m, p[0], p[1], p[2], p[3], in, uv, RGB(128, 128, 128));
     mesh_glow_last(m, 4);
+}
+
+static void face(Cockpit *ck, int fr, int inst, float cx, float cy, float w, float h)
+{
+    face_at(ck, fr, inst, cx, cy, 0, w, h);
 }
 
 static void add_ctl(Cockpit *ck, int kind, int action, int fr, float x, float y, float z, int index)
@@ -514,6 +604,8 @@ static void build(Cockpit *ck, int type)
     ck->fr[FR_PANEL] = frame_tilt(0, E[1] - 0.32f, E[2] + 0.52f, 0.12f);
     ck->fr[FR_PEDESTAL] = frame_tilt(-0.33f, ccy, ccz, -0.12f);
     ck->fr[FR_OVERHEAD] = frame_tilt(-0.33f, ccy, ccz, -0.12f + PI_F * 0.5f);
+    ck->fr[FR_RPED] = frame_tilt(0.33f, ccy, ccz, -0.12f);
+    ck->fr[FR_ROVER] = frame_tilt(0.33f, ccy, ccz, -0.12f + PI_F * 0.5f);
     u32 panel = RGB(44, 46, 48), frame = RGB(40, 42, 44), dark = RGB(18, 19, 20), wall = RGB(70, 76, 78);
 
     /* panel, glareshield (deep and black, like the real one), and below the panel so no gap shows */
@@ -537,8 +629,12 @@ static void build(Cockpit *ck, int type)
         beam(ck, a, b, 0.04f, frame);
     }
     fbox(ck, FR_PLANE, 0, yfl, (zb + zf) / 2, cw, 0.02f, (zf - zb) / 2, RGB(40, 42, 44));
-    fbox(ck, FR_PEDESTAL, 0, -0.12f, 0, 0.09f, 0.12f, 0.22f, RGB(50, 54, 56));
-    fbox(ck, FR_PLANE, 0.33f, ccy - 0.12f, ccz, 0.09f, 0.12f, 0.22f, RGB(50, 54, 56));
+    /* long side consoles, from beside the panel back past the seat */
+    fbox(ck, FR_PEDESTAL, 0, -0.12f, -0.2f, 0.09f, 0.12f, 0.42f, RGB(50, 54, 56));
+    fbox(ck, FR_RPED, 0, -0.12f, -0.2f, 0.09f, 0.12f, 0.42f, RGB(50, 54, 56));
+    /* centre pedestal under the panel, between the knees, with its keypad */
+    fbox(ck, FR_PANEL, 0, -0.33f, -0.04f, 0.075f, 0.13f, 0.04f, RGB(38, 40, 42));
+    face_at(ck, FR_PANEL, I_CDU, 0, -0.31f, -0.08f, 0.13f, 0.13f);
     {
         /* windscreen frame: thick posts from the glareshield corners to a top bow */
         float a[3], b[3], c[3], d[3];
@@ -564,6 +660,23 @@ static void build(Cockpit *ck, int type)
         float hb[3];
         fpt(ck, FR_PANEL, 0, 0.18f, -0.08f, hb);
         fbox(ck, FR_PLANE, 0, hb[1], hb[2], 0.115f, 0.012f, 0.035f, RGB(26, 27, 28));
+        /* the keypad block in front of the HUD, and a small standby gauge on each side */
+        fbox(ck, FR_PANEL, 0, 0.19f, -0.09f, 0.08f, 0.02f, 0.025f, RGB(26, 27, 28));
+        face_at(ck, FR_PANEL, I_UFC, 0, 0.19f, -0.115f, 0.15f, 0.036f);
+        for (int side = -1; side <= 1; side += 2) {
+            fbox(ck, FR_PANEL, side * 0.17f, 0.2f, -0.09f, 0.026f, 0.026f, 0.015f, RGB(26, 27, 28));
+            face_at(ck, FR_PANEL, I_STBY, side * 0.17f, 0.2f, -0.105f, 0.042f, 0.042f);
+        }
+        /* behind the seat: the seat's back and head box, a wall, and the top of the plane going
+         * back behind the canopy, so looking over a shoulder shows the jet, not a hole */
+        u32 skin = RGB(128, 130, 136);
+        fbox(ck, FR_PLANE, E[0], E[1] - 0.52f, E[2] - 0.27f, 0.19f, 0.3f, 0.05f, RGB(60, 62, 58));
+        fbox(ck, FR_PLANE, E[0], E[1] - 0.02f, E[2] - 0.3f, 0.1f, 0.1f, 0.05f, RGB(66, 68, 64));
+        fbox(ck, FR_PLANE, E[0], E[1] - 0.16f, E[2] - 0.29f, 0.04f, 0.05f, 0.03f, RGB(50, 52, 48));
+        float yt = ysill + 0.06f;
+        fbox(ck, FR_PLANE, 0, (yfl + yt) / 2, E[2] - 0.62f, cw + 0.03f, (yt - yfl) / 2, 0.03f, RGB(56, 60, 62));
+        fbox(ck, FR_PLANE, 0, (yfl + yt) / 2, E[2] - 1.65f, cw + 0.03f, (yt - yfl) / 2, 1.0f, skin);
+        fbox(ck, FR_PLANE, 0, yt + 0.03f, E[2] - 1.5f, 0.26f, 0.03f, 0.85f, skin);
     }
     for (int side = -1; side <= 1; side += 2) {
         /* the ejection seat's sides with their yellow and black handles, where the strapping-in
@@ -576,8 +689,8 @@ static void build(Cockpit *ck, int type)
     }
 
     /* the two square displays: engines on the left, a map on the right */
-    face(ck, FR_PANEL, I_ENG, -0.225f, 0.055f, 0.15f, 0.15f);
-    face(ck, FR_PANEL, I_TAD, 0.225f, 0.055f, 0.15f, 0.15f);
+    face(ck, FR_PANEL, I_TAD, -0.225f, 0.055f, 0.15f, 0.15f);
+    face(ck, FR_PANEL, I_ENG, 0.225f, 0.055f, 0.15f, 0.15f);
     /* round flight instruments between them: attitude over heading in the middle,
      * airspeed and fuel on the left, altitude and climb on the right */
     face(ck, FR_PANEL, I_ATT, 0.0f, 0.078f, 0.105f, 0.105f);
@@ -590,10 +703,11 @@ static void build(Cockpit *ck, int type)
     face(ck, FR_PANEL, I_GEARP, -0.2525f, -0.065f, 0.205f, 0.075f);
     add_ctl(ck, K_GEAR, ACT_GEAR, FR_PANEL, -0.32f, -0.079f, 0, 0);
     add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, -0.185f, -0.074f, 0, 0);
-    /* under the right display: auto start and autopilot */
-    face(ck, FR_PANEL, I_RPLATE, 0.2525f, -0.065f, 0.205f, 0.075f);
-    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_PANEL, 0.185f, -0.072f, 0, 0);
-    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.32f, -0.072f, 0, 0);
+    /* right of the heading dial: the engine gauges, then auto start and autopilot */
+    face(ck, FR_PANEL, I_EGAUGE, 0.1225f, -0.067f, 0.125f, 0.074f);
+    face(ck, FR_PANEL, I_RPLATE, 0.275f, -0.065f, 0.17f, 0.075f);
+    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_PANEL, 0.21f, -0.072f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.345f, -0.072f, 0, 0);
     /* the start strip */
     face(ck, FR_PANEL, I_START, 0, -0.148f, 0.66f, 0.083f);
     {
@@ -603,6 +717,10 @@ static void build(Cockpit *ck, int type)
     }
     /* left console: labels on top, two throttles, the flap lever, two cutoff switches */
     face(ck, FR_OVERHEAD, I_LCON, 0, 0, 0.12f, 0.24f);
+    face(ck, FR_OVERHEAD, I_SWP, 0, -0.41f, 0.13f, 0.4f);
+    /* right console: switch panels all along */
+    face(ck, FR_ROVER, I_SWP, 0, 0.0f, 0.13f, 0.24f);
+    face(ck, FR_ROVER, I_SWP, 0, -0.41f, 0.13f, 0.4f);
     for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.024f : -0.024f, 0, 0.02f, e);
     add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.06f, 0, 0.085f, 100);
     add_ctl(ck, K_SWITCH, ACT_CUT_L, FR_OVERHEAD, -0.03f, -0.07f, 0, 0);
@@ -685,6 +803,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     draw_lcon(g_tex[I_LCON], a);
     draw_tad(g_tex[I_TAD], a, in, dt);
     draw_fuel(g_tex[I_FUEL], a);
+    draw_egauge(g_tex[I_EGAUGE], a);
 
     float light = 0.3f + 0.7f * in->daylight;
     float inst_light = fmaxf(light, 0.85f);
