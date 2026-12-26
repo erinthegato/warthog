@@ -10,7 +10,7 @@
 
 #define PI_F 3.14159265f
 
-enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_ENG, I_GEARP, I_RPLATE, I_START, I_LCON, I_COUNT };
+enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_ENG, I_GEARP, I_RPLATE, I_START, I_LCON, I_TAD, I_FUEL, I_COUNT };
 enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL };
 enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD };
 
@@ -52,9 +52,10 @@ static void tick(R3DTex *t, float cx, float cy, float r0, float r1, float a, flo
 static void dial(R3DTex *t)
 {
     float c = t->w * 0.5f;
-    cv_clear(t, C(52, 52, 58));
-    cv_circle(t, c - 0.5f, c - 0.5f, c - 1, C(18, 18, 20));
-    cv_ring(t, c - 0.5f, c - 0.5f, c - 1, 2, C(90, 90, 96));
+    cv_clear(t, C(44, 46, 48));
+    cv_circle(t, c - 0.5f, c - 0.5f, c - 1, C(12, 12, 14));
+    cv_ring(t, c - 0.5f, c - 0.5f, c - 1, 3, C(28, 28, 30));
+    cv_ring(t, c - 0.5f, c - 0.5f, c - 3.5f, 1, C(80, 80, 86));
 }
 
 static void needle(R3DTex *t, float a, float len, float w, px16 col)
@@ -165,63 +166,134 @@ static void draw_vsi(R3DTex *t, float fpm)
 
 static const char *flap_name(int f) { return f <= 0 ? "UP" : f == 1 ? "MVR" : "DN"; }
 
-/* engine display: two core speed bars (L and R), the APU and fuel */
+/* a square display (MFD): a dark bezel with five buttons down each side and along the
+ * top and bottom, and a black screen inside (5..58) */
+static void mfd_bezel(R3DTex *t)
+{
+    cv_clear(t, C(30, 31, 33));
+    for (int k = 0; k < 5; k++) {
+        int p = 12 + k * 9;
+        cv_rect(t, 1, p, 3, 4, C(86, 88, 92));
+        cv_rect(t, 60, p, 3, 4, C(86, 88, 92));
+        cv_rect(t, p, 1, 4, 3, C(86, 88, 92));
+        cv_rect(t, p, 60, 4, 3, C(86, 88, 92));
+    }
+    cv_rect(t, 5, 5, 54, 54, C(4, 8, 6));
+}
+
+/* left display: two core speed bars (L and R), the APU and fuel */
 static void draw_eng(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(8, 10, 12));
-    px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(120, 120, 126);
-    cv_text_c(t, 32, 1, 1, w, "ENGINES");
+    mfd_bezel(t);
+    px16 w = C(200, 230, 210), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(90, 110, 96);
+    cv_text_c(t, 32, 7, 1, g, "ENG");
     char b[16];
     for (int e = 0; e < 2; e++) {
-        int x = e ? 50 : 3;
-        int h = (int)(clampf(a->eng_n[e], 0, 1) * 32 + 0.5f);
-        cv_rect(t, x, 11, 11, 32, C(36, 38, 44));
+        int x = e ? 48 : 8;
+        int h = (int)(clampf(a->eng_n[e], 0, 1) * 30 + 0.5f);
+        cv_rect(t, x, 16, 8, 30, C(20, 32, 24));
         px16 c = a->eng_state[e] == SYS_RUN ? g : a->eng_state[e] == SYS_STARTING ? am : dim;
-        if (h > 0) cv_rect(t, x, 43 - h, 11, h, c);
+        if (h > 0) cv_rect(t, x, 46 - h, 8, h, c);
         snprintf(b, sizeof b, "%d", (int)(a->eng_n[e] * 100 + 0.5f));
-        if (e) cv_text(t, 63 - cv_text_w(1, b), 47, 1, c, b);
-        else cv_text(t, 1, 47, 1, c, b);
+        cv_text_c(t, x + 4, 49, 1, c, b);
     }
     px16 ac = a->apu_state == SYS_RUN ? g : a->apu_state == SYS_STARTING ? am : dim;
-    cv_text_c(t, 32, 12, 1, ac, "APU");
+    cv_text_c(t, 32, 16, 1, ac, "APU");
     snprintf(b, sizeof b, "%d", (int)(a->apu_rpm * 100 + 0.5f));
-    cv_text_c(t, 32, 21, 1, ac, b);
-    cv_text_c(t, 32, 33, 1, dim, "FUEL");
-    snprintf(b, sizeof b, "%d", (int)a->fuel);
-    cv_text_c(t, 32, 42, 1, a->fuel_out ? C(250, 70, 50) : w, b);
-    snprintf(b, sizeof b, "FLAP %s", flap_name(a->flaps));
-    cv_text_c(t, 32, 56, 1, w, b);
+    cv_text_c(t, 32, 25, 1, ac, b);
+    snprintf(b, sizeof b, "F%s", flap_name(a->flaps));
+    cv_text_c(t, 32, 37, 1, w, b);
 }
 
-/* left plate: three gear lights over the gear handle, and the parking brake */
+/* right display: a simple map, heading up, with the airfield (or the job's airport) on it */
+static Airport g_tad_ap;
+static int g_tad_ok;
+static float g_tad_t;
+
+static void draw_tad(R3DTex *t, const Aircraft *a, const CockpitInfo *in, float dt)
+{
+    mfd_bezel(t);
+    px16 g = C(70, 235, 100), dim = C(30, 80, 44), cy = C(80, 220, 235), w = C(210, 230, 215);
+    float c = 31.5f, r = 22;
+    cv_ring(t, c, c + 2, r, 1, dim);
+    cv_ring(t, c, c + 2, r * 0.5f, 1, dim);
+    /* north mark on the ring, turned by the heading */
+    tick(t, c, c + 2, r - 3, r + 2, -a->heading, 2, g);
+    /* where to: the job's airport if there is one, else the nearest field (looked up now and then) */
+    double tx = 0, tz = 0, rhdg = 0;
+    int have = 0;
+    char code[6] = "";
+    g_tad_t -= dt;
+    if (in->has_dest) { tx = in->dest_x; tz = in->dest_z; have = 1; snprintf(code, sizeof code, "%s", in->dest_code); rhdg = -1; }
+    else {
+        if (g_tad_t <= 0) { g_tad_ok = airport_nearest(a->x, a->z, 2, &g_tad_ap); g_tad_t = 1.0f; }
+        if (g_tad_ok) { tx = g_tad_ap.x; tz = g_tad_ap.z; rhdg = g_tad_ap.hdg; have = 1; snprintf(code, sizeof code, "%s", g_tad_ap.code); }
+    }
+    if (have) {
+        double dx = tx - a->x, dz = tz - a->z, dist = sqrt(dx * dx + dz * dz);
+        float brg = (float)atan2(dx, dz) - a->heading;
+        float rr = (float)(dist / 20000.0) * r;     /* the outer ring is 20 km */
+        if (rr > r) rr = r;
+        float px = c + sinf(brg) * rr, py = c + 2 - cosf(brg) * rr;
+        if (rhdg >= 0) {
+            float ra = (float)rhdg - a->heading;
+            cv_line(t, px - sinf(ra) * 4, py + cosf(ra) * 4, px + sinf(ra) * 4, py - cosf(ra) * 4, 2, cy);
+        } else cv_circle(t, px, py, 2.5f, cy);
+        cv_text(t, 7, 50, 1, cy, code);
+        char b[12];
+        snprintf(b, sizeof b, "%d", (int)(dist / (in->metric ? 1000.0 : 1852.0) + 0.5));
+        cv_text(t, 57 - cv_text_w(1, b), 50, 1, w, b);
+    }
+    /* our plane in the middle, pointing up */
+    cv_line(t, c, c - 2, c, c + 6, 2, w);
+    cv_line(t, c - 4, c + 1, c + 4, c + 1, 1, w);
+    char h[6];
+    snprintf(h, sizeof h, "%03d", ((int)(wrap2pi(a->heading) * 57.2958f + 0.5f)) % 360);
+    cv_text_c(t, 32, 7, 1, g, h);
+}
+
+/* small fuel gauge, needle from empty to full */
+static void draw_fuel(R3DTex *t, const Aircraft *a)
+{
+    dial(t);
+    float fmax = PLANES[a->type].fuel_max > 0 ? PLANES[a->type].fuel_max : 5000;
+    for (int k = 0; k <= 4; k++) tick(t, 31.5f, 31.5f, 22, 29, -2.2f + 4.4f * k / 4, 2, C(230, 230, 230));
+    needle(t, -2.2f + 4.4f * clampf(a->fuel / fmax, 0, 1), 24, 2, a->fuel_out ? C(250, 70, 50) : C(250, 250, 250));
+    cv_text_c(t, 32, 42, 1, C(180, 180, 180), "FUEL");
+}
+
+/* left plate under the left display (128 x 64): three gear lights over the gear handle,
+ * and the parking brake on the right */
 static void draw_gearp(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(40, 43, 46));
+    cv_clear(t, C(44, 46, 48));
     px16 w = C(225, 225, 225);
-    cv_text_c(t, 32, 3, 1, w, "GEAR");
+    cv_text_c(t, 22, 3, 1, w, "GEAR");
     px16 lc = a->gear > 0.99f ? C(60, 240, 90) : a->gear < 0.01f ? C(30, 34, 30) : C(240, 60, 40);
-    float lp[3][2] = {{32, 19}, {18, 31}, {46, 31}};
+    float lp[3][2] = {{22, 16}, {13, 25}, {31, 25}};
     for (int i = 0; i < 3; i++) {
-        cv_circle(t, lp[i][0], lp[i][1], 5.5f, C(14, 14, 14));
-        cv_circle(t, lp[i][0], lp[i][1], 4, lc);
+        cv_circle(t, lp[i][0], lp[i][1], 4.5f, C(14, 14, 14));
+        cv_circle(t, lp[i][0], lp[i][1], 3.2f, lc);
     }
-    cv_text_c(t, 32, 76, 1, C(170, 170, 170), a->gear_down ? "DOWN" : "UP");
-    cv_text_c(t, 32, 88, 1, w, "PARK");
-    cv_text_c(t, 32, 97, 1, w, "BRAKE");
-    if (a->park_brake) cv_text_c(t, 32, 120, 1, C(250, 80, 60), "SET");
+    cv_text(t, 40, 41, 1, C(170, 170, 170), a->gear_down ? "DN" : "UP");
+    cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
+    cv_text_c(t, 106, 3, 1, w, "PARK");
+    cv_text_c(t, 106, 12, 1, w, "BRAKE");
+    if (a->park_brake) cv_text_c(t, 106, 54, 1, C(250, 80, 60), "SET");
 }
 
-/* right plate: the auto start and autopilot buttons */
+/* right plate under the right display (128 x 64): the auto start and autopilot buttons */
 static void draw_rplate(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
-    cv_clear(t, C(40, 43, 46));
+    cv_clear(t, C(44, 46, 48));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), dim = C(150, 150, 150);
-    cv_text_c(t, 32, 4, 1, w, "AUTO");
-    cv_text_c(t, 32, 13, 1, w, "START");
-    cv_text_c(t, 32, 50, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
-    cv_text_c(t, 32, 66, 1, w, "AUTO");
-    cv_text_c(t, 32, 75, 1, w, "PILOT");
-    cv_text_c(t, 32, 112, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
+    cv_text_c(t, 22, 3, 1, w, "AUTO");
+    cv_text_c(t, 22, 12, 1, w, "START");
+    cv_text_c(t, 22, 54, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
+    cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
+    cv_text_c(t, 106, 3, 1, w, "AUTO");
+    cv_text_c(t, 106, 12, 1, w, "PILOT");
+    cv_text_c(t, 106, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
 }
 
 /* the engine start strip under the instruments: six labelled slots */
@@ -298,7 +370,8 @@ static void build_parts(void)
     mesh_box(&m_plunger, 0, 0, -0.085f, 0.016f, 0.016f, 0.01f, black);
     mesh_init(&m_lever_thr, NULL, 0);
     mesh_box(&m_lever_thr, 0, 0.09f, 0, 0.005f, 0.09f, 0.006f, metal);
-    mesh_box(&m_lever_thr, 0, 0.185f, 0, 0.014f, 0.014f, 0.02f, black);
+    mesh_box(&m_lever_thr, 0, 0.19f, 0.005f, 0.02f, 0.022f, 0.032f, black);
+    mesh_box(&m_lever_thr, 0, 0.215f, 0.02f, 0.012f, 0.006f, 0.008f, RGB(70, 70, 74));   /* thumb switch */
     mesh_init(&m_lever_flap, NULL, 0);
     mesh_box(&m_lever_flap, 0, 0.07f, 0, 0.004f, 0.07f, 0.005f, metal);
     mesh_box(&m_lever_flap, 0, 0.145f, 0, 0.018f, 0.008f, 0.02f, RGB(230, 230, 230));
@@ -320,11 +393,13 @@ static void build_parts(void)
     mesh_init(&m_stick, NULL, 0);
     mesh_box(&m_stick, 0, 0.02f, 0, 0.04f, 0.02f, 0.04f, RGB(30, 30, 32));      /* boot */
     mesh_box(&m_stick, 0, 0.16f, 0, 0.011f, 0.14f, 0.011f, RGB(45, 45, 48));
-    mesh_box(&m_stick, 0, 0.32f, 0.005f, 0.02f, 0.045f, 0.022f, RGB(28, 28, 30)); /* grip */
-    mesh_box(&m_stick, 0, 0.355f, 0.02f, 0.008f, 0.006f, 0.006f, RGB(200, 40, 30));
+    mesh_box(&m_stick, 0, 0.32f, 0.005f, 0.024f, 0.05f, 0.026f, RGB(28, 28, 30)); /* grip */
+    mesh_box(&m_stick, 0, 0.372f, 0.012f, 0.02f, 0.006f, 0.02f, RGB(40, 40, 43));  /* top with its hat switches */
+    mesh_box(&m_stick, 0, 0.36f, 0.03f, 0.008f, 0.006f, 0.006f, RGB(200, 40, 30));
+    mesh_box(&m_stick, 0, 0.3f, 0.034f, 0.006f, 0.012f, 0.006f, RGB(60, 60, 64));  /* trigger */
     Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
-    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 7}, {6, 7}, {8, 5}, {6, 7}};
+    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {8, 5}, {6, 7}, {6, 6}, {6, 6}};
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new(sizes[i][0], sizes[i][1]);
     g_parts_built = 1;
 }
@@ -439,64 +514,86 @@ static void build(Cockpit *ck, int type)
     ck->fr[FR_PANEL] = frame_tilt(0, E[1] - 0.32f, E[2] + 0.52f, 0.12f);
     ck->fr[FR_PEDESTAL] = frame_tilt(-0.33f, ccy, ccz, -0.12f);
     ck->fr[FR_OVERHEAD] = frame_tilt(-0.33f, ccy, ccz, -0.12f + PI_F * 0.5f);
-    u32 panel = RGB(52, 56, 58), frame = RGB(66, 70, 72), dark = RGB(26, 28, 30), wall = RGB(80, 86, 88);
+    u32 panel = RGB(44, 46, 48), frame = RGB(40, 42, 44), dark = RGB(18, 19, 20), wall = RGB(70, 76, 78);
 
-    /* panel, glareshield, and below the panel so no gap shows */
+    /* panel, glareshield (deep and black, like the real one), and below the panel so no gap shows */
     fbox(ck, FR_PANEL, 0, -0.025f, 0.015f, hw, 0.175f, 0.015f, panel);
-    fbox(ck, FR_PANEL, 0, 0.16f, -0.05f, hw, 0.01f, 0.065f, dark);
-    fbox(ck, FR_PANEL, 0, -0.42f, 0.1f, hw, 0.22f, 0.1f, RGB(36, 38, 40));
+    fbox(ck, FR_PANEL, 0, 0.16f, -0.05f, hw + 0.01f, 0.01f, 0.065f, dark);
+    fbox(ck, FR_PANEL, 0, 0.151f, -0.112f, hw + 0.01f, 0.004f, 0.004f, RGB(30, 31, 32));   /* its front lip */
+    fbox(ck, FR_PANEL, 0, -0.42f, 0.1f, hw, 0.22f, 0.1f, RGB(32, 34, 36));
+    /* raised frames round the two displays */
+    for (int side = -1; side <= 1; side += 2) {
+        float x = side * 0.225f;
+        fbox(ck, FR_PANEL, x, 0.133f, -0.006f, 0.081f, 0.006f, 0.006f, RGB(34, 35, 37));
+        fbox(ck, FR_PANEL, x, -0.023f, -0.006f, 0.081f, 0.006f, 0.006f, RGB(34, 35, 37));
+        fbox(ck, FR_PANEL, x - 0.081f, 0.055f, -0.006f, 0.006f, 0.084f, 0.006f, RGB(34, 35, 37));
+        fbox(ck, FR_PANEL, x + 0.081f, 0.055f, -0.006f, 0.006f, 0.084f, 0.006f, RGB(34, 35, 37));
+    }
     /* walls, floor, consoles */
     float zb = E[2] - 0.8f, zf = E[2] + 0.75f, ysill = E[1] - 0.17f, yfl = E[1] - 0.95f;
     for (int side = -1; side <= 1; side += 2) {
         fbox(ck, FR_PLANE, side * cw, (yfl + ysill) / 2, (zb + zf) / 2, 0.03f, (ysill - yfl) / 2, (zf - zb) / 2, wall);
         float a[3] = {side * cw * 0.97f, ysill, zb}, b[3] = {side * cw * 0.97f, ysill, zf};
-        beam(ck, a, b, 0.03f, frame);
+        beam(ck, a, b, 0.04f, frame);
     }
-    fbox(ck, FR_PLANE, 0, yfl, (zb + zf) / 2, cw, 0.02f, (zf - zb) / 2, RGB(46, 48, 50));
-    fbox(ck, FR_PEDESTAL, 0, -0.12f, 0, 0.09f, 0.12f, 0.22f, RGB(44, 46, 48));
-    fbox(ck, FR_PLANE, 0.33f, ccy - 0.12f, ccz, 0.09f, 0.12f, 0.22f, RGB(44, 46, 48));
+    fbox(ck, FR_PLANE, 0, yfl, (zb + zf) / 2, cw, 0.02f, (zf - zb) / 2, RGB(40, 42, 44));
+    fbox(ck, FR_PEDESTAL, 0, -0.12f, 0, 0.09f, 0.12f, 0.22f, RGB(50, 54, 56));
+    fbox(ck, FR_PLANE, 0.33f, ccy - 0.12f, ccz, 0.09f, 0.12f, 0.22f, RGB(50, 54, 56));
     {
-        /* windscreen frame: posts from the glareshield corners to a top bow */
+        /* windscreen frame: thick posts from the glareshield corners to a top bow */
         float a[3], b[3], c[3], d[3];
-        fpt(ck, FR_PANEL, -hw * 0.96f, 0.17f, -0.11f, a);
-        fpt(ck, FR_PANEL, hw * 0.96f, 0.17f, -0.11f, b);
-        c[0] = -0.34f; c[1] = E[1] + 0.22f; c[2] = E[2] + 0.28f;
-        d[0] = 0.34f; d[1] = c[1]; d[2] = c[2];
-        beam(ck, a, c, 0.025f, frame);
-        beam(ck, b, d, 0.025f, frame);
-        beam(ck, c, d, 0.025f, frame);
+        fpt(ck, FR_PANEL, -hw * 0.96f, 0.18f, -0.12f, a);
+        fpt(ck, FR_PANEL, hw * 0.96f, 0.18f, -0.12f, b);
+        c[0] = -0.3f; c[1] = E[1] + 0.25f; c[2] = E[2] + 0.3f;
+        d[0] = 0.3f; d[1] = c[1]; d[2] = c[2];
+        beam(ck, a, c, 0.042f, frame);
+        beam(ck, b, d, 0.042f, frame);
+        beam(ck, c, d, 0.036f, frame);
         /* the canopy bow behind the seat */
         float p[4][3] = {{-cw, ysill, E[2] - 0.45f}, {-0.26f, E[1] + 0.3f, E[2] - 0.45f}, {0.26f, E[1] + 0.3f, E[2] - 0.45f}, {cw, ysill, E[2] - 0.45f}};
-        for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.03f, frame);
-        /* HUD: two posts and a top bar on the glareshield */
+        for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+        /* HUD: a box on the glareshield, two side plates and a top bar holding the glass */
         float h0[3], h1[3], t0[3], t1[3];
-        fpt(ck, FR_PANEL, -0.105f, 0.17f, -0.09f, h0);
-        fpt(ck, FR_PANEL, 0.105f, 0.17f, -0.09f, h1);
-        t0[0] = h0[0]; t0[1] = E[1] - 0.06f; t0[2] = h0[2] - 0.02f;
+        fpt(ck, FR_PANEL, -0.11f, 0.18f, -0.09f, h0);
+        fpt(ck, FR_PANEL, 0.11f, 0.18f, -0.09f, h1);
+        t0[0] = h0[0]; t0[1] = E[1] - 0.05f; t0[2] = h0[2] - 0.03f;
         t1[0] = h1[0]; t1[1] = t0[1]; t1[2] = t0[2];
-        beam(ck, h0, t0, 0.008f, RGB(30, 32, 34));
-        beam(ck, h1, t1, 0.008f, RGB(30, 32, 34));
-        beam(ck, t0, t1, 0.006f, RGB(30, 32, 34));
+        beam(ck, h0, t0, 0.011f, RGB(24, 25, 26));
+        beam(ck, h1, t1, 0.011f, RGB(24, 25, 26));
+        beam(ck, t0, t1, 0.008f, RGB(24, 25, 26));
         float hb[3];
         fpt(ck, FR_PANEL, 0, 0.18f, -0.08f, hb);
-        fbox(ck, FR_PLANE, 0, hb[1], hb[2], 0.11f, 0.012f, 0.035f, RGB(34, 36, 38));
+        fbox(ck, FR_PLANE, 0, hb[1], hb[2], 0.115f, 0.012f, 0.035f, RGB(26, 27, 28));
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        /* the ejection seat's sides with their yellow and black handles, where the strapping-in
+         * view (model_draw_harness) has them, so they are there when you look down in flight too */
+        float sx = E[0] + side * 0.27f;
+        fbox(ck, FR_PLANE, sx, E[1] - 0.78f, E[2] + 0.02f, 0.035f, 0.08f, 0.24f, RGB(40, 42, 44));
+        fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.12f, 0.03f, 0.035f, 0.07f, RGB(232, 196, 40));
+        fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.05f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
+        fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.19f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
     }
 
-    /* the flight instruments */
-    face(ck, FR_PANEL, I_ASI, -0.145f, 0.085f, 0.11f, 0.11f);
-    face(ck, FR_PANEL, I_ATT, 0.0f, 0.085f, 0.11f, 0.11f);
-    face(ck, FR_PANEL, I_ALT, 0.145f, 0.085f, 0.11f, 0.11f);
-    face(ck, FR_PANEL, I_ENG, -0.145f, -0.04f, 0.11f, 0.11f);
-    face(ck, FR_PANEL, I_HDG, 0.0f, -0.04f, 0.11f, 0.11f);
-    face(ck, FR_PANEL, I_VSI, 0.145f, -0.04f, 0.11f, 0.11f);
-    /* left plate: gear lights and handle, parking brake */
-    face(ck, FR_PANEL, I_GEARP, -0.285f, -0.005f, 0.09f, 0.18f);
-    add_ctl(ck, K_GEAR, ACT_GEAR, FR_PANEL, -0.285f, 0.001f, 0, 0);
-    add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, -0.285f, -0.075f, 0, 0);
-    /* right plate: auto start and autopilot */
-    face(ck, FR_PANEL, I_RPLATE, 0.285f, -0.005f, 0.09f, 0.18f);
-    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_PANEL, 0.285f, 0.034f, 0, 0);
-    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.285f, -0.053f, 0, 0);
+    /* the two square displays: engines on the left, a map on the right */
+    face(ck, FR_PANEL, I_ENG, -0.225f, 0.055f, 0.15f, 0.15f);
+    face(ck, FR_PANEL, I_TAD, 0.225f, 0.055f, 0.15f, 0.15f);
+    /* round flight instruments between them: attitude over heading in the middle,
+     * airspeed and fuel on the left, altitude and climb on the right */
+    face(ck, FR_PANEL, I_ATT, 0.0f, 0.078f, 0.105f, 0.105f);
+    face(ck, FR_PANEL, I_HDG, 0.0f, -0.036f, 0.105f, 0.105f);
+    face(ck, FR_PANEL, I_ASI, -0.105f, 0.1f, 0.062f, 0.062f);
+    face(ck, FR_PANEL, I_FUEL, -0.105f, 0.032f, 0.062f, 0.062f);
+    face(ck, FR_PANEL, I_ALT, 0.105f, 0.1f, 0.062f, 0.062f);
+    face(ck, FR_PANEL, I_VSI, 0.105f, 0.032f, 0.062f, 0.062f);
+    /* under the left display: gear lights and handle, parking brake */
+    face(ck, FR_PANEL, I_GEARP, -0.2525f, -0.065f, 0.205f, 0.075f);
+    add_ctl(ck, K_GEAR, ACT_GEAR, FR_PANEL, -0.32f, -0.079f, 0, 0);
+    add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, -0.185f, -0.074f, 0, 0);
+    /* under the right display: auto start and autopilot */
+    face(ck, FR_PANEL, I_RPLATE, 0.2525f, -0.065f, 0.205f, 0.075f);
+    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_PANEL, 0.185f, -0.072f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.32f, -0.072f, 0, 0);
     /* the start strip */
     face(ck, FR_PANEL, I_START, 0, -0.148f, 0.66f, 0.083f);
     {
@@ -507,7 +604,7 @@ static void build(Cockpit *ck, int type)
     /* left console: labels on top, two throttles, the flap lever, two cutoff switches */
     face(ck, FR_OVERHEAD, I_LCON, 0, 0, 0.12f, 0.24f);
     for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.024f : -0.024f, 0, 0.02f, e);
-    add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.045f, 0, 0.085f, 100);
+    add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.06f, 0, 0.085f, 100);
     add_ctl(ck, K_SWITCH, ACT_CUT_L, FR_OVERHEAD, -0.03f, -0.07f, 0, 0);
     add_ctl(ck, K_SWITCH, ACT_CUT_R, FR_OVERHEAD, 0.03f, -0.07f, 0, 1);
     /* the stick, between the knees */
@@ -586,6 +683,8 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     draw_rplate(g_tex[I_RPLATE], a, in);
     draw_start(g_tex[I_START], a);
     draw_lcon(g_tex[I_LCON], a);
+    draw_tad(g_tex[I_TAD], a, in, dt);
+    draw_fuel(g_tex[I_FUEL], a);
 
     float light = 0.3f + 0.7f * in->daylight;
     float inst_light = fmaxf(light, 0.85f);
