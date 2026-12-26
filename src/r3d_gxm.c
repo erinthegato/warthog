@@ -12,6 +12,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/threadmgr.h>
 #include <vita2d.h>
 #include <vitashark.h>
 #include <stdio.h>
@@ -46,6 +47,33 @@ static int fail(const char *why)
 }
 
 const char *r3dg_status(void) { return g_status; }
+void r3dg_skip(const char *why) { snprintf(g_status, sizeof g_status, "CPU (%s)", why); }
+
+/* A marker file is written before the graphics chip starts and removed once it has drawn a few
+   seconds of frames. If the game crashes in between, the marker is still there next time, and the
+   game then starts with the CPU drawing instead of crashing again. */
+#define MARK_FRAMES 180
+static int g_mark_frames;
+static void mark_path(char *path, int n) { snprintf(path, n, "%sgpu_starting.txt", plat_data_dir()); }
+static int mark_exists(void)
+{
+    char path[128]; SceIoStat st;
+    mark_path(path, sizeof path);
+    return sceIoGetstat(path, &st) >= 0;
+}
+static void mark_set(void)
+{
+    char path[128];
+    mark_path(path, sizeof path);
+    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0) { sceIoWrite(fd, "1\n", 2); sceIoClose(fd); }
+}
+void r3dg_retry(void)
+{
+    char path[128];
+    mark_path(path, sizeof path);
+    sceIoRemove(path);
+}
 
 /* memory the graphics chip can read (and write) */
 static void *gpu_mem(SceKernelMemBlockType type, unsigned size, int attribs)
@@ -134,6 +162,25 @@ static SceGxmProgram *compile_fragment(int textured, int dither)
     return compile(src, SHARK_FRAGMENT_SHADER);
 }
 
+static const char *g_shark_lib, *g_shark_fail;
+static SceGxmProgram *g_vsh, *g_fsh[2][2];
+
+static int shader_thread(SceSize args, void *argp)
+{
+    (void)args; (void)argp;
+    log_line("starting the shader compiler");
+    if (shark_init(g_shark_lib) < 0) { g_shark_fail = "shader compiler did not start"; return 0; }
+    shark_install_log_cb(shark_log);
+    log_line("compiling shaders");
+    g_vsh = compile(VSH, SHARK_VERTEX_SHADER);
+    for (int t = 0; t < 2; t++) {
+        g_fsh[t][0] = compile_fragment(t, 0);
+        g_fsh[t][1] = compile_fragment(t, 1);
+    }
+    shark_end();
+    return 0;
+}
+
 static int make_programs(void)
 {
     const char *lib = NULL;
@@ -143,16 +190,25 @@ static int make_programs(void)
         if (sceIoGetstat(paths[i], &st) >= 0) lib = paths[i];
     }
     if (!lib) return fail("no libshacccg.suprx");
-    if (shark_init(lib) < 0) return fail("shader compiler did not start");
-    shark_install_log_cb(shark_log);
-
-    SceGxmProgram *vsh = compile(VSH, SHARK_VERTEX_SHADER);
-    SceGxmProgram *fsh[2][2] = {{NULL, NULL}, {NULL, NULL}};
-    for (int t = 0; t < 2; t++) {
-        fsh[t][0] = compile_fragment(t, 0);
-        fsh[t][1] = compile_fragment(t, 1);
+    g_shark_lib = lib;
+    /* the shader compiler needs far more stack than the game's main thread has, so it runs on a
+       thread of its own with a big stack, and the game waits for it */
+    int ok = 0;
+    static const unsigned stacks[] = {0x400000, 0x200000, 0x100000};
+    for (unsigned i = 0; i < 3 && !ok; i++) {
+        SceUID th = sceKernelCreateThread("wh_shaders", shader_thread, 0x10000100, stacks[i], 0, 0, NULL);
+        if (th < 0) continue;
+        if (sceKernelStartThread(th, 0, NULL) >= 0) {
+            sceKernelWaitThreadEnd(th, NULL, NULL);
+            ok = 1;
+        }
+        sceKernelDeleteThread(th);
     }
-    shark_end();
+    if (!ok) return fail("could not start the shader thread");
+    if (g_shark_fail) return fail(g_shark_fail);
+    SceGxmProgram *vsh = g_vsh;
+    SceGxmProgram *(*fsh)[2] = g_fsh;
+    log_line("shaders compiled");
     if (!vsh || !fsh[0][0] || !fsh[1][0]) return fail("shader did not compile");
     if (!fsh[0][1] || !fsh[1][1]) {   /* no dither then, but still the graphics chip */
         g_dither_ok = 0;
@@ -330,12 +386,19 @@ static int make_buffers(void)
 int r3dg_init(void)
 {
     r3d_gpu = 0;
+    if (mark_exists()) {
+        log_line("the graphics chip start did not finish last time, so the CPU draws");
+        return fail("graphics chip crashed last time");
+    }
+    mark_set();
+    log_line("graphics chip starting");
     g_ctx = vita2d_get_context();
     g_patcher = vita2d_get_shader_patcher();
-    if (!g_ctx || !g_patcher) return fail("vita2d not ready");
-    if (!make_programs() || !make_target() || !make_buffers()) return 0;
+    if (!g_ctx || !g_patcher) { r3dg_retry(); return fail("vita2d not ready"); }
+    if (!make_programs() || !make_target() || !make_buffers()) { r3dg_retry(); return 0; }
     snprintf(g_status, sizeof g_status, g_dither_ok ? "GPU" : "GPU (no dither)");
     log_line(g_status);
+    g_mark_frames = MARK_FRAMES;   /* the marker goes once it has drawn this many frames */
     r3d_gpu = 1;
     g_ready = 1;
     return 1;
@@ -548,6 +611,7 @@ void r3dg_finish(void)
     if (n.value == 0) n.value = g_notify_val[g_set] = 1;
     sceGxmEndScene(g_ctx, NULL, &n);
     g_has_pic = 1;
+    if (g_mark_frames > 0 && --g_mark_frames == 0) { r3dg_retry(); log_line("graphics chip drawing works"); }
 }
 
 int r3dg_has_picture(void) { return g_has_pic && r3d_gpu; }

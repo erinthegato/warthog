@@ -134,6 +134,13 @@ void r3d_begin(px16 clear)
 
 px16 *r3d_pixels(void) { return g_fb; }
 
+void r3d_gpu_retry(void)
+{
+#ifdef R3D_GPU
+    r3dg_retry();
+#endif
+}
+
 const char *r3d_mode(void)
 {
 #ifdef R3D_GPU
