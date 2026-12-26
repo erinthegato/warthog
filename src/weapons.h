@@ -14,7 +14,7 @@
 enum { WPN_MK82, WPN_GBU12, WPN_ROCKETS, WPN_MAVERICK, WPN_COUNT };
 
 /* things on the ground that can be shot */
-enum { TGT_TRUCK, TGT_TANK, TGT_AAA, TGT_BUNKER, TGT_SAM, TGT_COUNT };
+enum { TGT_TRUCK, TGT_TANK, TGT_AAA, TGT_BUNKER, TGT_SAM, TGT_MANPADS, TGT_COUNT };
 
 #define GUN_ROUNDS 1150
 #define MAX_TARGETS 48
@@ -32,6 +32,10 @@ typedef struct {
     int side;             /* 0 enemy, 1 friendly (friendlies carry orange panels and are never locked) */
     int group;            /* 0 the practice range, 1 the mission */
     int marked;           /* 1 = shown on the HUD when armed (a JTAC or the targeting pod has found it) */
+    /* enemy mission units that shoot back (AA guns, SAMs, missile teams) */
+    float cool;           /* seconds until it can shoot again */
+    float burst;          /* an AA gun's burst still firing */
+    int ammo;             /* missiles left */
 } Target;
 
 enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE };
@@ -81,6 +85,20 @@ int weapons_drop_point(double *p);
 void weapons_last_blast(double *p);
 /* where the range is (for the map and the tests) */
 void weapons_range_pos(double *x, double *z);
+
+/* ---- enemy fire ----
+ * On a mission the AA guns fire tracer bursts, SAM launchers fire radar missiles (their radar can't
+ * see you below about 100 m above the ground) and missile teams fire heat-seekers. The jet throws
+ * out flares and chaff by itself when a missile comes close; pulling hard helps too. Hits add
+ * damage: at 40% the left engine quits, at 80% the right one, at 100% the jet is shot down.
+ * Rearming at base repairs it. Targets on the practice range never shoot. */
+#define FLARES_FULL 60
+float weapons_damage(void);          /* 0..100 */
+int weapons_flares(void);            /* flares and chaff left */
+void weapons_repair(void);           /* fix the jet and refill the flares */
+int weapons_threat(void);            /* 0 quiet, 1 a SAM radar sees you, 2 a missile is coming */
+int weapons_hits_taken(void);
+int weapons_launches(void);          /* missiles fired at you since the last repair */
 
 /* ---- the loadout ---- */
 #define NUM_LOADOUTS 7

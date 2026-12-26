@@ -152,6 +152,7 @@ void ac_engine_start(Aircraft *a, int e)
     if (e < 0 || e > 1) return;
     if (a->eng_state[e] == SYS_RUN) { snprintf(a->eng_msg, sizeof a->eng_msg, "%s engine is already running", SIDE[e]); return; }
     if (a->eng_state[e] == SYS_STARTING) return;
+    if (a->eng_broken[e]) { snprintf(a->eng_msg, sizeof a->eng_msg, "%s engine is shot up - land and get it fixed", SIDE[e]); return; }
     if (!start_air(a, e)) { snprintf(a->eng_msg, sizeof a->eng_msg, "Start the APU first and wait for APU READY"); return; }
     a->eng_state[e] = SYS_STARTING;
     a->eng_start_t[e] = 0;
@@ -323,6 +324,8 @@ static void crash(Aircraft *a, const char *why)
     a->eng_state[0] = a->eng_state[1] = SYS_OFF;
     a->apu_sw = 0;
 }
+
+void ac_shot_down(Aircraft *a, const char *why) { crash(a, why); }
 
 /* turn the plane's directions by small angles: nose up, right wing down, nose right */
 static void rotate_body(float *rot, float dpitch, float droll, float dyaw)

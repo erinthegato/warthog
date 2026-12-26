@@ -668,7 +668,10 @@ static void pause_input(const Input *in)
     case P_RESUME: G.mode = G.back_mode; break;
     case P_AUTOSTART: G.mode = G.back_mode; game_autostart(); break;
     case P_FUEL: game_refuel(1.0f); G.mode = G.back_mode; break;
-    case P_MISSIONS: G.mode = M_BRIEF; G.cursor2 = 0; break;
+    case P_MISSIONS:
+        G.mode = M_BRIEF; G.cursor2 = 0;
+        for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;   /* the briefing has the screen */
+        break;
     case P_ABORT: campaign_abort(); G.mode = G.back_mode; break;
     case P_LOADOUT: loadout_open(0); break;
     case P_WALK:
@@ -1336,12 +1339,14 @@ static void debrief_draw(void)
     snprintf(buf, sizeof buf, "%s: %s", campaign_type_name(CAMP.m.type), res[CAMP.result]);
     gfx_text_c(SCREEN_W / 2, 96, 24, col, buf);
     float y = 140;
-    #define ROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(SCREEN_W / 2 - 260, y, 17, C_TEXT, buf); y += 30; } while (0)
+    #define ROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(SCREEN_W / 2 - 260, y, 17, C_TEXT, buf); y += 28; } while (0)
     if (CAMP.why[0]) { gfx_text_c(SCREEN_W / 2, y, 16, C_BAD, CAMP.why); y += 30; }
     ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
     if (CAMP.friendlies || CAMP.fr_lost) ROW("Friendlies you hit: %d", CAMP.fr_lost);
     ROW("Gun rounds fired: %d", CAMP.rounds_used);
     ROW("Bombs, rockets and missiles used: %d", CAMP.stores_used);
+    if (CAMP.hits_taken || CAMP.launches) ROW("Hits taken: %d   Damage: %d%%", CAMP.hits_taken, CAMP.damage);
+    if (CAMP.launches) ROW("Missiles fired at you: %d", CAMP.launches);
     ROW("Score this sortie: %+d", CAMP.gained);
     float nf = CAMP.front_km + CAMP.front_change;
     if (CAMP.front_change > 0.05f) snprintf(buf, sizeof buf, "The front moved %.0f km away from base (now %.0f km)", CAMP.front_change, nf);

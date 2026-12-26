@@ -50,6 +50,7 @@ typedef struct {
     int eng_state[2];        /* SYS_OFF, SYS_STARTING or SYS_RUN */
     float eng_n[2];          /* core speed 0..1 (idle is 0.6) */
     float eng_start_t[2];    /* how long the starter has been turning */
+    int eng_broken[2];       /* shot up: won't start until the ground crew fixes it */
     int thr_cut[2];          /* 1 = that throttle is in OFF (fuel cut off), 0 = IDLE or more */
     char eng_msg[64];        /* set when something about the engines needs saying; the game shows it */
     /* canopy */
@@ -95,6 +96,8 @@ void ac_set_cut(Aircraft *a, int e, int cut);
 void ac_place(Aircraft *a, double x, double z, float hdg);
 void ac_step(Aircraft *a, float dt, const Controls *c, const Env *env);
 void ac_ap_engage(Aircraft *a, int on);
+/* the jet is lost to enemy fire (works like a crash, with this reason) */
+void ac_shot_down(Aircraft *a, const char *why);
 float ac_mass(const Aircraft *a);
 /* how much fuel the plane can hold now, drop tanks included (kg) */
 float ac_fuel_max(const Aircraft *a);
