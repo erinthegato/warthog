@@ -960,7 +960,7 @@ static void walk_update(const Input *in, float dt)
     if (in->held & BTN_LEFT) turn = -1.8f;
     if (in->held & BTN_RIGHT) turn = 1.8f;
     G.walk_yaw = wrap_angle(G.walk_yaw + turn * dt);
-    G.look_pitch = fmaxf(-1.2f, fminf(1.2f, G.look_pitch - dead(in->ry, 0.12f) * 1.8f * dt));
+    G.look_pitch = fmaxf(-1.4f, fminf(1.2f, G.look_pitch - dead(in->ry, 0.12f) * 1.8f * dt));
     float speed = (in->held & BTN_R) ? 8.0f : 3.5f;
     float sy = sinf(G.walk_yaw), cy = cosf(G.walk_yaw);
     double mx = (sy * fwd + cy * side) * speed * dt, mz = (cy * fwd - sy * side) * speed * dt;
@@ -1022,7 +1022,7 @@ static void ladder_stand(float *p)
     float up[3], out[3];
     model_ladder_point(0, p);
     model_ladder_dirs(up, out);
-    p[0] += out[0] * 0.5f;
+    p[0] += out[0] * 0.9f;   /* a step back, so you can watch the ladder come down */
 }
 
 float game_strap_t(void)
@@ -1043,7 +1043,7 @@ void game_start_board(void)
     memset(p, 0, sizeof *p);
     p->pos[1] = stand[1];
     G.board_t = 0;
-    G.look_yaw = G.look_pitch = 0;
+    G.look_yaw = 0;   /* the look up or down you had while walking carries on, then eases back */
     G.autostart = 0;
     a->canopy_open = 1;
     if (d > 0.05f && d < 5.0f && me[0] < -0.4f) {
@@ -1094,6 +1094,12 @@ static void board_update(const Input *in, float dt)
     PilotPose *p = &G.pilot;
     /* circle, START or a tap skips straight to the seat */
     if ((in->pressed & (BTN_CIRCLE | BTN_START)) || in->tapped) { board_finish(); return; }
+    /* the right stick looks around; let go and your eyes go back to what you're doing */
+    float lx = dead(in->rx, 0.12f), ly = dead(in->ry, 0.12f);
+    if (lx != 0) G.look_yaw = fmaxf(-1.3f, fminf(1.3f, G.look_yaw + lx * 1.8f * dt));
+    else G.look_yaw -= G.look_yaw * fminf(1.0f, dt * 2.0f);
+    if (ly != 0) G.look_pitch = fmaxf(-1.1f, fminf(1.1f, G.look_pitch - ly * 1.8f * dt));
+    else G.look_pitch -= G.look_pitch * fminf(1.0f, dt * 2.0f);
     float prev_t = G.board_t;
     G.board_t += dt;
     float t = G.board_t;
@@ -1144,7 +1150,7 @@ static void board_update(const Input *in, float dt)
         /* up one rung at a time: quick lift, short pause */
         float stepk = k * CLIMB_STEPS, whole = floorf(stepk), part = stepk - whole;
         float s = (whole + ease(part * 1.4f)) / CLIMB_STEPS * s_top;
-        float off = 0.5f + (0.22f - 0.5f) * ease(k * 8);   /* step in close to the ladder */
+        float off = 0.9f + (0.3f - 0.9f) * ease(k * 7);   /* step in close to the ladder */
         float base[3];
         model_ladder_point(s, base);
         for (int i = 0; i < 3; i++) p->pos[i] = base[i] + out[i] * off;
@@ -1166,7 +1172,7 @@ static void board_update(const Input *in, float dt)
         for (int i = 0; i < 3; i++) top[i] += out[i] * 0.22f;
         top[1] -= out[1] * 0.22f;
         static const float KT[4] = {0, 0.35f, 0.7f, 1.0f};
-        float kp[4][3] = {{0}, {-0.6f, 1.86f, 5.25f}, {-0.1f, 1.32f, 5.28f}, {0, 0.52f, 5.17f}};
+        float kp[4][3] = {{0}, {-0.6f, 1.6f, 5.25f}, {-0.1f, 1.32f, 5.28f}, {0, 0.52f, 5.17f}};
         memcpy(kp[0], top, sizeof top);
         float kyaw[4] = {PI_F / 2, PI_F / 2, 0.35f, 0};
         float klean[4] = {-tilt, -0.35f, -0.1f, 0.08f};
