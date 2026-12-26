@@ -26,6 +26,8 @@ typedef uint16_t px16;   /* red bits 0-4, green 5-9, blue 10-14, bit 15 = solid 
 typedef struct {
     int w, h, wbits, hbits;
     px16 *pix;
+    unsigned rev;   /* goes up whenever the pixels are changed after loading (cv_* below do it) */
+    void *gpu;      /* the graphics chip's copy (Vita only) */
 } R3DTex;
 
 R3DTex *tex_new(int wbits, int hbits);
@@ -96,6 +98,9 @@ px16 *r3d_pixels(void);
 int r3d_project(double x, double y, double z, float *sx, float *sy, float *depth);
 /* screen position of a point in the current model's space */
 int r3d_project_model(float x, float y, float z, float *sx, float *sy, float *depth);
+
+/* which renderer draws the 3D: "CPU", or "GPU" on the Vita when the graphics chip is used */
+const char *r3d_mode(void);
 
 /* stats from the last frame */
 extern int r3d_stat_tris, r3d_stat_drawn;

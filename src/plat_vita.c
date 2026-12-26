@@ -14,6 +14,7 @@
 #include "game.h"
 #include "audio.h"
 #include "r3d.h"
+#include "r3d_gpu.h"
 
 /* vita-elf-create needs a little free room after the program code. If the code happens to end
  * just before the data starts, the build adds some padding here and tries again (see build.yml). */
@@ -88,7 +89,13 @@ static int drawing;
 void gfx_begin(u32 clear_color)
 {
     if (drawing) return;
-    vita2d_start_drawing();
+    if (r3dg_has_picture()) {
+        /* the graphics chip has just drawn the 3D picture: this scene must wait until it is done */
+        vita2d_pool_reset();
+        vita2d_start_drawing_advanced(NULL, SCE_GXM_SCENE_VERTEX_WAIT_FOR_DEPENDENCY);
+    } else {
+        vita2d_start_drawing();
+    }
     vita2d_set_clear_color(clear_color);
     vita2d_clear_screen();
     new_block();
@@ -102,6 +109,11 @@ static int img_w, img_h, img_cur;
 void gfx_image(const uint16_t *pix, int w, int h)
 {
     gfx_begin(RGB(0, 0, 0));
+    if (r3d_gpu && pix == r3d_pixels() && r3dg_has_picture()) {
+        flush();
+        r3dg_show((float)SCREEN_W / w, (float)SCREEN_H / h);
+        return;
+    }
     if (!img_tex[0] || img_w != w || img_h != h) {
         for (int i = 0; i < 2; i++) {
             if (img_tex[i]) { vita2d_wait_rendering_done(); vita2d_free_texture(img_tex[i]); }
@@ -274,6 +286,8 @@ int main(void)
 
     par_init();
     r3d_opt.threads = plat_cores();
+    plat_make_data_dir();
+    r3dg_init();   /* draw the 3D with the graphics chip if it can; otherwise the CPU does it as before */
     game_init();
     audio_start();
 

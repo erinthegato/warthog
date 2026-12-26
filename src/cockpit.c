@@ -92,6 +92,7 @@ static void horizon(R3DTex *t, int x0, int y0, int x1, int y1, float cx, float c
             if (fabsf(hy) > 2 && (m < 0.8f || m > step - 0.2f) && fabsf(hx) < (fmodf(fabsf(hy) + 1, step * 2) < step ? 8 : 4)) c = line;
             t->pix[y * t->w + x] = c;
         }
+    t->rev++;
 }
 
 /* ---------------------------------------------------------------- the instruments */

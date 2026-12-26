@@ -116,7 +116,8 @@ typedef struct {
     float time_real;
     float fps, fps_acc;
     int fps_frames;
-    float work_ms, work_acc; /* how long the Vita spends working on each frame (Show FPS) */
+    float work_ms, work_acc;
+    float d3_ms, d3_acc;     /* the part of work_ms spent on the 3D picture */ /* how long the Vita spends working on each frame (Show FPS) */
     struct { char text[96]; float t; u32 col; } toast[MAX_TOASTS];
     int has_save;
     float chat_t;

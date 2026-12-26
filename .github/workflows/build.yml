@@ -68,6 +68,10 @@ jobs:
         run: |
           make -C tests
           ./tests/warthog_test shots
+      - name: Robot test flight with the graphics chip stand-in
+        run: |
+          make -C tests warthog_test_gpu
+          ./tests/warthog_test_gpu shots_gpu
       - name: Screenshots to PNG
         if: always()
         run: |

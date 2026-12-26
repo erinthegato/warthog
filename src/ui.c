@@ -432,7 +432,7 @@ static void hud_fly(void)
     }
     int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1};
     draw_buttons(on, NULL);
-    if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms", (int)(G.fps + 0.5f), G.work_ms); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
+    if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
 
 static void hud_walk(void)
