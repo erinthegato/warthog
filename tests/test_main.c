@@ -474,7 +474,8 @@ static void weapons_test(const Airport *ap)
             double bp[3]; weapons_last_blast(bp);
             float off = (float)world_dist(bp[0], bp[2], dot[0], dot[2]);
             printf("  rockets: AA gun %s, last pair went off %.1f m from where the dot showed (hp %.0f)\n", count_kind(TGT_AAA) < 2 ? "destroyed" : "missed", off, t[ti].hp);
-            CHECK(off < 20, "rockets should land near the rocket dot (%.1f m off)", off);
+            /* rockets scatter on purpose (about half a degree each way), so one pair can land 20-30 m from the dot */
+            CHECK(off < 32, "rockets should land near the rocket dot (%.1f m off)", off);
         }
     }
 
@@ -929,6 +930,167 @@ static int rocket_run(int ti, float hdg)
 }
 
 /* the airborne spotter: find the armour, mark it with rockets, Hawg flight bombs the marks */
+/* ---- the flight model on its own: a test jet away from the game, flown by a simple robot ---- */
+
+#define KT(ms) ((ms) * 1.9438f)
+static const unsigned char LIGHT_SET[AC_STATIONS] = {STORE_AIM9X2, 0, 0, 0, 0, 0, 0, 0, 0, STORE_TGP, STORE_ECM};
+
+/* a jet in the air at height alt, at speed spd (m/s), engines at the given power */
+static void fm_air(Aircraft *t, const Airport *ap, float alt, float spd, float thr, int light)
+{
+    double x, z;
+    airport_point(ap, 0, 0, &x, &z);
+    ac_init(t, PLANE_A10, x, z, ap->hdg);
+    if (light) memcpy(t->stores, LIGHT_SET, sizeof t->stores);
+    t->on_ground = 0; t->park_brake = 0; t->gear = 0; t->gear_down = 0; t->canopy_open = 0; t->canopy = 0;
+    t->y = ap->elev + alt;
+    t->vel[0] = sinf(ap->hdg) * spd; t->vel[2] = cosf(ap->hdg) * spd;
+    t->throttle = thr;
+    t->eng_n[0] = t->eng_n[1] = ENG_IDLE_N + (1 - ENG_IDLE_N) * thr;
+}
+
+/* hold a height with the stick (and wings level unless bank is set) */
+static void fm_hold(const Aircraft *t, Controls *c, float alt, float bank)
+{
+    float want_vs = clampf((alt - (float)t->y) * 0.1f, -10, 10);
+    c->pitch = clampf((want_vs - t->vs) * 0.12f - t->rate[0] * 0.8f, -1, 1);
+    c->roll = clampf((bank - t->bank) * 2.5f - t->rate[1] * 0.6f, -1, 1);
+}
+
+static void flight_model_test(const Airport *ap)
+{
+    Aircraft t;
+    Controls c;
+    const float dt = 1.0f / 60.0f;
+    const float ALT = 1200;
+    printf("  flight model:\n");
+
+    /* top speed, light and with the standard bombs and missiles */
+    float top[2];
+    for (int light = 1; light >= 0; light--) {
+        fm_air(&t, ap, ALT, 150, 1, light);
+        for (int i = 0; i < 60 * 150 && !t.crashed; i++) { memset(&c, 0, sizeof c); fm_hold(&t, &c, ap->elev + ALT, 0); ac_step(&t, dt, &c, &G.env); }
+        top[light] = t.ias;
+        printf("    top speed %s: %.0f knots (indicated) at %.0f m\n", light ? "light" : "loaded", KT(t.ias), t.y);
+    }
+    CHECK(KT(top[1]) > 330 && KT(top[1]) < 410, "light top speed should be near 380 knots (%.0f)", KT(top[1]));
+    CHECK(top[1] - top[0] > 8, "bombs and missiles should slow the jet (%.0f vs %.0f knots)", KT(top[0]), KT(top[1]));
+
+    /* the stall: slow down at idle holding height, until the wing gives up */
+    fm_air(&t, ap, ALT, 110, 0, 1);
+    float buf_before = 0, stall_ias = 0;
+    for (int i = 0; i < 60 * 120 && !t.crashed; i++) {
+        memset(&c, 0, sizeof c);
+        fm_hold(&t, &c, ap->elev + ALT, 0);
+        ac_step(&t, dt, &c, &G.env);
+        if (t.stall) { stall_ias = t.ias; break; }
+        if (t.buffet > buf_before) buf_before = t.buffet;
+    }
+    printf("    clean stall at %.0f knots, buffet before it %.2f\n", KT(stall_ias), buf_before);
+    CHECK(KT(stall_ias) > 95 && KT(stall_ias) < 140, "clean stall speed should be near 120 knots (%.0f)", KT(stall_ias));
+    CHECK(buf_before > 0.3f, "the jet should shake before it stalls (%.2f)", buf_before);
+
+    /* engines: idle to full power takes several seconds */
+    fm_air(&t, ap, ALT, 130, 0, 1);
+    float spool = 0;
+    for (int i = 0; i < 60 * 20; i++) {
+        memset(&c, 0, sizeof c); fm_hold(&t, &c, ap->elev + ALT, 0);
+        t.throttle = 1;
+        ac_step(&t, dt, &c, &G.env);
+        if (t.eng_n[0] >= 0.97f) { spool = i * dt; break; }
+    }
+    printf("    engines idle to full power in %.1f s\n", spool);
+    CHECK(spool > 3.5f && spool < 10, "the engines should take several seconds to spool up (%.1f s)", spool);
+
+    /* G: full back stick at 380 knots can't go past 7.33 G */
+    fm_air(&t, ap, ALT, 195, 1, 1);
+    float gmax = 0;
+    for (int i = 0; i < 60 * 3 && !t.crashed; i++) {
+        memset(&c, 0, sizeof c); c.pitch = 1;
+        ac_step(&t, dt, &c, &G.env);
+        if (t.g_load > gmax) gmax = t.g_load;
+    }
+    printf("    full pull at 380 knots: %.1f G\n", gmax);
+    CHECK(gmax > 6.8f && gmax < 7.9f, "a full pull should reach about 7 G, no more (%.1f)", gmax);
+
+    /* a hard turn bleeds speed: 75 degrees of bank (about 4 G) at full power against flying straight */
+    float spd_turn = 0, spd_straight = 0, hdg0 = 0, turned = 0;
+    for (int k = 0; k < 2; k++) {
+        fm_air(&t, ap, ALT, 150, 1, 0);
+        hdg0 = t.heading;
+        float bank = k == 0 ? 1.309f : 0;
+        for (int i = 0; i < 60 * 15 && !t.crashed; i++) {
+            memset(&c, 0, sizeof c); fm_hold(&t, &c, ap->elev + ALT, bank);
+            ac_step(&t, dt, &c, &G.env);
+            if (k == 0) { float d = t.heading - hdg0; while (d > 3.1416f) d -= 6.2832f; while (d < -3.1416f) d += 6.2832f; turned += fabsf(d); hdg0 = t.heading; }
+        }
+        if (k == 0) spd_turn = t.ias; else spd_straight = t.ias;
+    }
+    printf("    15 s at 75 degrees of bank: %.0f knots and %.0f degrees turned; straight: %.0f knots\n", KT(spd_turn), turned * 57.3f, KT(spd_straight));
+    CHECK(KT(spd_straight - spd_turn) > 20, "a hard turn should cost speed (%.0f vs %.0f knots)", KT(spd_turn), KT(spd_straight));
+    CHECK(turned * 57.3f > 150, "the jet should turn at least 150 degrees in 15 s at 75 degrees bank (%.0f)", turned * 57.3f);
+
+    /* one engine out: with only the right engine, the nose swings left */
+    fm_air(&t, ap, ALT, 110, 1, 1);
+    t.eng_state[0] = SYS_OFF; t.eng_n[0] = 0.3f;
+    float h0 = t.heading, slip = 0;
+    for (int i = 0; i < 60 * 5 && !t.crashed; i++) {
+        memset(&c, 0, sizeof c); fm_hold(&t, &c, ap->elev + ALT, 0); c.roll = 0;
+        ac_step(&t, dt, &c, &G.env);
+        slip = t.slip;
+    }
+    float swing = t.heading - h0;
+    while (swing > 3.1416f) swing -= 6.2832f;
+    while (swing < -3.1416f) swing += 6.2832f;
+    printf("    left engine out: nose swung %.1f degrees in 5 s, slip %.1f degrees\n", swing * 57.3f, slip * 57.3f);
+    CHECK(swing < -0.01f, "with the left engine out the nose should swing left (%.1f degrees)", swing * 57.3f);
+
+    /* speed brakes: idle at 300 knots for 10 s, with and without */
+    float with = 0, without = 0;
+    for (int k = 0; k < 2; k++) {
+        fm_air(&t, ap, ALT, 155, 0, 1);
+        for (int i = 0; i < 60 * 10 && !t.crashed; i++) {
+            memset(&c, 0, sizeof c); fm_hold(&t, &c, ap->elev + ALT, 0); c.brakes = k == 0;
+            ac_step(&t, dt, &c, &G.env);
+        }
+        if (k == 0) with = t.ias; else without = t.ias;
+    }
+    printf("    10 s at idle from 300 knots: %.0f knots with the speed brakes, %.0f without\n", KT(with), KT(without));
+    CHECK(without - with > 8, "the speed brakes should slow the jet a lot faster (%.0f vs %.0f knots)", KT(with), KT(without));
+
+    /* take-off run with the standard load, and the landing roll on the brakes */
+    {
+        double x, z, along, across;
+        airport_point(ap, -ap->len / 2 + 60, 0, &x, &z);
+        ac_init(&t, PLANE_A10, x, z, ap->hdg);
+        t.park_brake = 0; t.flaps = 1; t.throttle = 1;
+        double x0 = t.x, z0 = t.z, roll = 0;
+        for (int i = 0; i < 60 * 90 && t.on_ground && !t.crashed; i++) {
+            memset(&c, 0, sizeof c);
+            if (t.ias > PLANES[0].vr) c.pitch = 0.6f;
+            ac_step(&t, dt, &c, &G.env);
+        }
+        roll = sqrt((t.x - x0) * (t.x - x0) + (t.z - z0) * (t.z - z0));
+        printf("    take-off run %.0f m (%.0f kg), airborne at %.0f knots\n", roll, ac_mass(&t), KT(t.ias));
+        CHECK(!t.on_ground && !t.crashed, "the test jet should get airborne");
+        CHECK(roll > 500 && roll < 1600, "the take-off run should be about 600-1500 m (%.0f)", roll);
+
+        airport_point(ap, -ap->len / 2 + 300, 0, &x, &z);
+        ac_init(&t, PLANE_A10, x, z, ap->hdg);
+        t.park_brake = 0; t.flaps = 2; t.throttle = 0;
+        t.vel[0] = sinf(ap->hdg) * 65; t.vel[2] = cosf(ap->hdg) * 65;
+        x0 = t.x; z0 = t.z;
+        for (int i = 0; i < 60 * 60 && !ac_stopped(&t) && !t.crashed; i++) {
+            memset(&c, 0, sizeof c); c.brakes = 1;
+            ac_step(&t, dt, &c, &G.env);
+        }
+        roll = sqrt((t.x - x0) * (t.x - x0) + (t.z - z0) * (t.z - z0));
+        airport_local(ap, t.x, t.z, &along, &across);
+        printf("    landing roll from 126 knots on the brakes: %.0f m, %.1f m off the centre line\n", roll, across);
+        CHECK(roll > 300 && roll < 1100, "the landing roll should be about 400-1000 m (%.0f)", roll);
+    }
+}
+
 static void spotter_test(const Airport *ap)
 {
     G.env.time = env_day(&G.env) * 86400.0 + 9.0 * 3600.0;
@@ -1419,6 +1581,7 @@ int main(int argc, char **argv)
     escort_test(&ap);
     csar_test(&ap);
     spotter_test(&ap);
+    flight_model_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

@@ -1,8 +1,11 @@
-/* sim.c - a simple but honest 3D flight model.
- * Lift and drag depend on speed, air density and the wing's angle to the air, so planes stall
- * when slow, climb with power and glide without it. Turning is done by banking: the tilted lift
- * pulls the plane round. To keep it friendly on a gamepad the plane holds its pitch and bank when
- * the stick is let go, and the tail keeps the nose pointed into the wind. */
+/* sim.c - a simple but honest 3D flight model of the A-10.
+ * Lift and drag depend on speed, air density and the wing's angle to the air, so the jet stalls
+ * when slow, climbs with power and glides without it. The lift rounds off near the stall (with a
+ * shake to warn you), each bomb and pod adds drag, the TF34 engines lose push as speed builds and
+ * spool up slowly, the jet can't pull more than 7.33 G, and the wing floats a little in ground effect.
+ * Turning is done by banking: the tilted lift pulls the plane round, and a hard turn bleeds speed.
+ * To keep it friendly on a gamepad the plane holds its pitch and bank when the stick is let go,
+ * and the tail keeps the nose pointed into the wind. */
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -54,6 +57,36 @@ int store_mass(int s)
 {
     if (s == STORE_FUEL) return 200;
     return s > STORE_NONE && s < NUM_STORES ? A10_STORES[s].mass_kg : 0;
+}
+
+/* each store's drag, as a part of the wing-area drag number (the pylons are in cd0) */
+float store_drag(int s)
+{
+    switch (s) {
+    case STORE_FUEL: return 0.0040f;
+    case STORE_LAU68: return 0.0030f;     /* rocket pod: a blunt tube */
+    case STORE_AGM65: return 0.0030f;     /* Maverick on its rail */
+    case STORE_GBU12: return 0.0025f;
+    case STORE_MK82: return 0.0020f;
+    case STORE_TGP: case STORE_ECM: return 0.0020f;
+    case STORE_AIM9X2: return 0.0015f;
+    default: return 0;
+    }
+}
+
+/* what the stores add: drag, and how much harder they make the jet to roll (weight far out on the wing) */
+static void stores_load(const Aircraft *a, float *drag, float *roll_inertia)
+{
+    float d = 0, mom = 0;
+    for (int i = 0; i < AC_STATIONS; i++) {
+        int st = a->stores[i];
+        if (!st) continue;
+        float out = (i - AC_STATIONS / 2) / (float)(AC_STATIONS / 2);   /* 0 middle .. 1 wing tip */
+        d += store_drag(st);
+        mom += store_mass(st) * out * out;
+    }
+    *drag = d;
+    *roll_inertia = 1.0f + mom / 1500.0f;
 }
 
 int ac_tanks(const Aircraft *a)
@@ -214,8 +247,12 @@ static void engine_systems(Aircraft *a, float dt)
         case SYS_RUN:
             if (a->thr_cut[e] || !fuel_ok) { a->eng_state[e] = SYS_OFF; break; }
             {
+                /* the TF34s spool up slowly from idle (about 6 s to full power) and faster
+                 * once they are turning quickly; they wind down quicker than they wind up */
                 float t = ENG_IDLE_N + (1 - ENG_IDLE_N) * a->throttle;
-                *n += (t - *n) * fminf(1, dt * 0.55f);                 /* jets spool up slowly */
+                float x = clampf((*n - ENG_IDLE_N) / (1 - ENG_IDLE_N), 0, 1);
+                float k = t > *n ? 0.18f + 0.55f * x : 0.7f;
+                *n += (t - *n) * fminf(1, dt * k);
             }
             break;
         default:
@@ -235,7 +272,7 @@ float ac_default_ap_spd(int type)
     float sigma = expf(-s->cruise_alt / 8500.0f);
     float ias = s->cruise_spd * sqrtf(sigma);
     float m = s->mass_empty + s->fuel_max * 0.6f + s->payload_max * 0.5f;
-    float clmax = s->cl0 + s->cla * s->alpha_stall;
+    float clmax = s->cl0 + s->cla * (s->alpha_stall - 0.03f);
     float vstall = sqrtf(2.0f * m * 9.81f / (1.225f * s->wing_area * clmax));
     if (ias < vstall * 1.45f) ias = vstall * 1.45f;
     return roundf(ias / 2.572f) * 2.572f;
@@ -377,7 +414,7 @@ static void autopilot(Aircraft *a, float dt, Controls *c, float rho, float V)
     if (cb < 0.5f) cb = 0.5f;
     float cl_need = ac_mass(a) * G_ACC * cosf(gamma_t) / cb / (q * s->wing_area + 1.0f);
     float alpha_need = (cl_need - s->cl0 - s->flap_cl * flapfac) / s->cla;
-    alpha_need = clampf(alpha_need, -0.1f, s->alpha_stall - 0.05f);
+    alpha_need = clampf(alpha_need, -0.1f, s->alpha_stall - 0.08f);
     a->ap_vs_i = clampf(a->ap_vs_i + (vs_t - a->vs) * dt * 0.004f, -0.08f, 0.08f);
     float pitch_t = gamma_t + alpha_need + a->ap_vs_i + (vs_t - a->vs) * 0.01f;
     float qref = 0.5f * 1.225f * s->vr * s->vr;
@@ -392,6 +429,27 @@ static void autopilot(Aircraft *a, float dt, Controls *c, float rho, float V)
 
 /* ground under a point; sea counts as 0 */
 static double gnd(double x, double z) { return scene_ground(x, z); }
+
+/* how much lift the wing makes at this angle to the air. It grows in a straight line, rounds off
+ * over the last few degrees before the stall (that is where the buffet starts), then falls away. */
+#define STALL_ROUND 0.06f
+static float lift_coef(const PlaneSpec *s, float alpha, float astall, float flapfac, float *clmax)
+{
+    float base = s->cl0 + s->flap_cl * flapfac;
+    float a0 = astall - STALL_ROUND;
+    float cmax = base + s->cla * (a0 + STALL_ROUND * 0.5f);
+    *clmax = cmax;
+    if (alpha <= a0) {
+        float cl = base + s->cla * alpha;
+        return cl < -cmax * 0.7f ? -cmax * 0.7f : cl;
+    }
+    if (alpha <= astall) {
+        float t = (alpha - a0) / STALL_ROUND;
+        return base + s->cla * (a0 + STALL_ROUND * (t - 0.5f * t * t));
+    }
+    /* stalled: the air breaks away from the top of the wing */
+    return cmax * (1.0f - 0.4f * fminf(1.0f, (alpha - astall) / 0.15f));
+}
 
 void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
 {
@@ -425,15 +483,19 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     float u = v3_dot(va, F), v = v3_dot(va, R), w = v3_dot(va, U);
     float alpha = (u > 1 || V > 1) ? atan2f(-w, fabsf(u) > 0.1f ? u : 0.1f) : 0;
     float beta = (V > 1) ? atan2f(v, fabsf(u) > 0.1f ? fabsf(u) : 0.1f) : 0;
+    float beta_wind = beta;           /* on the ground: the crosswind the tail feels */
     if (a->on_ground) beta = 0;
+    float mach = V / (340.0f - (float)fmin(a->y, 11000) * 0.004f);
 
     if (a->ap_on) autopilot(a, dt, &c, rho, V);
     engine_systems(a, dt);
 
+    float flapfac = a->flaps / (float)FLAP_STEPS;
+    float astall = s->alpha_stall - 0.02f * flapfac;
+
     /* easy flying: ease the stick off before the wing stalls */
     if (a->assist && !a->on_ground && V > 20) {
-        float ff = a->flaps / (float)FLAP_STEPS;
-        float margin = s->alpha_stall - 0.02f * ff - 0.035f - alpha;
+        float margin = astall - 0.035f - alpha;
         if (margin < 0.07f && c.pitch > 0) c.pitch *= clampf(margin / 0.07f, 0, 1);
         if (margin < 0) c.pitch = fminf(c.pitch, margin * 6.0f);
     }
@@ -451,6 +513,16 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     if (a->gear < gt) a->gear = fminf(gt, a->gear + dt * 0.25f);
     if (a->gear > gt) a->gear = fmaxf(gt, a->gear - dt * 0.25f);
 
+    /* speed brakes: the A-10's split ailerons open top and bottom while X is held. In the air with
+     * the gear down they only open 40%, so the ailerons can still roll the jet. On the ground they
+     * open on the landing roll (above about 30 knots) to help the wheel brakes. */
+    {
+        float bt = 0;
+        if (c.brakes) bt = !a->on_ground ? (a->gear_down ? 0.4f : 1.0f) : (ac_speed(a) > 15 ? 1.0f : 0.0f);
+        if (a->spd_brake < bt) a->spd_brake = fminf(bt, a->spd_brake + dt * 0.7f);
+        if (a->spd_brake > bt) a->spd_brake = fmaxf(bt, a->spd_brake - dt * 0.7f);
+    }
+
     /* control surfaces follow the stick (they show in the model and the cockpit) */
     float k_cs = fminf(1, dt * 8);
     a->elev += (c.pitch - a->elev) * k_cs;
@@ -458,36 +530,45 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     a->rud += (c.yaw - a->rud) * k_cs;
 
     /* lift and drag */
-    float flapfac = a->flaps / (float)FLAP_STEPS;
-    float astall = s->alpha_stall - 0.02f * flapfac;
-    float clmax = s->cl0 + s->cla * astall + s->flap_cl * flapfac;
-    float cl = s->cl0 + s->cla * alpha + s->flap_cl * flapfac;
-    a->stall = 0;
-    if (alpha > astall) {
-        cl = clmax * fmaxf(0.45f, 1.0f - (alpha - astall) * 2.2f);
-        a->stall = !a->on_ground && V > 3;
-    } else if (cl < -clmax * 0.7f) {
-        cl = -clmax * 0.7f;
+    float st_drag, roll_inertia;
+    stores_load(a, &st_drag, &roll_inertia);
+    float clmax;
+    float cl = lift_coef(s, alpha, astall, flapfac, &clmax);
+    a->stall = alpha > astall && !a->on_ground && V > 3;
+    /* ground effect: close to the ground (lower than the wing is wide) the wing makes less drag
+     * and a little more lift, so the jet floats in the flare */
+    float ge = 1.0f;
+    {
+        float span = wing_span(s);
+        float hw = (float)agl + s->gear_h * 0.8f;
+        if (hw < span) { float r = 16.0f * (hw > 0 ? hw : 0) / span; r *= r; ge = r / (1.0f + r); }
     }
-    float cd = s->cd0 + s->k_ind * cl * cl + s->flap_cd * flapfac + 0.6f * sinf(alpha) * sinf(alpha) + 0.3f * sinf(beta) * sinf(beta);
-    if (s->retract && a->gear > 0.5f) cd += 0.012f;
+    float cd = s->cd0 + st_drag + s->k_ind * ge * cl * cl + s->flap_cd * flapfac
+             + 0.6f * sinf(alpha) * sinf(alpha) + 0.3f * sinf(beta) * sinf(beta);
+    if (s->retract) cd += 0.012f * a->gear;
     if (a->stall) cd += 0.08f;
     cd += 0.05f * a->canopy;
+    cd += s->spdbrk_cd * a->spd_brake;
+    if (mach > s->mach_crit) cd += 6.0f * (mach - s->mach_crit) * (mach - s->mach_crit);   /* the air starts to bunch up */
+    if (!a->on_ground) for (int e = 0; e < 2; e++) if (a->eng_state[e] != SYS_RUN) cd += 0.002f;   /* a stopped engine windmills */
     float q = 0.5f * rho * V * V;
-    float lift = cl * q * s->wing_area;
+    float lift = cl * q * s->wing_area * (1.0f + 0.06f * (1.0f - ge));
     float drag = cd * q * s->wing_area;
     float side = -1.2f * beta * q * s->wing_area * 0.25f;
 
-    /* engines: each gives half the thrust */
-    float thrust = 0;
+    /* engines: each gives half the thrust. A high-bypass fan like the TF34 pushes hardest standing
+     * still and loses push as the speed builds and as the air thins with height. */
+    float thrust = 0, thr_e[2] = {0, 0};
     {
         float dens = rho / 1.225f;
-        float vf = V / 300.0f;
+        float lapse = powf(dens, 0.85f) * fmaxf(0.3f, 1.0f - 0.7f * mach + 0.25f * mach * mach);
         for (int e = 0; e < 2; e++) {
             if (a->eng_state[e] != SYS_RUN) continue;
             float pw = clampf((a->eng_n[e] - ENG_IDLE_N) / (1 - ENG_IDLE_N), 0, 1);
-            thrust += (0.04f + 0.96f * pw) * s->thrust * 0.5f * powf(dens, 0.75f) * (1.0f - 0.3f * (vf > 1 ? 1 : vf));
+            thr_e[e] = (0.05f + 0.95f * pw) * s->thrust * 0.5f * lapse;
+            thrust += thr_e[e];
         }
+        a->thrust_n = thrust;
         a->fuel -= ac_burn_rate(a) * dt;
         if (a->fuel <= 0 && (a->engine_on || a->apu_state != SYS_OFF)) {
             a->fuel = 0;
@@ -499,6 +580,8 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         }
         if (a->fuel < 0) a->fuel = 0;
     }
+    /* one engine alone pushes the nose away from its side (left engine alone: nose goes right) */
+    float asym = (thr_e[0] - thr_e[1]) / s->thrust;
     a->prop_spin += (5 + 45 * a->engine_rpm) * (a->engine_rpm > 0.02f) * dt;
 
     float m = ac_mass(a);
@@ -515,7 +598,20 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     a->slip = beta;
     a->vs_stall = sqrtf(2 * m * G_ACC / (rho * s->wing_area * clmax));
     a->ias = V * sqrtf(rho / 1.225f);
-    a->mach = V / (340.0f - (float)fmin(a->y, 11000) * 0.004f);
+    a->mach = mach;
+
+    /* buffet: the jet shakes a few degrees before the stall, hard once stalled, when diving too
+     * fast, and a little with the speed brakes out */
+    {
+        float bf = 0;
+        if (!a->on_ground && V > 20) {
+            bf = clampf((alpha - (astall - STALL_ROUND - 0.01f)) / (STALL_ROUND + 0.01f), 0, 1) * 0.7f;
+            if (a->stall) bf = 1;
+            if (mach > s->mach_crit) bf = fmaxf(bf, clampf((mach - s->mach_crit) * 8.0f, 0, 1));
+            bf = fmaxf(bf, a->spd_brake * 0.25f * clampf(q / 15000.0f, 0, 1));
+        }
+        a->buffet += (bf - a->buffet) * fminf(1, dt * 6);
+    }
 
     float qref = 0.5f * 1.225f * s->vr * s->vr;
     float auth = clampf(q / qref, 0.08f, 1.0f);
@@ -532,18 +628,25 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         if (N < 0) N = 0;
         Airport ap;
         int on_paved = airport_at(a->x, a->z, &ap) && ap.size != AP_STRIP;
+        /* rolling: tyres on concrete or grass. Braking: anti-skid brakes grip about 0.45 of the
+         * weight on the wheels on concrete, less on grass, and less while the wings still lift */
         float mu = on_paved ? 0.018f : 0.05f;
-        if (c.brakes || a->park_brake) mu = a->park_brake && fabsf(spd) < 1 ? 2.0f : 0.45f;
+        if (c.brakes || a->park_brake) mu = a->park_brake && fabsf(spd) < 1 ? 2.0f : on_paved ? 0.45f : 0.3f;
         float spd_new = spd + along / m * dt;
         float fd = mu * N / m * dt;
         if (spd_new > fd) spd_new -= fd;
         else if (spd_new < -fd) spd_new += fd;
         else spd_new = 0;
         if (spd_new < 0 && a->throttle < 0.05f && spd >= 0) spd_new = 0;  /* no rolling back on its own */
-        /* steering: the nose wheel when slow, the rudder when fast */
+        /* steering: the nose wheel when slow (it can't turn hard at speed or the jet would tip),
+         * the rudder once there is air over it; the tail also turns the nose into a crosswind */
+        float sp = fabsf(spd);
         float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
         float rmin = 7 + s->length * 0.35f;
-        float hrate = steer * fminf(fabsf(spd) / rmin, 0.5f) * (spd < 0 ? -1 : 1);
+        float nws = steer * fminf(sp / rmin, fminf(0.5f, 0.25f * G_ACC / fmaxf(sp, 1)));
+        nws *= clampf((45.0f - sp) / 20.0f, 0.3f, 1.0f);
+        float hrate = nws * (spd < 0 ? -1 : 1);
+        if (spd > 0) hrate += c.yaw * 0.12f * auth + beta_wind * 0.12f * auth + asym * s->eng_yaw * 0.4f;
         hdg += hrate * dt;
         a->rate[2] = hrate;
         /* lifting the nose for take-off */
@@ -588,17 +691,26 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     float cb = cosf(a->bank), sb = sinf(a->bank);
     float gs_h = sqrtf(a->vel[0] * a->vel[0] + a->vel[2] * a->vel[2]);
     float turn = G_ACC * tanf(clampf(a->bank, -1.3f, 1.3f)) / (gs_h > 15 ? gs_h : 15);   /* coordinated turn */
-    float p_t = c.pitch * s->pitch_rate * auth + turn * sb * auth;
+    /* the stick asks for a pitch rate. Slow, the tail can't move the nose fast; fast, the rate is
+     * held to what the wing can take without going past +7.33 / -3 G */
+    float vg = V > 30 ? V : 30;
+    float p_lim = c.pitch >= 0 ? (s->g_limit + 0.4f - U[1]) * G_ACC / vg : (s->g_neg + U[1]) * G_ACC / vg;   /* U[1]: the part of gravity the wing already holds up */
+    float p_t = c.pitch * fminf(s->pitch_rate * auth, p_lim) + turn * sb * auth;
+    if (a->g_load > s->g_limit) p_t -= (a->g_load - s->g_limit) * 0.3f;
+    if (a->g_load < -s->g_neg) p_t += (-s->g_neg - a->g_load) * 0.15f;
     if (a->stall) p_t -= (alpha - astall) * 2.5f + 0.12f;
-    float roll_rate = 0.4f + 2.2f * s->pitch_rate;
+    /* heavy bombs far out on the wings make the jet slower to roll */
+    float roll_rate = (0.4f + 2.2f * s->pitch_rate) / sqrtf(roll_inertia);
     float r_t = c.roll * roll_rate * auth;
     if (fabsf(c.roll) < 0.05f && fabsf(a->bank) < 0.12f) r_t -= a->bank * 0.4f;   /* settles level */
     if (a->stall && frand() < dt) a->rate[1] += (frand() - 0.5f) * 0.8f;       /* a wing drops */
-    float y_t = c.yaw * 0.35f * s->pitch_rate * auth + turn * cb + beta * 2.5f * auth;
-    float kr = fminf(1, dt * 5);
-    a->rate[0] += (p_t - a->rate[0]) * kr;
+    float y_t = c.yaw * 0.35f * s->pitch_rate * auth + turn * cb + beta * 2.5f * auth + asym * s->eng_yaw;
+    /* a heavier jet answers the stick a little more slowly */
+    float heavy = sqrtf(m / 16000.0f);
+    float kp = fminf(1, dt * 5 / heavy), kr = fminf(1, dt * 5 / roll_inertia);
+    a->rate[0] += (p_t - a->rate[0]) * kp;
     a->rate[1] += (r_t - a->rate[1]) * kr;
-    a->rate[2] += (y_t - a->rate[2]) * kr;
+    a->rate[2] += (y_t - a->rate[2]) * kp;
     rotate_body(a->rot, a->rate[0] * dt, a->rate[1] * dt, a->rate[2] * dt);
 
     for (int i = 0; i < 3; i++) a->vel[i] += Fw[i] / m * dt;

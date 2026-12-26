@@ -38,6 +38,7 @@ static const char *NAMES[SND_COUNT] = {
     "flaps", "canopy", "eng_start", "eng_stop", "ap_off",
     "caution", "v_stall", "v_pull_up", "v_low_fuel", "v_engine_out",
     "gun_hit", "rocket", "missile", "release", "explosion",
+    "speed_brake",
 };
 
 typedef struct {

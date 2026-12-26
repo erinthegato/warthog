@@ -1326,6 +1326,7 @@ static void title_update(float dt)
 static void sounds_update(float dt)
 {
     static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1, prev_eng[2];
+    static float prev_spdbrk; static int prev_sb_dir;
     static float prev_flash, run, thr;
     static int prev_step, prev_stall, prev_low_fuel, voice_q = -1;
     static float voice_t, stall_t, pull_t;
@@ -1391,7 +1392,8 @@ static void sounds_update(float dt)
             pitch[SND_WIND] = 0.8f + 0.4f * w;
             want[SND_RAIN] = rain * 0.55f;
             if (a->on_ground && at_airport && a->ias < 30) want[SND_AIRFIELD] = 0.3f;
-            if (a->stall && !a->on_ground && !a->crashed) want[SND_STALL] = 0.55f;
+            /* the stall warning tone starts in the buffet, a little before the stall itself */
+            if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
         if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; }
         /* the APU: a small turbine whine that rises as it spins up */
@@ -1410,6 +1412,12 @@ static void sounds_update(float dt)
         /* gear motor and autopilot chime, but not when a plane is first set up */
         if (prev_type == a->type && prev_mode != M_TITLE && !a->crashed) {
             if (a->gear_down != prev_gear && s->retract) audio_play(SND_GEAR, 0.6f, 1.0f);
+            /* the speed brakes: a hydraulic whoosh as they start to open or close */
+            {
+                int sb_dir = a->spd_brake > prev_spdbrk + 1e-4f ? 1 : a->spd_brake < prev_spdbrk - 1e-4f ? -1 : 0;
+                if (sb_dir && sb_dir != prev_sb_dir && m == M_FLY) audio_play(SND_SPD_BRAKE, 0.5f, sb_dir > 0 ? 1.0f : 0.92f);
+                prev_sb_dir = sb_dir;
+            }
             if (prev_ap && !a->ap_on) audio_play(SND_AP_OFF, 0.6f, 1.0f);
             /* engine starter and shutdown, heard less from outside */
             float ed = m == M_WALK ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
@@ -1457,6 +1465,7 @@ static void sounds_update(float dt)
     prev_stall = a->stall;
     prev_low_fuel = G.low_fuel_warned;
     prev_gear = a->gear_down;
+    prev_spdbrk = a->spd_brake;
     prev_eng[0] = a->eng_state[0];
     prev_eng[1] = a->eng_state[1];
     prev_type = a->type;

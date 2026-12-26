@@ -26,6 +26,7 @@ enum {
     SND_V_STALL, SND_V_PULL_UP, SND_V_LOW_FUEL, SND_V_ENGINE_OUT,  /* cockpit warning voice */
     SND_GUN_HIT,        /* 30 mm rounds landing */
     SND_ROCKET, SND_MISSILE, SND_RELEASE, SND_EXPLODE,
+    SND_SPD_BRAKE,      /* the speed brakes opening or closing */
     SND_COUNT
 };
 
