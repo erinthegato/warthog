@@ -1338,7 +1338,8 @@ int main(int argc, char **argv)
     look(-0.7f, -0.55f); run(0.01f); snap("03_left_console");
     look(0.6f, -0.5f); run(0.01f); snap("03b_right_side");
     look(0, 0.6f); run(0.01f); snap("03c_canopy_frame");
-    look(0, 0);
+    /* the engine start panel is on the left console, just behind the throttles */
+    look(-1.45f, -0.8f); run(0.01f); snap("03d_engine_panel");
 
     /* start both engines by touching the switches, like a player */
     CHECK(tap_tag("FUEL L"), "FUEL L switch on screen");
@@ -1352,6 +1353,7 @@ int main(int argc, char **argv)
     CHECK(a->apu_state == SYS_RUN, "APU should be ready");
     printf("  APU ready at %.0f s\n", sim_time);
     for (int e = 0; e < 2; e++) {
+        look(-1.45f, -0.8f);
         CHECK(tap_tag(e ? "START R" : "START L"), "start button on screen");
         CHECK(a->eng_state[e] == SYS_STARTING, "engine %d should be starting", e);
         for (int i = 0; i < 60 * 15 && a->eng_n[e] < 0.21f; i++) frame();
@@ -1360,12 +1362,14 @@ int main(int argc, char **argv)
         CHECK(tap_tag(e ? "R OFF" : "L OFF"), "throttle cutoff on the console");
         CHECK(!a->thr_cut[e], "throttle %d to IDLE by touch", e);
         if (e == 0) snap("05b_console_idle");
-        look(0, 0);
+        look(-1.45f, -0.8f);
         for (int i = 0; i < 60 * 40 && a->eng_state[e] != SYS_RUN; i++) frame();
         CHECK(a->eng_state[e] == SYS_RUN, "engine %d should be running (%s)", e, a->eng_msg);
         printf("  engine %d running at %.0f s, N %.2f\n", e, sim_time, a->eng_n[e]);
     }
+    look(-1.45f, -0.8f);
     CHECK(tap_tag("APU"), "APU switch");
+    look(0, 0);
     CHECK(tap_tag("CANOPY"), "canopy switch");
     run(5);
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
@@ -1499,8 +1503,10 @@ int main(int argc, char **argv)
     G.time_real = 1.25f;
     game_new();
     run(0.5f);
+    look(-1.45f, -0.8f);
     CHECK(tap_tag("AUTO START"), "AUTO START button on screen");
     CHECK(G.autostart, "auto start should run");
+    look(0, 0);
     for (int i = 0; i < 60 * 90 && G.autostart; i++) frame();
     log_ac("autostart");
     CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && !a->apu_sw && !a->canopy_open, "auto start should finish with both engines running");
