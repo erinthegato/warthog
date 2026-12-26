@@ -1154,7 +1154,7 @@ static void help_draw(void)
         "X (hold): brakes / speed brakes    Circle: landing gear    Square: canopy    Triangle: autopilot",
         "With the autopilot on: D-pad sets height and heading, L / R set speed",
         "SELECT or CAM: change camera    START: pause menu    NVG: night vision goggles",
-        "STARTING THE ENGINES  (touch the switches in the cockpit)",
+        "STARTING THE ENGINES  (touch the switches on the left console, behind the throttles)",
         "1. FUEL L and FUEL R on.  2. APU on, wait for APU READY.  3. Press START L.",
         "4. When it spins up, set throttle L to IDLE (left console, or D-pad up).  5. Same for the right.",
         "6. APU off, close the canopy. Easy mode: press AUTO START, or pick it in the pause menu.",
