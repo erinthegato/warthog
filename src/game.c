@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "game.h"
 #include "weapons.h"
+#include "eject.h"
 #include "campaign.h"
 #include "audio.h"
 #include "noise.h"
@@ -207,7 +208,7 @@ typedef struct {
 
 void game_save(void)
 {
-    if (G.ac.crashed || G.mode == M_TITLE) return;
+    if (G.ac.crashed || G.mode == M_TITLE || eject_active()) return;
     char p[256];
     plat_make_data_dir();
     path(p, sizeof p, "save.bin");
@@ -320,7 +321,8 @@ int game_at_airport(Airport *ap)
 int game_can_walk(void)
 {
     const PlaneSpec *s = &PLANES[G.ac.type];
-    if (G.ac.crashed) return 0;
+    if (G.ac.crashed == CRASH_LANDED) return 1;   /* a crash landing: climb out and look */
+    if (G.ac.crashed || eject_active()) return 0;
     if (ac_stopped(&G.ac)) return 1;
     return s->cabin && G.ac.ap_on && !G.ac.on_ground;
 }
@@ -386,6 +388,7 @@ void game_new(void)
     world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
     weapons_reset();
+    eject_reset();
     campaign_new();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
@@ -411,6 +414,7 @@ void game_recover(void)
     Airport ap;
     if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
+    eject_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
@@ -638,6 +642,11 @@ void game_action(int act, int delta)
         if (!a->thr_cut[e]) toast(RGB(200, 230, 255), "%s throttle to IDLE", e ? "Right" : "Left");
         break;
     }
+    case ACT_EJECT:
+        if (a->crashed) break;
+        if (a->on_ground && ac_speed(a) < 5) { toast(RGB(255, 210, 120), "Parked: climb out with the WALK button instead"); break; }
+        eject_pull();
+        break;
     case ACT_CANOPY:
         if (!a->canopy_open && a->ias > 25) { toast(RGB(255, 210, 120), "Too fast to open the canopy"); break; }
         a->canopy_open = !a->canopy_open;
@@ -863,8 +872,24 @@ static int hud_button(int b)
         weapons_wing_order(weapons_wing_state() != WG_ATTACK);
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.2f);
         return 1;
+    case HB_EJECT:
+        eject_pull();
+        return 1;
     }
     return 0;
+}
+
+int game_eject_button(void)
+{
+    const Aircraft *a = &G.ac;
+    if (a->crashed || a->on_ground || a->type != PLANE_A10 || eject_active()) return 0;
+    return weapons_damage() >= 40 || a->eng_broken[0] || a->eng_broken[1] ||
+           (a->eng_state[0] != SYS_RUN && a->eng_state[1] != SYS_RUN);
+}
+
+void game_env_step(float dt, double x, double z)
+{
+    env_update(&G.env, dt * day_rate(), dt, x, z);
 }
 
 static float dead(float v, float d) { return fabsf(v) < d ? 0 : (v - (v > 0 ? d : -d)) / (1 - d); }
@@ -938,7 +963,7 @@ static void sim_run(float dt_real)
     for (int i = 0; i < n; i++) {
         ac_step(&G.ac, h, &G.ctl, &G.env);
         if (G.ac.touchdown) break;
-        if (G.ac.crashed) break;
+        if (G.ac.crashed && G.ac.crashed != CRASH_SLIDE) break;
         if (G.tc_idx > 0) { tc_check(); if (G.tc_idx == 0) break; }
     }
     env_update(&G.env, total * day_rate(), dt_real, G.ac.x, G.ac.z);
@@ -974,8 +999,15 @@ static void flight_events(void)
         toast(RGB(255, 180, 90), "Low fuel: about %d km left", (int)ac_range_km(a));
         G.tc_idx = 0;
     }
-    if (a->crashed && G.mode != M_CRASH && G.mode != M_TITLE) {
-        audio_play(SND_CRASH, 1.0f, 1.0f);
+    if (a->crashed == CRASH_SLIDE && !G.slide_msg) {
+        G.slide_msg = 1;
+        audio_play(SND_TOUCHDOWN, 1.0f, 0.6f);
+        toast(RGB(255, 180, 90), "Belly landing! Hold on while it slides to a stop.");
+        G.tc_idx = 0;
+    }
+    if (!a->crashed) G.slide_msg = 0;
+    if (a->crashed && a->crashed != CRASH_SLIDE && G.mode != M_CRASH && G.mode != M_TITLE) {
+        if (a->crashed == CRASH_DEAD) audio_play(SND_CRASH, 1.0f, 1.0f);
         G.mode = M_CRASH;
         G.tc_idx = 0;
     }
@@ -1080,9 +1112,13 @@ void game_start_walk(void)
             float side = s->fus_h * 0.5f + 1.8f;
             ac_to_world(a, side, 0, s->length * 0.12f, &x, &y, &z);
         }
+        if (a->crashed) {
+            /* off a jet lying on its belly: you climb down over the nose and stand in front of it */
+            ac_to_world(a, -2.5f, 0, s->length * 0.5f + 3.0f, &x, &y, &z);
+        }
         G.walk_x = x; G.walk_z = z;
         G.walk_y = scene_ground(x, z);
-        G.walk_yaw = a->heading - PI_F / 2;
+        G.walk_yaw = a->crashed ? a->heading + PI_F * 0.85f : a->heading - PI_F / 2;
         G.walk_jump = 0; G.walk_vy = 0;
         G.ladder = 1;
         set_ladder(0);
@@ -1124,6 +1160,13 @@ static void walk_targets(void)
 {
     G.walk_target = WT_NONE;
     G.walk_prompt[0] = 0;
+    if (eject_walk_target(G.walk_prompt, sizeof G.walk_prompt)) { G.walk_target = WT_HELO; return; }
+    if (G.ac.crashed) {
+        /* the wreck: nothing to climb into */
+        if (world_dist(G.walk_x, G.walk_z, G.ac.x, G.ac.z) < 14)
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, eject_down() ? "This jet won't fly again" : "This jet won't fly again. Start: new jet");
+        return;
+    }
     const PlaneSpec *s = &PLANES[G.ac.type];
     double best = 1e9;
     double dp = world_dist(G.walk_x, G.walk_z, G.ac.x, G.ac.z);
@@ -1316,8 +1359,10 @@ static void walk_update(const Input *in, float dt)
         if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (G.walk_target == WT_PLANE) game_start_board();
+            else if (G.walk_target == WT_HELO) eject_board();
             else if (G.walk_target == WT_CAR) car_get_in();
             else if (G.walk_target == WT_HQ) hq_open();
+            else if (eject_down()) toast(RGB(255, 210, 120), "Walk to the helicopter once it lands");
             else toast(RGB(255, 210, 120), "Walk back to your plane to get in");
             return;
         }
@@ -1342,7 +1387,9 @@ static void walk_update(const Input *in, float dt)
         if (in_building(nx, nz, 0.3f) || in_car(nx, nz, 0.25f)) continue;
         /* on the airfield and at the main base you can go anywhere; elsewhere stay near the jet */
         Airport near;
-        if (world_dist(nx, nz, G.ac.x, G.ac.z) > lim && !airport_at(nx, nz, &near)) continue;
+        double ax = G.ac.x, az = G.ac.z;
+        eject_walk_anchor(&ax, &az);   /* after ejecting: stay near where you came down */
+        if (world_dist(nx, nz, ax, az) > lim && !airport_at(nx, nz, &near)) continue;
         G.walk_x = nx; G.walk_z = nz;
         break;
     }
@@ -1359,6 +1406,7 @@ static void walk_update(const Input *in, float dt)
     if (in->pressed & BTN_CROSS) {
         switch (G.walk_target) {
         case WT_PLANE: game_start_board(); break;
+        case WT_HELO: eject_board(); return;
         case WT_CAR: car_get_in(); break;
         case WT_HQ: hq_open(); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
@@ -1721,7 +1769,7 @@ static void sounds_update(float dt)
     int title = ui_in_title_menus();
     audio_music(title);
     int m = G.mode;
-    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH || m == M_BOARD || m == M_DRIVE;
+    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH || m == M_BOARD || m == M_DRIVE || m == M_EJECT;
     int on_foot = m == M_WALK || m == M_DRIVE || (m == M_BOARD && G.board_phase < B_STRAP);
     float muffle = world ? 1.0f : 0.25f;          /* menus over the game keep things quiet */
 
@@ -1796,7 +1844,8 @@ static void sounds_update(float dt)
             /* the stall warning tone starts in the buffet, a little before the stall itself */
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
-        if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
+        if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
+        if (world) eject_sounds(want, pitch);
 
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
@@ -1990,6 +2039,8 @@ void game_frame(const Input *in, float dt)
     case M_BOARD:
         board_update(in, dt);
         break;
+    case M_EJECT:
+        break;   /* eject_update below moves you */
     default:
         ui_input(in);
         /* a menu opened in flight pauses the game */
@@ -1997,7 +2048,10 @@ void game_frame(const Input *in, float dt)
     }
     {
         int m = G.mode;
-        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE) {
+        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE || m == M_EJECT)
+            eject_update(m == M_EJECT ? &pin : NULL, dt);
+        m = G.mode;
+        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE || m == M_EJECT) {
             weapons_update(dt * game_tc());
             campaign_update(dt * game_tc());
         }

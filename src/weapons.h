@@ -59,6 +59,11 @@ int weapons_firing(void);        /* the gun is shooting (for the sound) */
 float weapons_gun_spin(void);    /* 0..1 how fast the barrels turn */
 /* 3D: bullets, tracers, bombs, missiles, targets, fire and smoke (after the scene, before the plane) */
 void weapons_draw(void);
+/* a puff of something at a world place: FX_* (size in metres) */
+enum { FX_SPARK, FX_DUST, FX_FIRE, FX_SMOKE, FX_BLAST };
+void weapons_fx(int kind, double x, double y, double z, float size);
+/* a helicopter like the escorted ones (the rescue helicopter), nose along hdg, rotor = blade angle */
+void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, float bank, float rotor);
 /* 2D: the gun pipper, bomb fall line, target boxes and the weapons panel */
 void weapons_hud(int cockpit, int level);
 /* targets, for missions and tests */

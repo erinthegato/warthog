@@ -20,6 +20,8 @@ enum {
     SND_GEAR_AIR,       /* the wheels hanging out in the airflow */
     SND_HYDRAULIC,      /* the hydraulic pump while the gear moves */
     SND_RADIO,          /* radio hiss while someone talks */
+    SND_SCRAPE,         /* the jet's belly grinding along in a belly landing */
+    SND_ROTOR,          /* the rescue helicopter's blades */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
@@ -34,6 +36,8 @@ enum {
     SND_SPD_BRAKE,      /* the speed brakes opening or closing */
     SND_GEAR_LOCK,      /* the gear locking up or down */
     SND_RADIO_ON, SND_RADIO_OFF,   /* the radio squelch opening and closing */
+    SND_EJECT,          /* the canopy blowing off and the seat's rocket */
+    SND_CHUTE,          /* the parachute snapping open */
     SND_COUNT
 };
 

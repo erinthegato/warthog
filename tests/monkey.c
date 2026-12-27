@@ -13,6 +13,7 @@
 #include "../src/audio.h"
 #include "../src/cockpit.h"
 #include "../src/weapons.h"
+#include "../src/eject.h"
 #include "../src/campaign.h"
 #ifdef R3D_GPU
 #include "../src/r3d_gpu.h"
@@ -39,7 +40,7 @@ static int fin(double v) { return isfinite(v); }
 static void check(void)
 {
     Aircraft *a = &G.ac;
-    if (G.mode < M_TITLE || G.mode > M_DRIVE) BAD("unknown mode");
+    if (G.mode < M_TITLE || G.mode > M_EJECT) BAD("unknown mode");
     if (!fin(a->x) || !fin(a->y) || !fin(a->z)) BAD("jet position is not a number");
     for (int k = 0; k < 3; k++) if (!fin(a->vel[k]) || !fin(a->rate[k])) { BAD("jet speed or turn rate is not a number"); break; }
     for (int k = 0; k < 9; k++) if (!fin(a->rot[k])) { BAD("jet attitude is not a number"); break; }
@@ -110,6 +111,7 @@ static void escape(void)
     for (int k = 0; k < 36 && !playable(G.mode); k++) {
         trail[nt++] = G.mode;
         if (G.mode == M_BOARD) { run(0.5f); continue; }   /* boarding finishes by itself */
+        if (G.mode == M_EJECT) { for (int i = 0; i < 60 * 240 && G.mode == M_EJECT; i++) frame(); continue; }   /* so does the chute */
         if (G.mode == M_TITLE) { for (int i = 0; i < 5; i++) press(BTN_UP); press(BTN_CROSS); }   /* Continue or New game */
         else if (G.mode == M_CRASH || G.mode == M_DEBRIEF) press(BTN_CROSS);
         else press(seq[k % 6]);
@@ -240,6 +242,20 @@ static void sc_night(void)
     random_play(2 + frand() * 5, 0);
 }
 
+static void a_belly(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, -ap->len / 2 + 200 + frand() * 600, frand2() * 10, &x, &z);
+    ac_init(a, PLANE_A10, x, z, ap->hdg + frand2() * 0.1f);
+    a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0;
+    a->y = world_height(x, z) + PLANES[PLANE_A10].fus_h * 0.5f + frand() * 1.5f;
+    rot_from_hpb(a->rot, a->heading, 0.04f, frand2() * 0.1f);
+    float sp = 50 + frand() * 80;
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * sp;
+    a->vel[1] = -frand() * 3;
+}
+
 static void sc_crash(void)
 {
     chapter = "crash";
@@ -249,6 +265,25 @@ static void sc_crash(void)
     airport_point(&ap, -15000 + frand() * 5000, frand2() * 3000, &x, &z);
     teleport_air(x, z, 400 + frand() * 400, frand() * 6.283f, 130);
     G.mode = M_FLY;
+    int how = rnd() % 3;
+    if (how == 1) {
+        /* eject: random stick under the chute, maybe the pause menu, then the helicopter or a walk */
+        game_action(ACT_EJECT, 0); game_action(ACT_EJECT, 0);
+        if (G.mode != M_EJECT) BAD("two pulls of the handle didn't eject (mode %d)", G.mode);
+        random_play(3 + frand() * 6, 0);
+        for (int i = 0; i < 60 * 240 && G.mode == M_EJECT; i++) { in.lx = frand2(); in.rx = frand2() * 0.5f; frame(); }
+        memset(&in, 0, sizeof in);
+        if (G.mode == M_EJECT) BAD("still under the chute after 4 minutes");
+        random_play(2 + frand() * 6, 0);
+        return;
+    }
+    if (how == 2) {
+        /* gear up onto the ground: a belly slide (or a crash), then the crash landing screen */
+        a_belly(&ap);
+        for (int i = 0; i < 60 * 60 && G.mode == M_FLY; i++) frame();
+        if (G.mode == M_CRASH && G.ac.crashed == CRASH_LANDED && rnd() % 2) { press(BTN_SQUARE); random_play(2 + frand() * 4, 0); }
+        return;
+    }
     for (int i = 0; i < 60 * 90 && G.mode != M_CRASH; i++) { in.ly = 1; in.lx = 0.3f; frame(); }
     memset(&in, 0, sizeof in);
     if (G.mode != M_CRASH) BAD("a dive into the ground didn't crash");

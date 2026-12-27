@@ -4,6 +4,14 @@ A low-poly A-10 Warthog flight sim for the PS Vita, written in C with VitaSDK.
 
 Work in progress. The first flyable version is being built on a branch.
 
+## In trouble
+
+- **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet
+  is badly hit or the engines are out, or pick Eject! in the pause menu. Steer the chute with the left
+  stick. A rescue helicopter, Jolly 1, flies out from your base: walk to it and press X.
+- **Belly landing:** touch down with the gear up, gently, and the jet slides to a stop on its belly.
+  You walk away, and a new jet waits at the base. Too fast and it's a crash.
+
 ## The 3D model
 
 The A-10 is in Blender: see [models/README.md](models/README.md) for how to open

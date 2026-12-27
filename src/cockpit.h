@@ -19,6 +19,7 @@ enum {
     ACT_MFD_L, ACT_MFD_R,              /* tap a side screen to zoom it */
     ACT_MFD_OSB,                       /* a button round the zoomed screen (delta = which, 0..19) */
     ACT_WPN_NEXT, ACT_MASTER_ARM,      /* from the weapons page */
+    ACT_EJECT,                         /* the yellow handle on the seat: pull it twice to eject */
     ACT_COUNT
 };
 

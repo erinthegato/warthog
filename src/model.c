@@ -7,6 +7,8 @@
 #include "scene.h"
 #include "a10_data.h"
 
+static int g_canopy_gone;   /* the canopy was blown off (an ejection) */
+
 static PlaneModel g_models[NUM_PLANES];   /* the detailed model, made in Blender (models/a10.blend) */
 static PlaneModel g_far[NUM_PLANES];      /* the simple model built from shapes in code, for far away */
 static Mesh g_stores[STORE_ALL];
@@ -869,7 +871,7 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             xf_local(&t, xf, pm->rud2_hinge[0], pm->rud2_hinge[1], pm->rud2_hinge[2], 1, a->rud * 0.4f);
             mesh_draw(&pm->rud2, &t);
         }
-        if (pm->canopy.nv) {
+        if (pm->canopy.nv && !g_canopy_gone) {
             xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 0, a->canopy * 0.5f);
             mesh_draw(&pm->canopy, &t);
         }
@@ -1052,6 +1054,7 @@ static Mesh g_lad_sec[LAD_SECTIONS], g_lad_door, g_lad_well;
 static float g_lad_foot[3], g_lad_up[3], g_lad_out[3], g_lad_len, g_lad_sec_len, g_lad_tilt;
 static int g_lad_built;
 static float g_ladder;
+void model_set_canopy_gone(int gone) { g_canopy_gone = gone; }
 
 static float smooth01(float t)
 {

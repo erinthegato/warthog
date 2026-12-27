@@ -43,6 +43,7 @@ add_executable(${PROJECT_NAME}
   src/audio.c
   src/a10_data.c
   src/weapons.c
+  src/eject.c
   src/tgp.c
   src/campaign.c
 )
@@ -126,4 +127,8 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/radio.ogg snd/radio.ogg
   FILE snd/radio_on.ogg snd/radio_on.ogg
   FILE snd/radio_off.ogg snd/radio_off.ogg
+  FILE snd/scrape.ogg snd/scrape.ogg
+  FILE snd/rotor.ogg snd/rotor.ogg
+  FILE snd/eject.ogg snd/eject.ogg
+  FILE snd/chute.ogg snd/chute.ogg
 )

@@ -1188,6 +1188,8 @@ static void build(Cockpit *ck, int type)
         fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.05f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
         fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.19f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
     }
+    /* the right handle ejects (touch the front of it; it's low, so look down to find it) */
+    add_ctl(ck, K_HOT, ACT_EJECT, FR_PLANE, E[0] + 0.27f, E[1] - 0.64f, E[2] + 0.2f, 0);
 
     /* the two side screens (MFCDs): a map on the left, engines on the right to start with; tap
      * one to see it big with its buttons */
@@ -1549,7 +1551,7 @@ static const char *NAMES[ACT_COUNT] = {"", "Throttle", "Flaps", "Landing gear", 
     "APU", "Left fuel pump", "Right fuel pump", "Start left engine", "Start right engine",
     "Left throttle", "Right throttle", "Canopy",
     "Taxi light", "Cockpit lights", "Drop tank feed", "Crossfeed", "Bingo fuel", "Master caution",
-    "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm"};
+    "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm", "Ejection handle"};
 
 static const char *sys_word(int st) { return st == SYS_RUN ? "RUNNING" : st == SYS_STARTING ? "STARTING" : "OFF"; }
 
@@ -1589,6 +1591,7 @@ const char *cockpit_label(const Aircraft *a)
         else snprintf(buf, sizeof buf, "%s %d lb", n, (int)(a->bingo * 2.2046f + 0.5f));
         break;
     case ACT_MCAUTION: snprintf(buf, sizeof buf, "%s: %s", n, g_info.master_caution ? "press to reset" : "off"); break;
+    case ACT_EJECT: snprintf(buf, sizeof buf, "%s: pull twice to eject", n); break;
     case ACT_MFD_L: case ACT_MFD_R: snprintf(buf, sizeof buf, "%s: %s", n, PAGE_NAME[g_page[c->action == ACT_MFD_R]]); break;
     default: snprintf(buf, sizeof buf, "%s %s", n, target_of(c, a) > 0.5f ? "ON" : "OFF"); break;
     }
@@ -1632,6 +1635,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_XFEED: t->text = "XFEED"; t->state = a->xfeed ? 2 : 0; break;
         case ACT_BINGO: t->text = "BINGO"; t->state = a->fuel <= a->bingo ? 2 : 0; break;
         case ACT_MCAUTION: t->text = "MASTER CAUTION"; t->state = g_info.master_caution ? 3 : 0; break;
+        case ACT_EJECT: t->text = "EJECT"; t->state = 3; break;
         }
         if (t->text) n++;
     }

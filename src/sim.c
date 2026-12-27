@@ -389,8 +389,8 @@ void ac_to_world(const Aircraft *a, float lx, float ly, float lz, double *wx, do
 
 static void crash(Aircraft *a, const char *why)
 {
-    if (a->crashed) return;
-    a->crashed = 1;
+    if (a->crashed && a->crashed != CRASH_SLIDE) return;
+    a->crashed = CRASH_DEAD;
     a->ap_on = 0;
     snprintf(a->crash_reason, sizeof a->crash_reason, "%s", why);
     memset(a->vel, 0, sizeof a->vel);
@@ -490,11 +490,59 @@ static float lift_coef(const PlaneSpec *s, float alpha, float astall, float flap
     return cmax * (1.0f - 0.4f * fminf(1.0f, (alpha - astall) / 0.15f));
 }
 
+/* the jet sliding on its belly after landing with the gear up: the ground scrubs the speed off,
+ * the tail swings a little, and it stops in a few hundred metres (less on grass) */
+static void belly_slide(Aircraft *a, float dt)
+{
+    const PlaneSpec *s = &PLANES[a->type];
+    Airport ap;
+    int at = airport_at(a->x, a->z, &ap);
+    float spd = ac_speed(a);
+    a->engine_rpm = fmaxf(0, a->engine_rpm - dt * 0.15f);
+    if (spd < 0.4f) {
+        a->vel[0] = a->vel[1] = a->vel[2] = 0;
+        memset(a->rate, 0, sizeof a->rate);
+        a->crashed = CRASH_LANDED;
+        snprintf(a->crash_reason, sizeof a->crash_reason, "Belly landing - you walked away");
+        a->ias = a->gs = 0;
+        return;
+    }
+    float dec = (at ? 0.42f : 0.62f) * 9.81f + 0.002f * spd * spd;   /* rubbing, and the air */
+    float nsp = fmaxf(0, spd - dec * dt);
+    /* the nose wanders a little as it grinds along; the slide slowly follows the nose */
+    rotate_body(a->rot, 0, 0, a->rate[2] * dt);
+    a->rate[2] *= 1.0f - fminf(1.0f, dt * 0.4f);
+    update_angles(a);
+    float hx = sinf(a->heading), hz = cosf(a->heading);
+    float vx = a->vel[0] / spd, vz = a->vel[2] / spd;
+    float k = fminf(1.0f, dt * 0.6f);
+    vx += (hx - vx) * k; vz += (hz - vz) * k;
+    float l = sqrtf(vx * vx + vz * vz);
+    if (l < 1e-4f) { vx = hx; vz = hz; l = 1; }
+    a->vel[0] = vx / l * nsp;
+    a->vel[2] = vz / l * nsp;
+    a->vel[1] = 0;
+    a->x += a->vel[0] * dt;
+    a->z += a->vel[2] * dt;
+    double g = gnd(a->x, a->z);
+    a->y = g + s->fus_h * 0.5f;
+    a->ias = a->gs = nsp;
+    a->vs = 0;
+    a->agl = -s->gear_h + s->fus_h * 0.5f;
+    if (world_is_water(a->x, a->z) && !airport_at(a->x, a->z, &ap)) { crash(a, "Slid into the water"); return; }
+    if (!at && nsp > 6) {
+        float fx = a->vel[0] / nsp, fz = a->vel[2] / nsp;
+        double ga = gnd(a->x + fx * 6, a->z + fz * 6);
+        if ((ga - g) / 6.0 > 0.3) crash(a, "Slid into rough ground");
+    }
+}
+
 void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
 {
     const PlaneSpec *s = &PLANES[a->type];
     Controls c = *cin;
     a->touchdown = 0;
+    if (a->crashed == CRASH_SLIDE) { belly_slide(a, dt); return; }
     if (a->crashed) return;
     float *R = a->rot, *U = a->rot + 3, *F = a->rot + 6;
 
@@ -799,10 +847,26 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         a->y = ground + gh;
         if (water) { crash(a, "Ditched in the water"); return; }
         if (vs < -s->crash_vs) { crash(a, "Landed far too hard"); return; }
-        if (s->retract && a->gear < 0.5f && spd > 8) { crash(a, "Belly landing - the gear was up"); return; }
         if (a->pitch - ground_ang < -0.1f) { crash(a, "The nose hit the ground first"); return; }
         if (fabsf(a->bank) > 0.3f) { crash(a, "A wingtip hit the ground"); return; }
         if (slope > 0.14f && !at_airport) { crash(a, "Hit the side of a hill"); return; }
+        if (s->retract && a->gear < 0.5f && spd > 8) {
+            /* gear up: it comes down on its belly. Gently enough and it slides to a stop (the
+             * A-10's wheels stick out a little even when they're up, just for this) */
+            if (spd > s->vr * 1.8f) { crash(a, "Belly landing far too fast"); return; }
+            a->crashed = CRASH_SLIDE;
+            snprintf(a->crash_reason, sizeof a->crash_reason, "Belly landing");
+            a->on_ground = 1;
+            a->ap_on = 0;
+            a->vel[1] = 0;
+            memset(a->rate, 0, sizeof a->rate);
+            a->rate[2] = (a->slip > 0 ? 1.0f : -1.0f) * (0.05f + 0.25f * fabsf(a->bank));
+            a->throttle = 0;
+            a->engine_on = 0;
+            a->eng_state[0] = a->eng_state[1] = SYS_OFF;
+            a->apu_sw = 0;
+            return;
+        }
         if (!at_airport && s->runway_need > 900 && spd > 15) { crash(a, "Big planes need a runway"); return; }
         if (spd > s->vr * 1.8f) { crash(a, "Touched down far too fast"); return; }
         a->on_ground = 1;
