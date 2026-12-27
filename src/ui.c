@@ -1285,6 +1285,8 @@ static void setting_text(int i, char *name, char *val, int n)
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
     case 19: strcpy(name, "Draw 3D on graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
+    case 22: { static const char *lv[] = {"Easy", "Normal", "Hard"};
+        strcpy(name, "Enemies"); snprintf(val, n, "%s", lv[s->enemy]); break; }
     case 21: strcpy(name, "Ground crew"); snprintf(val, n, "%s", s->crew ? "Watch them work" : "Done at once"); break;
     case SET_BUTTONS: strcpy(name, "Buttons"); snprintf(val, n, "%s", btn_changed() ? "Changed" : "Usual"); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
@@ -1317,6 +1319,7 @@ static void setting_change(int i, int d)
     case 18: CYC(s->assist, 2); break;
     case 19: CYC(s->gpu, 2); if (s->gpu) r3d_gpu_retry(); break;
     case 21: CYC(s->crew, 2); break;
+    case 22: CYC(s->enemy, 3); break;
     case SET_BUTTONS: btn_page = 1; btn_cursor = 0; break;
     }
     #undef CYC
@@ -1398,7 +1401,7 @@ static int set_page;     /* SP_* */
 static int log_page;     /* Settings > Test log is open */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS, 21};
+static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS, 21};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
 #define TOP_ROWS 4       /* Graphics, Gameplay, Test log, Back */
@@ -1406,6 +1409,8 @@ static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_
 #define TOP_ROW 64
 #define PG_Y 92
 #define PG_ROW 34
+/* a long page squeezes its rows a little so Back still fits above the help line */
+static float pg_row(int rows) { float r = (SCREEN_H - 46 - PG_Y) / (float)rows; return r < PG_ROW ? r : PG_ROW; }
 
 void ui_settings_open(int from)
 {
@@ -1487,16 +1492,16 @@ static void settings_draw(void)
     for (int i = 0; i < rows; i++) {
         char name[48], val[48];
         setting_text(page_item(i), name, val, sizeof val);
-        float y = PG_Y + i * PG_ROW;
-        if (i == G.cursor2) gfx_rect(SCREEN_W / 2 - 290, y - 2, 580, PG_ROW - 2, RGBA(80, 160, 230, 110));
-        gfx_text(SCREEN_W / 2 - 276, y + 6, 16, C_TEXT, name);
+        float row = pg_row(rows), y = PG_Y + i * row, ty = y + (row - 22) / 2;
+        if (i == G.cursor2) gfx_rect(SCREEN_W / 2 - 290, y - 2, 580, row - 2, RGBA(80, 160, 230, 110));
+        gfx_text(SCREEN_W / 2 - 276, ty, 16, C_TEXT, name);
         if (val[0]) {
             char v2[64];
             snprintf(v2, sizeof v2, page_item(i) == SET_BUTTONS ? "%s  >" : "<  %s  >", val);
             /* a long value gets smaller letters, so it never runs into the setting's name */
             float vs = 16, room = 552 - gfx_text_width(16, name) - 20, vw = gfx_text_width(vs, v2);
             if (vw > room) vs = vs * room / vw;
-            gfx_text_r(SCREEN_W / 2 + 276, y + 6 + (16 - vs) / 2, vs, C_ACC, v2);
+            gfx_text_r(SCREEN_W / 2 + 276, ty + (16 - vs) / 2, vs, C_ACC, v2);
         }
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   left/right: change   O: back");
@@ -1540,7 +1545,7 @@ static void settings_input(const Input *in)
     int item = page_item(G.cursor2);
     if (in->pressed & BTN_LEFT) { if (item >= 0) setting_change(item, -1); }
     if ((in->pressed & BTN_RIGHT) || ((in->pressed & BTN_CROSS) && item >= 0)) { if (item >= 0) setting_change(item, 1); }
-    if (in->tapped) for (int i = 0; i < rows; i++) if (in->ty >= PG_Y + i * PG_ROW - 2 && in->ty < PG_Y + (i + 1) * PG_ROW - 2) {
+    if (in->tapped) for (int i = 0; i < rows; i++) if (in->ty >= PG_Y + i * pg_row(rows) - 2 && in->ty < PG_Y + (i + 1) * pg_row(rows) - 2) {
         if (i == rows - 1) goto back;
         if (G.cursor2 == i || page_item(i) == SET_BUTTONS) setting_change(page_item(i), in->tx < SCREEN_W / 2 ? -1 : 1);
         G.cursor2 = i;

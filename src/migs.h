@@ -4,15 +4,23 @@
  * few kilometres out and its cannon from close behind, then runs out of fuel and goes home.
  * You fight back with the gun or the AIM-9s on the wing-tip rails: choose AIM-9 with Triangle,
  * put the MiG inside the seeker circle until the growl turns into a steady tone, and press O.
- * MiGs drop flares against your missiles; your own flares go out by themselves against theirs. */
+ * MiGs drop flares against your missiles; your own flares go out by themselves against theirs.
+ * A pair splits to come at you from two sides, and a MiG with you on its tail breaks hard.
+ * Enemy attack helicopters fly low over the battle and turn to shoot at you when you come in low. */
 #ifndef MIGS_H
 #define MIGS_H
 
-#define MAX_MIGS 4
+#define MAX_MIGS 6              /* MiGs and enemy helicopters together */
 
 void migs_reset(void);                 /* none in the air (a new game, a new jet) */
 /* n MiGs in a loose pair at (x, z), flying on heading hdg (radians, 0 = north). Returns how many */
 int migs_spawn(int n, double x, double z, float hdg);
+/* n enemy attack helicopters at (x, z), low, heading for the spot (hx, hz) to hunt there. Returns how many */
+int migs_spawn_helos(int n, double x, double z, double hx, double hz);
+int migs_helos_alive(void);            /* enemy helicopters still flying (and not leaving) */
+int migs_is_helo(int i);               /* the tests: MiG slot i is a helicopter */
+int migs_state(int i);                 /* the tests: MG_* state of slot i (2 attack, 4 breaking) */
+int migs_test_rounds(int i);           /* the tests: cannon rounds slot i has left */
 /* practice: two MiGs about 14 km in front of you, coming at you. Returns how many */
 int migs_practice(void);
 void migs_update(float dt);

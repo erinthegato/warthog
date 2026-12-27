@@ -70,6 +70,7 @@ static void settings_default(Settings *s)
     s->look_spring = 1;
     s->assist = 0;
     s->crew = 1;
+    s->enemy = 1;
     s->gpu = 1;
     for (int j = 0; j < NUM_JOBS; j++) s->btn_job[j] = JOB_DEFAULT[j];
 }
@@ -177,6 +178,11 @@ void settings_save(void)
 }
 
 /* each setting back inside its range: a damaged settings file must not pick a choice that isn't there */
+float game_enemy(float easy, float normal, float hard)
+{
+    return G.set.enemy <= 0 ? easy : G.set.enemy >= 2 ? hard : normal;
+}
+
 static void settings_check(Settings *s)
 {
     Settings d;
@@ -185,7 +191,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2);
 #undef FIX
 }
 
