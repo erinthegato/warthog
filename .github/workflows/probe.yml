@@ -9,8 +9,8 @@ jobs:
     steps:
       - run: |
           L=$VITASDK/arm-vita-eabi/lib
-          mkdir /tmp/e && cd /tmp/e && arm-vita-eabi-ar x $L/libSceShaccCgExt.a
-          arm-vita-eabi-nm shacccg_ext.c.obj | grep -v " r \| t \.\| b \.\| d \."
-          arm-vita-eabi-objdump -dr --no-show-raw-insn shacccg_ext.c.obj | awk '/<sceShaccCgExtEnableExtensions>:/{p=1} /^$/{p=0} p' | head -150
-          arm-vita-eabi-strings -a shacccg_ext.c.obj | head -60
-          mkdir /tmp/c && cd /tmp/c && arm-vita-eabi-ar t $L/libc.a | grep -i "sbrk\|vita\|init" ; for m in $(arm-vita-eabi-ar t $L/libc.a | grep -i "sbrk"); do arm-vita-eabi-ar x $L/libc.a $m; arm-vita-eabi-objdump -dr --no-show-raw-insn $m | head -150; done
+          mkdir /tmp/v && cd /tmp/v && arm-vita-eabi-ar x $L/libvita2d.a && ls
+          for o in *.o *.obj; do [ -f "$o" ] || continue; echo "== $o"; arm-vita-eabi-nm $o | grep " T " ; done
+          for f in vita2d_end_drawing vita2d_swap_buffers vita2d_start_drawing_advanced vita2d_pool_reset vita2d_pool_memalign vita2d_init_advanced_with_msaa vita2d_wait_rendering_done vita2d_common_dialog_update; do
+            for o in *.o *.obj; do [ -f "$o" ] || continue; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | awk -v F="<$f>:" '$0 ~ F {p=1} /^$/{p=0} p' | grep -E "<$f>:|bl|blx|R_ARM_THM_CALL|R_ARM_CALL|movw|movt" | head -80; done
+          done
