@@ -32,10 +32,20 @@ X52 FLIGHT STICK
   C: master arm    Pinkie (hold): speed brakes    Hat 1: look around    D: radio    E: camera
   T1: gear    T2: parking brake    T3 / T4: flaps up / down    T5: autopilot    T6: night vision
   If a button does the wrong thing, the button numbers can be changed in pc.ini (a controls screen is coming).
-  Any other flight stick works too, with plainer buttons. Gamepads work like the Vita's buttons.
+  Any other flight stick works too, with plainer buttons.
+
+GAMEPAD (Xbox, PlayStation, Switch Pro and most others)
+  Left stick: fly    Right stick: look around    Triggers: rudder (smooth)    Bumpers: L and R
+  A: brakes / gun    B: gear / release weapon    X: canopy / lock target    Y: autopilot / next weapon
+  D-pad up / down: power    D-pad left / right: flaps    Back: camera    Start: pause
+  Left stick click: camera    Right stick click: look ahead    Both bumpers: arm the weapons
+  In menus, walking and driving it works like the Vita's buttons. Plug it in any time.
 
 NEEDS
-  Windows 10 or 11, 64-bit, and a graphics card with OpenGL 3.3 (anything from the last ten years).
+  Windows 10 or 11, 64-bit, and graphics with OpenGL 3.3 (anything from the last ten years).
+  Laptops: built-in graphics (Intel Iris Xe / UHD, AMD Radeon Graphics) are found by themselves, and the game
+  draws at most a 1920x1080 picture with lighter edge smoothing there. A laptop that also has a graphics card
+  uses the card. If it still stutters, set msaa=0 or render_pct=75 in pc.ini.
 
 CREDITS
   A-10 model: "A-10 Thunderbolt II - Free" by bohmerang (https://skfb.ly/oLXBn),

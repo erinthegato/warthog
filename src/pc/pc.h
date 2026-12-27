@@ -30,6 +30,7 @@ typedef struct {
     signed char btn[PC_MAX_BTN];   /* for each stick button the command it gives (bit number of EXT_*), -1 none */
     int hat_look;          /* 1 = the stick's first hat looks around */
     char stick_name[64];   /* the stick these were made for */
+    int integrated;        /* not saved: 1 = the graphics are built into the processor (most laptops) */
 } PcSettings;
 
 extern PcSettings PC;
@@ -38,6 +39,7 @@ void pc_settings_defaults(void);
 void pc_stick_defaults(const char *name);   /* button and axis defaults for this stick (X52 or any other) */
 void pc_settings_load(void);
 void pc_settings_save(void);
+int pc_settings_existed(void);   /* 0 = first run: no pc.ini yet */
 
 /* window size in pixels, and where the game's 960x544 screen sits in it */
 extern int pc_win_w, pc_win_h;
@@ -45,7 +47,8 @@ extern float pc_view_x, pc_view_y, pc_view_w, pc_view_h;
 
 /* r3d_gl.c */
 int r3dgl_init(void);          /* after the window's OpenGL is made; 0 if it can't draw */
-const char *r3dgl_info(void);  /* the graphics card's name and the OpenGL version */
+const char *r3dgl_info(void);
+int r3dgl_integrated(void);   /* 1 = graphics built into the processor (Intel, AMD Radeon Graphics...) */  /* the graphics card's name and the OpenGL version */
 
 /* hotas.c: flight sticks */
 void hotas_init(void);

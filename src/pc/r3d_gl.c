@@ -297,6 +297,19 @@ static char g_info[200];
 
 const char *r3dgl_info(void) { return g_info; }
 
+int r3dgl_integrated(void)
+{
+    const char *r = (const char *)glGetString(GL_RENDERER);
+    if (!r) return 0;
+    /* graphics cards of their own say GeForce, RTX, Radeon RX, Arc A... */
+    static const char *const shared[] = {"Intel", "UHD", "Iris", "Radeon(TM) Graphics", "Radeon Graphics",
+                                         "Vega", "Radeon 7", "Radeon 6", "Radeon 8", "Adreno", "llvmpipe", "Microsoft Basic"};
+    if (strstr(r, "Arc(TM) A") || strstr(r, "Arc A")) return 0;
+    for (unsigned i = 0; i < sizeof shared / sizeof shared[0]; i++)
+        if (strstr(r, shared[i])) return 1;
+    return 0;
+}
+
 int r3dgl_init(void)
 {
     static const char *const attr[4] = {"aPos", "aUv", "aCol", "aFog"};
@@ -388,6 +401,13 @@ static void picture_size(int *w, int *h)
     int pct = PC.render_pct < 50 ? 50 : PC.render_pct > 200 ? 200 : PC.render_pct;
     *w = (int)(pc_view_w * pct / 100.0f + 0.5f);
     *h = (int)(pc_view_h * pct / 100.0f + 0.5f);
+    /* laptop graphics: at render scale 100 % or less, never draw more than a 1920x1080 picture's worth,
+       even on a high-DPI screen (2880x1800 is 2.5 times the work, for little difference) */
+    if (PC.integrated && pct <= 100 && (float)*w * *h > 1920.0f * 1080.0f) {
+        float k = sqrtf(1920.0f * 1080.0f / ((float)*w * *h));
+        *w = (int)(*w * k + 0.5f);
+        *h = (int)(*h * k + 0.5f);
+    }
     if (*w < 64) *w = 64;
     if (*h < 36) *h = 36;
 }

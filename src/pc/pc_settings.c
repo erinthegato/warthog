@@ -82,6 +82,8 @@ void pc_settings_defaults(void)
 }
 
 static char g_path[1024];
+static int g_existed;
+int pc_settings_existed(void) { return g_existed; }
 
 static const char *path(void)
 {
@@ -98,6 +100,7 @@ void pc_settings_load(void)
 {
     pc_settings_defaults();
     FILE *f = fopen(path(), "r");
+    g_existed = f != NULL;
     if (!f) return;
     char line[256];
     while (fgets(line, sizeof line, f)) {

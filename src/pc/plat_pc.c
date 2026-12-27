@@ -23,6 +23,12 @@
 #include "r3d_gpu.h"
 #include "font5x7.h"
 
+#ifdef _WIN32
+/* laptops with a graphics card as well as built-in graphics: ask for the graphics card */
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 int pc_win_w = 1920, pc_win_h = 1080;
 float pc_view_x, pc_view_y, pc_view_w = 1920, pc_view_h = 1080;
 static SDL_Window *g_win;
@@ -399,6 +405,25 @@ void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
 }
 
 int plat_cores(void) { return 1 + par_workers; }
+
+/* slow loading (the sounds) on a thread of its own, so the title keeps drawing */
+typedef struct { void (*fn)(void *); void *user; } ThreadArg;
+static int thread_entry(void *p)
+{
+    ThreadArg a = *(ThreadArg *)p;
+    free(p);
+    a.fn(a.user);
+    return 0;
+}
+
+void plat_thread(void (*fn)(void *), void *user)
+{
+    ThreadArg *a = malloc(sizeof *a);
+    SDL_Thread *t = NULL;
+    if (a) { a->fn = fn; a->user = user; t = SDL_CreateThread(thread_entry, "wh_loader", a); }
+    if (t) SDL_DetachThread(t);
+    else { free(a); fn(user); }   /* no thread: just do it now */
+}
 int plat_want_picture(void) { return 1; }
 double plat_seconds(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
 
@@ -461,7 +486,6 @@ static void audio_cb(void *user, Uint8 *stream, int len)
 
 static void audio_start(void)
 {
-    audio_mx = SDL_CreateMutex();
     SDL_AudioSpec want, got;
     SDL_zero(want);
     want.freq = AUDIO_RATE;
@@ -510,6 +534,7 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
     const Uint8 *k = SDL_GetKeyboardState(NULL);
     SDL_Keymod mod = SDL_GetModState();
     int flying = G.mode == M_FLY;
+    float pad_yaw = 0;
     unsigned b = 0, ext = 0;
     /* keys every screen uses */
     if (k[SDL_SCANCODE_ESCAPE]) b |= BTN_START;
@@ -580,8 +605,16 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
             {SDL_CONTROLLER_BUTTON_START, BTN_START}, {SDL_CONTROLLER_BUTTON_BACK, BTN_SELECT}};
         for (unsigned i = 0; i < sizeof M / sizeof M[0]; i++)
             if (SDL_GameControllerGetButton(g_pad, M[i].sb)) b |= M[i].vb;
-        if (pad_axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.4f) b |= BTN_L;
-        if (pad_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.4f) b |= BTN_R;
+        float lt = pad_axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT), rt = pad_axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+        if (flying) {
+            /* flying: the triggers are a smooth rudder (the bumpers stay L and R: arm, one wheel's brake) */
+            pad_yaw = rt - lt;
+            if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) ext |= EXT_LOOK_CENTER;
+            if (SDL_GameControllerGetButton(g_pad, SDL_CONTROLLER_BUTTON_LEFTSTICK)) ext |= EXT_CAM;
+        } else {
+            if (lt > 0.4f) b |= BTN_L;
+            if (rt > 0.4f) b |= BTN_R;
+        }
         float lx = pad_axis(SDL_CONTROLLER_AXIS_LEFTX), ly = pad_axis(SDL_CONTROLLER_AXIS_LEFTY);
         float rx = pad_axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = pad_axis(SDL_CONTROLLER_AXIS_RIGHTY);
         if (fabsf(lx) > fabsf(in->lx)) in->lx = lx;
@@ -597,6 +630,7 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
     *prev_ext = ext;
     /* the flight stick adds its own axes, buttons and hat */
     hotas_read(in);
+    if (fabsf(pad_yaw) > 0.02f) { in->ext_axes |= EXT_AX_RUDDER; in->ext_yaw = pad_yaw; }
     /* right mouse button held: look around */
     if (g_mouse_look) {
         float lx = g_look_dx / (dt > 0 ? dt : 0.016f) * 0.004f, ly = g_look_dy / (dt > 0 ? dt : 0.016f) * 0.004f;
@@ -676,12 +710,17 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("graphics: %s\n", r3dgl_info());
+    /* laptop graphics built into the processor: start with lighter smoothing (the settings can change it) */
+    PC.integrated = r3dgl_integrated();
+    if (PC.integrated && !pc_settings_existed()) PC.msaa = 2;
+    if (PC.integrated) printf("laptop graphics: picture capped at 1920x1080 worth, %dx smoothing\n", PC.msaa);
 
     par_init();
     r3d_opt.threads = plat_cores();
     plat_make_data_dir();
     hotas_init();
     open_pad();
+    audio_mx = SDL_CreateMutex();   /* before game_init: the sounds load on their own thread */
     game_init();   /* loads the game's settings too */
     G.set.gpu = 1;
     if (!shots) audio_start();
