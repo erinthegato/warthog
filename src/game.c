@@ -987,6 +987,79 @@ void game_env_step(float dt, double x, double z)
 
 static float dead(float v, float d) { return fabsf(v) < d ? 0 : (v - (v > 0 ? d : -d)) / (1 - d); }
 
+/* the PC's flight stick and flying keys (Input.ext_*): the Vita never sets them, so this does nothing there */
+static void ext_flight(const Input *in, float dt, unsigned used)
+{
+    Aircraft *a = &G.ac;
+    unsigned p = in->ext_pressed, h = in->ext_held;
+    (void)used;
+    if (in->ext_axes & EXT_AX_STICK) {
+        float pitch = in->ext_pitch, roll = in->ext_roll;
+        if (G.set.invert_pitch) pitch = -pitch;
+        if (a->ap_on && (fabsf(pitch) > 0.5f || fabsf(roll) > 0.5f)) {
+            ac_ap_engage(a, 0);
+            toast(RGB(255, 210, 120), "Autopilot off");
+        }
+        if (fabsf(pitch) > fabsf(G.ctl.pitch)) G.ctl.pitch = pitch;
+        if (fabsf(roll) > fabsf(G.ctl.roll)) G.ctl.roll = roll;
+    }
+    if ((in->ext_axes & EXT_AX_RUDDER) && fabsf(in->ext_yaw) > fabsf(G.ctl.yaw)) G.ctl.yaw = in->ext_yaw;
+
+    /* the throttle lever takes over once it is moved, and keeps the throttles until the keys,
+       the D-pad or the autopilot's speed hold move them instead */
+    static int thr_follow;
+    static float thr_ref = -1;
+    int cut = a->thr_cut[0] || a->thr_cut[1];
+    if (h & (EXT_THR_UP | EXT_THR_DOWN)) {
+        thr_follow = 0;
+        if ((p & EXT_THR_UP) && cut && a->throttle <= 0.001f) {
+            for (int e = 0; e < 2; e++) if (a->thr_cut[e]) ac_set_cut(a, e, 0);
+            toast(RGB(200, 230, 255), "Throttles to IDLE");
+            audio_play(SND_CLICK, 0.5f, 1.0f);
+        } else if (h & EXT_THR_UP) a->throttle = fminf(1, a->throttle + dt * 0.5f);
+        if (h & EXT_THR_DOWN) a->throttle = fmaxf(0, a->throttle - dt * 0.5f);
+    }
+    if (in->ext_axes & EXT_AX_THROTTLE) {
+        float t = fminf(1, fmaxf(0, in->ext_throttle));
+        if (thr_ref < 0 || a->ap_on || (in->held & (BTN_UP | BTN_DOWN)) || (h & (EXT_THR_UP | EXT_THR_DOWN))) {
+            if (thr_follow || thr_ref < 0) thr_ref = t;
+            thr_follow = 0;
+        }
+        if (!thr_follow && fabsf(t - thr_ref) > 0.03f) thr_follow = 1;
+        if (thr_follow) {
+            /* pushed forward out of OFF: over the detent to IDLE first */
+            if (cut && t > 0.04f) {
+                for (int e = 0; e < 2; e++) if (a->thr_cut[e]) ac_set_cut(a, e, 0);
+                toast(RGB(200, 230, 255), "Throttles to IDLE");
+                audio_play(SND_CLICK, 0.5f, 1.0f);
+            }
+            a->throttle = t;
+            thr_ref = t;
+        }
+    }
+    if (((h & EXT_THR_UP) || ((in->ext_axes & EXT_AX_THROTTLE) && thr_follow)) && a->park_brake && a->on_ground && a->throttle > 0.3f) {
+        a->park_brake = 0;
+        toast(RGB(200, 230, 255), "Parking brake off");
+    }
+
+    if (h & EXT_SPDBRK) G.ctl.brakes = 1;
+    if (p & EXT_GEAR) pad_action(ACT_GEAR, 0);
+    if (p & EXT_FLAPS_UP) pad_action(ACT_FLAPS, -1);
+    if (p & EXT_FLAPS_DOWN) pad_action(ACT_FLAPS, 1);
+    if (p & EXT_AP) pad_action(ACT_AP, 0);
+    if (p & EXT_CANOPY) pad_action(ACT_CANOPY, 0);
+    if (p & EXT_PARK) pad_action(ACT_PARK, 0);
+    if (p & EXT_CAM) game_cam_next(1);
+    if (p & EXT_RADIO) radio_toggle();
+    if (p & EXT_NVG) hud_button(HB_NVG);
+    if (p & EXT_MAP) hud_button(HB_MAP);
+    if (p & EXT_TIME) game_tc_next();
+    if (p & EXT_WING) hud_button(HB_WING);
+    if (p & EXT_WALK) hud_button(HB_WALK);
+    if ((p & EXT_EJECT) && a->type == PLANE_A10 && !a->on_ground && !eject_active()) eject_pull();
+    if (p & EXT_LOOK_CENTER) { G.look_yaw = 0; G.look_pitch = 0; }
+}
+
 static void fly_input(const Input *in, float dt)
 {
     Aircraft *a = &G.ac;
@@ -1041,6 +1114,9 @@ static void fly_input(const Input *in, float dt)
     }
     unsigned btn = in->pressed & ~used;
     G.ctl.brakes = (in->held & BTN_CROSS & ~used) != 0;
+    /* the stick's trigger works the wheel brakes when the gun can't fire (on the ground, master arm off) */
+    if (weapons_ext_input(in)) G.ctl.brakes = 1;
+    ext_flight(in, dt, used);
     if (btn & BTN_SQUARE) pad_action(ACT_CANOPY, 0);
     if (btn & BTN_CIRCLE) pad_action(ACT_GEAR, 0);
     if (btn & BTN_TRIANGLE) pad_action(ACT_AP, 0);

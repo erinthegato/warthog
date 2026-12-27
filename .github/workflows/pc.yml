@@ -1,0 +1,152 @@
+name: Build PC
+
+# the PC version: a Windows zip with Warthog.exe, plus a Linux run that saves 1920x1080 screenshots.
+# Pushes to main publish a release tagged pc-v0.1, pc-v0.2 ... (never marked "latest", so the Vita's
+# own v0.x releases and VitaDrop keep working as before).
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'pc/**'
+      - 'snd/**'
+      - '.github/workflows/pc.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: pc-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SDL2_VER: 2.30.10
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      num: ${{ steps.v.outputs.num }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/releases?per_page=100" -q '.[].tag_name' 2>/dev/null \
+                 | grep -E '^pc-v[0-9]+\.[0-9]+$' | sed 's/^pc-v//' | sort -t. -k1,1n -k2,2n | tail -1) || last=
+          if [ -z "$last" ]; then num=0.1; else
+            maj=$(echo "$last" | cut -d. -f1); min=$(echo "$last" | cut -d. -f2)
+            num="$maj.$((min + 1))"
+          fi
+          echo "last PC release '$last', this build pc-v$num"
+          echo "tag=pc-v$num" >> $GITHUB_OUTPUT; echo "num=$num" >> $GITHUB_OUTPUT
+
+  windows:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: SDL2 for Windows
+        run: |
+          curl -sSL -o sdl.tgz https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VER/SDL2-devel-$SDL2_VER-mingw.tar.gz
+          tar xzf sdl.tgz
+      - name: Build Warthog.exe
+        run: |
+          ver="${{ needs.version.outputs.num }} PC"
+          [ "${{ github.ref }}" = "refs/heads/main" ] || ver="$ver preview"
+          make -C pc win VERSION="$ver" SDL2_MINGW=$PWD/SDL2-$SDL2_VER/x86_64-w64-mingw32
+      - name: Zip
+        run: |
+          d=Warthog-PC
+          mkdir -p $d/pc
+          cp pc/Warthog.exe $d/
+          cp SDL2-$SDL2_VER/x86_64-w64-mingw32/bin/SDL2.dll $d/
+          cp -r snd $d/
+          [ -d tex ] && cp -r tex $d/ || true
+          cp pc/assets/DejaVuSans-Bold.ttf $d/pc/
+          cp pc/assets/DejaVu-LICENSE.txt $d/
+          cp pc/README-PC.txt $d/README.txt
+          zip -qr Warthog-PC.zip $d
+          ls -la Warthog-PC.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: warthog-pc-zip
+          path: Warthog-PC.zip
+          compression-level: 0
+
+  # the same PC code on Linux, in a virtual screen: plays a few scenes and saves 1920x1080 screenshots
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+      - name: Build and play
+        run: |
+          make -C pc
+          mkdir -p pcshots
+          export HOME=$RUNNER_TEMP/home; mkdir -p $HOME
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./pc/warthog --size 1920x1080 --shots pcshots | tee pc_run.log
+          grep -q "stick test: bank" pc_run.log
+      - name: Check and convert the screenshots
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import glob, sys
+          from PIL import Image, ImageStat
+          shots = sorted(glob.glob('pcshots/*.bmp'))
+          bad = 0
+          for f in shots:
+              im = Image.open(f).convert('RGB')
+              if im.size != (1920, 1080): print(f, 'is', im.size); bad += 1
+              if max(ImageStat.Stat(im).stddev) < 8: print(f, 'looks empty'); bad += 1
+              im.save(f[:-4] + '.png')
+          if len(shots) < 5: print('only', len(shots), 'screenshots'); bad += 1
+          sys.exit(1 if bad else 0)
+          PY
+          rm -f pcshots/*.bmp
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: pc-screenshots
+          path: pcshots
+
+  release:
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.windows.result == 'success' && needs.screenshots.result == 'success' }}
+    needs: [version, windows, screenshots]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/releases?per_page=100" -q '.[].tag_name' 2>/dev/null \
+                 | grep -E '^pc-v[0-9]+\.[0-9]+$' | sort -V | tail -1) || last=
+          {
+            echo "## Warthog for PC ${{ needs.version.outputs.tag }}"; echo
+            echo "### Changes"
+            if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then
+              git log --no-merges --format='- %s' "$last..HEAD" -- src pc snd .github/workflows/pc.yml
+            else
+              git log --no-merges --format='- %s' -1
+            fi
+            echo; echo "### Install"
+            echo "Download Warthog-PC.zip, unzip it anywhere and run Warthog.exe (Windows 10 or 11, 64-bit). See README.txt for the keys and the X52 buttons."
+          } > notes.md
+      - uses: actions/download-artifact@v6
+        with:
+          name: warthog-pc-zip
+          path: out
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Warthog PC ${{ needs.version.outputs.tag }}
+          body_path: notes.md
+          make_latest: false
+          files: out/Warthog-PC.zip

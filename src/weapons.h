@@ -54,6 +54,8 @@ void weapons_rearm(void);
 void weapons_update(float dt);
 /* the buttons while flying. Returns the buttons it used, so they don't do their normal job */
 unsigned weapons_input(const Input *in, float dt);
+/* the PC's stick buttons and keys; 1 = the gun trigger is held but can't fire (wheel brakes then) */
+int weapons_ext_input(const Input *in);
 int weapons_armed(void);
 void weapons_set_armed(int on);
 int weapons_firing(void);        /* the gun is shooting (for the sound) */

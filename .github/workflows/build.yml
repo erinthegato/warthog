@@ -2,6 +2,11 @@ name: Build VPK
 
 on:
   push:
+    # changes only to the PC version (pc.yml builds those) don't make a new Vita release
+    paths-ignore:
+      - 'src/pc/**'
+      - 'pc/**'
+      - '.github/workflows/pc.yml'
   workflow_dispatch:
 
 concurrency:

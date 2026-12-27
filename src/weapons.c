@@ -762,6 +762,36 @@ unsigned weapons_input(const Input *in, float dt)
     return used;
 }
 
+/* the PC's stick buttons and keys (Input.ext_*). Returns 1 when the gun trigger is held but the gun
+   can't fire (on the ground, or master arm off): the game uses it for the wheel brakes then. */
+int weapons_ext_input(const Input *in)
+{
+    unsigned p = in->ext_pressed, h = in->ext_held;
+    const Aircraft *a = &G.ac;
+    if (!a10()) return (h & EXT_GUN) != 0;
+    if (p & EXT_ARM) weapons_set_armed(!W.armed);
+    if (!W.armed || a->on_ground || a->crashed) {
+        if ((p & (EXT_RELEASE | EXT_WPN_NEXT | EXT_LOCK)) && !a->on_ground && !a->crashed) toast(RGB(255, 200, 90), "Master arm is off");
+        return (h & EXT_GUN) != 0;
+    }
+    if (h & EXT_GUN) {
+        if (W.gun_rounds > 0) W.firing = 1;
+        else if (p & EXT_GUN) toast(RGB(255, 200, 90), "Gun empty: land and rearm");
+        if (W.firing && G.tc_idx > 0) G.tc_idx = 0;
+    }
+    if (p & EXT_RELEASE) release();
+    if (p & EXT_WPN_NEXT) {
+        weapons_next();
+        audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
+    }
+    if (p & EXT_LOCK) {
+        int n = next_lock(W.lock);
+        if (n < 0) toast(RGB(255, 200, 90), "No target in front of the nose (within 9 km)");
+        else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------------ moving things on */
 
 static void update_gun(float dt)

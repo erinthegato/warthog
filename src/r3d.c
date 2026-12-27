@@ -11,7 +11,7 @@
 #define r3d_gpu 0
 #endif
 
-R3DOptions r3d_opt = {1, 1, 1, 1, 1, 0, 0};
+R3DOptions r3d_opt = {1, 1, 1, 1, 1, 0, 0, 1};
 int r3d_stat_tris, r3d_stat_drawn;
 
 static px16 *g_fb;
@@ -336,9 +336,10 @@ static void gpu_tri(Lane *ln, const CV *v0, const CV *v1, const CV *v2, const R3
     if (fabsf(area) < 1e-4f) return;
     /* skip triangles that cover no pixel row, as the CPU renderer does */
     float y0 = fminf(sy[0], fminf(sy[1], sy[2])), y1 = fmaxf(sy[0], fmaxf(sy[1], sy[2]));
-    int ymin = (int)ceilf(y0 - 0.5f), ymax = (int)ceilf(y1 - 0.5f);
+    float rf = r3d_opt.fine > 1 ? (float)r3d_opt.fine : 1.0f;
+    int ymin = (int)ceilf(y0 * rf - 0.5f), ymax = (int)ceilf(y1 * rf - 0.5f);
     if (ymin < 0) ymin = 0;
-    if (ymax > R3D_H) ymax = R3D_H;
+    if (ymax > (int)(R3D_H * rf)) ymax = (int)(R3D_H * rf);
     if (ymin >= ymax) return;
     float fu = 0, fv = 0;
     if (textured) {
