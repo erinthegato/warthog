@@ -25,6 +25,7 @@
 #include "../src/campaign.h"
 #include "../src/training.h"
 #include "../src/radio.h"
+#include "../src/crew.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -2239,6 +2240,130 @@ static int find_pause(const char *what)
     return 0;
 }
 
+/* the ground crew: a fuel truck, two weapons loaders with a lift cart and the crew chief do the work
+ * in front of you, one pylon at a time, and SKIP or taxiing away finishes it at once */
+static void crew_cam(float yaw, float pitch, float dist)
+{
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    G.orbit_yaw = G.ac.heading + yaw; G.orbit_pitch = pitch; G.orbit_dist = dist;
+}
+
+static void crew_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    campaign_abort();
+    crew_reset();
+    G.set.crew = 1;
+    G.set.weather = WX_CLEAR;
+    G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 13.0 * 3600.0;
+    park_at(ap);
+    G.mode = M_FLY; G.back_mode = M_FLY;
+    run(0.3f);
+    CHECK(crew_can_work(), "the crew can work on an A-10 parked at the base");
+
+    /* the jet comes back hurt, light on fuel and with an odd load */
+    unsigned char want[AC_STATIONS];
+    memcpy(want, A10_DEFAULT_LOADOUT, sizeof want);
+    want[2] = STORE_MK82; want[3] = STORE_FUEL; want[7] = STORE_FUEL;
+    a->stores[0] = STORE_NONE; a->stores[1] = STORE_NONE;
+    a->eng_broken[1] = 1;
+    CHECK(crew_jet_hurt(), "a broken engine is work for the crew chief");
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Fix the jet"), "the pause menu offers to fix the jet when it is hurt");
+    G.mode = M_FLY;
+    a->fuel = ac_fuel_max(a) * 0.3f;
+    int changes = 0;
+    for (int s = 0; s < AC_STATIONS; s++) changes += a->stores[s] != want[s];
+    CHECK(crew_start(CREW_ARM | CREW_FUEL | CREW_FIX, want, 99999.0f), "the crew come out for all three jobs");
+    CHECK(crew_jobs() == (CREW_ARM | CREW_FUEL | CREW_FIX) && crew_busy(), "they have all three jobs (%d)", crew_jobs());
+    CHECK(a->stores[3] == STORE_GBU12 && a->stores[0] == STORE_NONE, "nothing changes on the jet before they get there");
+    double tx0, tz0, cx0, cz0, tx, tz, cx, cz;
+    crew_debug(&tx0, &tz0, &cx0, &cz0);
+    run(7.0f);
+    crew_debug(&tx, &tz, &cx, &cz);
+    double td0 = hypot(tx0 - a->x, tz0 - a->z), td = hypot(tx - a->x, tz - a->z), cd = hypot(cx - a->x, cz - a->z);
+    CHECK(td < td0 - 15 && td < 16, "the fuel truck drives up beside the jet (%.0f m, was %.0f m)", td, td0);
+    CHECK(cd < hypot(cx0 - a->x, cz0 - a->z) - 8, "the weapons cart drives toward the first pylon (%.0f m)", cd);
+    crew_cam(0.9f, 0.32f, 30);
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    run(0.05f);
+    snap("121_crew_arrive");
+
+    /* the fuel flows, and a store rides up on the lift */
+    float f0 = a->fuel;
+    int lifted = 0, swapped = 0;
+    float max_fuel_seen = 0;
+    for (int i = 0; i < 60 * 90 && crew_busy(); i++) {
+        frame();
+        if (a->fuel > max_fuel_seen) max_fuel_seen = a->fuel;
+        if (!lifted && crew_lift() > 0.75f) {
+            lifted = 1;
+            crew_cam(-1.1f, 0.18f, 16);
+            for (int k = 0; k < MAX_TOASTS; k++) G.toast[k].t = 0;
+            frame();
+            snap("122_crew_loading");
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            frame(); frame();
+            snap("123_crew_panel");
+        }
+        if (a->stores[3] == STORE_FUEL) swapped = 1;
+    }
+    CHECK(lifted, "the loaders raise a store on the lift");
+    CHECK(swapped, "the old bomb comes off and a fuel tank goes on station 4");
+    CHECK(!crew_busy(), "the crew finish everything inside 100 seconds (jobs %d)", crew_jobs());
+    CHECK(max_fuel_seen > f0 + 500, "fuel flows from the truck (%.0f to %.0f kg)", f0, max_fuel_seen);
+    CHECK(!memcmp(a->stores, want, sizeof want), "every pylon ends up with what was asked for");
+    CHECK(fabsf(a->fuel - ac_fuel_max(a)) < 20, "the tanks end up full, the new drop tanks too (%.0f of %.0f kg)", a->fuel, ac_fuel_max(a));
+    CHECK(!a->eng_broken[1] && !crew_jet_hurt(), "the crew chief fixed the engine");
+    CHECK(weapons_gun_rounds() > 1000 && weapons_count(WPN_MK82) == 3, "the gun is full and the bombs count (%d rounds, %d Mk-82)",
+          weapons_gun_rounds(), weapons_count(WPN_MK82));
+    (void)changes;
+    run(20.0f);
+    crew_debug(&tx, &tz, &cx, &cz);
+    CHECK(hypot(tx - a->x, tz - a->z) > 30, "the truck drives away when they're done (%.0f m)", hypot(tx - a->x, tz - a->z));
+
+    /* the loadout screen hands the work to the loaders */
+    a->stores[4] = STORE_NONE;
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Load weapons"), "the pause menu has Load weapons");
+    press(BTN_CROSS);
+    CHECK(G.mode == M_LOADOUT, "Load weapons opens the loadout (mode %d)", G.mode);
+    press(BTN_START);
+    CHECK(G.mode == M_FLY && (crew_jobs() & CREW_ARM), "closing the loadout sends the loaders out (mode %d jobs %d)", G.mode, crew_jobs());
+    run(0.1f);
+    /* SKIP on the panel: done at once */
+    tap(560 + 390 - 37 - 4, SCREEN_H - 50 - 50 + 15);
+    CHECK(!crew_busy(), "SKIP on the ground crew panel finishes the work (jobs %d)", crew_jobs());
+
+    /* the fuel truck from the pause menu, then the jet rolls away: they hurry and finish */
+    a->fuel = ac_fuel_max(a) * 0.4f;
+    game_refuel(1.0f);
+    CHECK(crew_jobs() == CREW_FUEL, "Refuel sends the fuel truck (jobs %d)", crew_jobs());
+    run(2.0f);
+    a->x += 12;
+    run(0.2f);
+    CHECK(!crew_busy() && fabsf(a->fuel - ac_fuel_max(a)) < 1, "moving the jet finishes the fueling at once (%.0f kg)", a->fuel);
+
+    /* with the crew turned off in Settings, it's done at once like before */
+    G.set.crew = 0;
+    run(25.0f);
+    a->fuel = ac_fuel_max(a) * 0.4f;
+    game_refuel(1.0f);
+    CHECK(!crew_busy() && fabsf(a->fuel - ac_fuel_max(a)) < 1, "with the crew off, refuelling is instant");
+    G.set.crew = 1;
+    a->eng_broken[0] = 1;
+    a->on_ground = 0;
+    press(BTN_START); run(0.1f);
+    CHECK(!find_pause("Fix the jet"), "no fixing in the air");
+    G.mode = M_FLY;
+    a->on_ground = 1;
+    G.set.crew = 0;
+    crew_reset();
+    weapons_repair();
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+}
+
 /* the radio menu: who it calls, what makes sense when, and the answers */
 static void radio_tap_row(int r) { tap(10 + 150, 62 + 30 + r * 44 + 22); }
 static int radio_said(const char *who, const char *text)
@@ -2702,6 +2827,7 @@ int main(int argc, char **argv)
     G.time_real = 1.25f;
     game_new();
     run(1);
+    G.set.crew = 0;   /* the older checks want the loadout and fuel done at once; crew_test turns the crew on */
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
         /* a quick run of just the ejection and crash landing checks */
         Airport sap;
@@ -2714,6 +2840,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         radio_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "crew")) {
+        Airport sap;
+        world_start_airport(&sap);
+        crew_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -3104,6 +3237,7 @@ int main(int argc, char **argv)
     training_test();
     radio_test(&ap);
     weather_test(&ap);
+    crew_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

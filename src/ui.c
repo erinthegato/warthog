@@ -9,6 +9,7 @@
 #include "campaign.h"
 #include "training.h"
 #include "radio.h"
+#include "crew.h"
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
@@ -471,6 +472,7 @@ static void hud_fly(void)
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
     training_hud(cockpit);
     radio_draw(cockpit);
+    crew_hud(cockpit);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
     if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
@@ -690,7 +692,7 @@ choose:
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP, P_FIX };
 
 static int pause_items(Item *it)
 {
@@ -709,6 +711,7 @@ static int pause_items(Item *it)
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && G.ac.type == PLANE_A10) ADD(P_LOADOUT, "Load weapons", 1);
+    if (at && G.back_mode == M_FLY && G.ac.on_ground && crew_jet_hurt() && !(crew_jobs() & CREW_FIX)) ADD(P_FIX, "Fix the jet", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
     if ((G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) && !G.ac.crashed && !eject_active()) ADD(P_WALK, "Back to the cockpit", 1);
     if (eject_down()) ADD(P_PICKUP, "Get picked up now", 1);
@@ -767,6 +770,11 @@ static void pause_input(const Input *in)
         break;
     case P_ABORT: campaign_abort(); G.mode = G.back_mode; break;
     case P_LOADOUT: loadout_open(0); break;
+    case P_FIX:
+        if (G.set.crew && crew_start(CREW_FIX, NULL, 0)) toast(C_GOOD, "The crew chief is on the way to look at the jet");
+        else { weapons_repair(); toast(C_GOOD, "The ground crew fixed the jet"); }
+        G.mode = G.back_mode;
+        break;
     case P_WALK:
         if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) game_back_to_cockpit();
         else game_start_walk();
@@ -1250,6 +1258,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
     case 19: strcpy(name, "Draw 3D on graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
+    case 21: strcpy(name, "Ground crew"); snprintf(val, n, "%s", s->crew ? "Watch them work" : "Done at once"); break;
     case SET_BUTTONS: strcpy(name, "Buttons"); snprintf(val, n, "%s", btn_changed() ? "Changed" : "Usual"); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
     }
@@ -1280,6 +1289,7 @@ static void setting_change(int i, int d)
     case 17: s->music_vol += d; if (s->music_vol < 0) s->music_vol = 0; if (s->music_vol > 10) s->music_vol = 10; break;
     case 18: CYC(s->assist, 2); break;
     case 19: CYC(s->gpu, 2); if (s->gpu) r3d_gpu_retry(); break;
+    case 21: CYC(s->crew, 2); break;
     case SET_BUTTONS: btn_page = 1; btn_cursor = 0; break;
     }
     #undef CYC
@@ -1360,7 +1370,7 @@ enum { SP_TOP, SP_GFX, SP_PLAY };
 static int set_page;     /* SP_* */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS};
+static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS, 21};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
 #define TOP_ROWS 3       /* Graphics, Gameplay, Back */
@@ -1592,11 +1602,13 @@ static void loadout_change(int row, int d)
 }
 
 static int g_lo_tanks0, g_lo_brief;
+static unsigned char g_lo_stores0[AC_STATIONS];   /* what hung on the jet when the loadout opened */
 
 /* opens the loadout screen (from the pause menu, or from the briefing with the suggested loadout) */
 static void loadout_open(int from_brief)
 {
     g_lo_tanks0 = ac_tanks(&G.ac);
+    memcpy(g_lo_stores0, G.ac.stores, sizeof g_lo_stores0);
     g_lo_brief = from_brief;
     if (from_brief) { g_preset = CAMP.m.loadout; loadout_apply(&G.ac, g_preset); }
     G.mode = M_LOADOUT;
@@ -1606,6 +1618,16 @@ static void loadout_open(int from_brief)
 static void loadout_close(void)
 {
     Aircraft *a = &G.ac;
+    if (G.set.crew && crew_can_work()) {
+        /* the ground crew come out and do it: the loaders swap the stores one pylon at a time */
+        unsigned char want[AC_STATIONS];
+        memcpy(want, a->stores, sizeof want);
+        memcpy(a->stores, g_lo_stores0, sizeof want);
+        int jobs = CREW_ARM | (crew_jet_hurt() ? CREW_FIX : 0);
+        crew_start(jobs, want, 0);
+        audio_play(SND_GEAR, 0.4f, 1.3f);
+        toast(C_GOOD, "The weapons loaders are on their way. Tap SKIP to have it done now");
+    } else {
     weapons_rearm();
     /* new fuel tanks come full; tanks taken off take their fuel with them */
     int d = ac_tanks(a) - g_lo_tanks0;
@@ -1613,6 +1635,7 @@ static void loadout_close(void)
     if (a->fuel > ac_fuel_max(a)) a->fuel = ac_fuel_max(a);
     audio_play(SND_GEAR, 0.4f, 1.3f);
     toast(C_GOOD, d > 0 ? "Weapons loaded, gun and fuel tanks full" : "Weapons loaded and the gun is full");
+    }
     /* from the ops building at the main base: you head out to the jet */
     if (G.back_mode == M_WALK) { game_back_to_cockpit(); G.back_mode = M_FLY; }
     else G.mode = M_FLY;

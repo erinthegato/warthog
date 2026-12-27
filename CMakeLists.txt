@@ -49,6 +49,7 @@ add_executable(${PROJECT_NAME}
   src/campaign.c
   src/training.c
   src/radio.c
+  src/crew.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
@@ -135,6 +136,7 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/growl.ogg snd/growl.ogg
   FILE snd/tone.ogg snd/tone.ogg
   FILE snd/rotor.ogg snd/rotor.ogg
+  FILE snd/pump.ogg snd/pump.ogg
   FILE snd/eject.ogg snd/eject.ogg
   FILE snd/chute.ogg snd/chute.ogg
 )

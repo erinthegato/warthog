@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "campaign.h"
+#include "crew.h"
 #include "game.h"
 #include "weapons.h"
 #include "migs.h"
@@ -1277,7 +1278,8 @@ void campaign_finish(void)
     C.day++;
     make_offers();
     clear_sortie();
-    weapons_repair();   /* the ground crew patch the jet up */
+    /* the ground crew patch the jet up: you can watch the crew chief at work, or it's done at once */
+    if (!(G.set.crew && crew_jet_hurt() && crew_start(CREW_FIX, NULL, 0))) weapons_repair();
     campaign_save();
 }
 

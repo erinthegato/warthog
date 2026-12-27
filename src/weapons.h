@@ -118,7 +118,9 @@ void weapons_range_refill(void);   /* fresh targets on the range now (the road a
 #define FLARES_FULL 60
 float weapons_damage(void);          /* 0..100 */
 int weapons_flares(void);            /* flares and chaff left */
-void weapons_repair(void);           /* fix the jet and refill the flares */
+void weapons_reload(void);           /* fill the gun and the rocket pods and missiles on the stations hung now */
+void weapons_repair(void);
+void weapons_refill_flares(void);           /* fix the jet and refill the flares */
 int weapons_threat(void);            /* 0 quiet, 1 a SAM radar sees you, 2 a missile is coming */
 int weapons_hits_taken(void);
 int weapons_launches(void);          /* missiles fired at you since the last repair */
