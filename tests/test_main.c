@@ -2166,8 +2166,13 @@ static void save_files_test(void)
         game_init();
         CHECK(G.set.view_dist >= 0 && G.set.view_dist <= 2 && G.set.hud >= 0 && G.set.hud <= 2 && G.set.sound_vol <= 10 && G.set.weather < WX_COUNT,
               "damaged settings should go back inside their ranges (%d %d %d %d)", G.set.view_dist, G.set.hud, G.set.sound_vol, G.set.weather);
-        G.mode = M_SETTINGS; G.back_mode = M_TITLE; G.cursor2 = 0;
-        soft_draw = 1; for (int i = 0; i < 24; i++) press(BTN_DOWN); soft_draw = 0;
+        G.back_mode = M_TITLE; ui_settings_open(M_TITLE);
+        soft_draw = 1;
+        press(BTN_CROSS); for (int i = 0; i < 14; i++) press(BTN_DOWN);     /* every Graphics row */
+        press(BTN_CIRCLE); press(BTN_DOWN); press(BTN_CROSS);
+        for (int i = 0; i < 13; i++) press(BTN_DOWN);                        /* every Gameplay row */
+        press(BTN_CIRCLE);
+        soft_draw = 0;
         file_put("settings.bin", set, nt);
         game_init();
         CHECK(game_load(), "the good save should load again");
@@ -2499,9 +2504,26 @@ int main(int argc, char **argv)
     G.back_mode = M_FLY; G.mode = M_PAUSE; G.cursor = 0; run(0.2f);
     snap("30_pause");
     G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_zoom = 2; run(0.2f); map_fill(); snap("33_map");
-    G.mode = M_SETTINGS; G.cursor2 = 0; run(0.2f); snap("35_settings");
-    /* Settings > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
-    G.cursor2 = 20; press(BTN_CROSS);
+    ui_settings_open(M_PAUSE); run(0.2f); snap("35_settings");
+    /* the top page only picks Graphics or Gameplay */
+    {
+        Settings before = G.set;
+        press(BTN_CROSS); run(0.2f); snap("35d_settings_graphics");
+        CHECK(G.mode == M_SETTINGS, "X on Graphics should open the Graphics page (mode %d)", G.mode);
+        G.cursor2 = 0; press(BTN_RIGHT);
+        CHECK(G.set.gpu != before.gpu, "the first Graphics row should be the graphics chip (%d)", G.set.gpu);
+        press(BTN_LEFT);
+        CHECK(G.set.gpu == before.gpu, "left should put the graphics chip back (%d)", G.set.gpu);
+        press(BTN_CIRCLE);
+        CHECK(G.mode == M_SETTINGS, "O on the Graphics page should go back to the top page, not leave Settings");
+        press(BTN_DOWN); press(BTN_CROSS); run(0.2f); snap("35e_settings_gameplay");
+        G.cursor2 = 0; press(BTN_RIGHT);
+        CHECK(G.set.assist != before.assist, "the first Gameplay row should be the flying assist (%d)", G.set.assist);
+        press(BTN_LEFT);
+        CHECK(memcmp(&G.set, &before, sizeof before) == 0, "the settings should be as they were after going there and back");
+    }
+    /* Settings > Gameplay > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
+    G.cursor2 = 9; press(BTN_CROSS);
     press(BTN_RIGHT);
     CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
     {
@@ -2514,6 +2536,10 @@ int main(int argc, char **argv)
     press(BTN_CIRCLE);
     CHECK(G.mode == M_SETTINGS, "O should go back from Buttons to the settings, not leave them");
     run(0.2f); snap("35c_settings_buttons_changed");
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_SETTINGS, "O on the Gameplay page should go back to the top page");
+    press(BTN_CIRCLE);
+    CHECK(G.mode != M_SETTINGS, "O on the top page should leave Settings (mode %d)", G.mode);
     G.mode = M_HELP; run(0.2f); snap("36_help");
     game_start_walk();   /* back at the foot of the ladder */
     run(2.5f);
