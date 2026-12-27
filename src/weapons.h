@@ -107,6 +107,7 @@ int weapons_drop_point(double *p);
 void weapons_last_blast(double *p);
 /* where the range is (for the map and the tests) */
 void weapons_range_pos(double *x, double *z);
+void weapons_range_refill(void);   /* fresh targets on the range now (the road across your way in) */
 
 /* ---- enemy fire ----
  * On a mission the AA guns fire tracer bursts, SAM launchers fire radar missiles (their radar can't

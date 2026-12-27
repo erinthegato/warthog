@@ -7,6 +7,7 @@
 #include "eject.h"
 #include "migs.h"
 #include "campaign.h"
+#include "training.h"
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
@@ -425,7 +426,7 @@ static void hud_fly(void)
         if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
     }
     /* the next step of the engine start, while the jet is cold */
-    if (level < 2 && G.set.assist == 0) {
+    if (level < 2 && G.set.assist == 0 && !training_active()) {
         const char *h = game_start_hint();
         if (h) {
             float w = gfx_text_width(16, h) + 28;
@@ -465,6 +466,7 @@ static void hud_fly(void)
     }
     /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
+    training_hud(cockpit);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
     if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
@@ -574,8 +576,14 @@ void ui_hud(void)
     }
     if (G.mode == M_WALK) eject_hud();
     /* in the cockpit the messages go under the box with the touched control's name (or the camera's) */
-    if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0) draw_toasts(SCREEN_H - 40, -32);
-    else if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
+    float ty0, ty1;
+    int tbox = training_box(&ty0, &ty1);   /* the lesson's box: the messages go around it */
+    if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0) draw_toasts(tbox ? ty0 - 34 : SCREEN_H - 40, -32);
+    else if (G.mode == M_FLY && view_in_cockpit()) {
+        float ty = cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104;
+        if (tbox && ty < ty1 + 6) ty = ty1 + 6;
+        draw_toasts(ty, 32);
+    }
     else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN || G.mode == M_DRIVE || G.mode == M_EJECT) draw_toasts(SCREEN_H - 134, -32);
 }
 
@@ -678,7 +686,7 @@ choose:
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP };
 
 static int pause_items(Item *it)
 {
@@ -687,8 +695,11 @@ static int pause_items(Item *it)
     int at = game_at_airport(&ap);
     #define ADD(ID, TXT, EN) do { it[n].id = ID; snprintf(it[n].label, sizeof it[n].label, "%s", TXT); it[n++].enabled = EN; } while (0)
     ADD(P_RESUME, "Resume", 1);
-    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base())
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active())
         ADD(P_MISSIONS, "Missions (the war)", 1);
+    if (training_active()) ADD(P_TRAIN_STOP, "Stop this lesson", 1);
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active())
+        ADD(P_TRAIN, "Training lessons", 1);
     if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE || CAMP.state == CS_LOST) ADD(P_ABORT, "Call off this sortie", 1);
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
@@ -700,7 +711,7 @@ static int pause_items(Item *it)
     else if ((G.back_mode == M_WALK || G.back_mode == M_DRIVE) && G.ac.crashed && !eject_active()) ADD(P_NEWJET, "New jet at the base", 1);
     if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active()) ADD(P_EJECT, "Eject!", 1);
     if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active() && !migs_alive())
-        ADD(P_MIGS, "Practice: MiGs attack", 1);
+        if (!training_active()) ADD(P_MIGS, "Practice: MiGs attack", 1);
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
@@ -713,29 +724,32 @@ static int pause_items(Item *it)
 /* the label of pause menu line i ("" past the end), for the tests */
 const char *ui_pause_label(int i)
 {
-    static Item it[14];
+    static Item it[18];
     int n = pause_items(it);
     return i >= 0 && i < n ? it[i].label : "";
 }
 
+/* the pause menu's line height: 40, less when there are many lines, so it fits the screen */
+static float pause_row(int n) { float r = (SCREEN_H - 70) / (float)(n > 0 ? n : 1); return r < 40 ? r : 40; }
+
 static void pause_draw(void)
 {
-    Item it[14];
+    Item it[18];
     int n = pause_items(it);
-    float h = 60 + n * 40;
+    float rh = pause_row(n), h = 60 + n * rh;
     menu_box(SCREEN_W / 2 - 200, SCREEN_H / 2 - h / 2, 400, h, "Paused");
-    draw_items(it, n, G.cursor, SCREEN_W / 2 - 190, SCREEN_H / 2 - h / 2 + 50, 380, 40);
+    draw_items(it, n, G.cursor, SCREEN_W / 2 - 190, SCREEN_H / 2 - h / 2 + 50, 380, rh);
 }
 
 static void pause_input(const Input *in)
 {
-    Item it[14];
+    Item it[18];
     int n = pause_items(it);
     G.cursor = move_cursor(in, G.cursor, n);
     if ((in->pressed & (BTN_CIRCLE | BTN_START))) { G.mode = G.back_mode; return; }
-    float h = 60 + n * 40, top = SCREEN_H / 2 - h / 2 + 50;
+    float rh = pause_row(n), h = 60 + n * rh, top = SCREEN_H / 2 - h / 2 + 50;
     int chosen = -1;
-    if (in->tapped) for (int i = 0; i < n; i++) if (in->ty >= top + i * 40 && in->ty < top + i * 40 + 40 && fabsf(in->tx - SCREEN_W / 2) < 200) chosen = i;
+    if (in->tapped) for (int i = 0; i < n; i++) if (in->ty >= top + i * rh && in->ty < top + i * rh + rh && fabsf(in->tx - SCREEN_W / 2) < 200) chosen = i;
     if (in->pressed & BTN_CROSS) chosen = G.cursor;
     if (chosen < 0) return;
     G.cursor = chosen;
@@ -762,7 +776,90 @@ static void pause_input(const Input *in)
     case P_PICKUP: eject_board(); break;
     case P_NEWJET: game_recover(); break;
     case P_MIGS: G.mode = G.back_mode; migs_practice(); break;
+    case P_TRAIN: G.mode = M_TRAIN; G.cursor2 = training_lesson() >= 0 ? training_lesson() : 0; break;
+    case P_TRAIN_STOP: training_stop(); G.mode = G.back_mode; toast(C_DIM, "Lesson stopped"); break;
     }
+}
+
+/* ---- training lessons ---- */
+
+/* draw s in lines no wider than w; returns how many lines */
+static int text_wrap(float x, float y, float size, float w, u32 col, const char *s)
+{
+    char line[128];
+    int lines = 0;
+    while (*s) {
+        int n = 0, cut = 0;
+        while (s[n] && n < 126) {
+            if (s[n] == ' ') {
+                memcpy(line, s, n); line[n] = 0;
+                if (gfx_text_width(size, line) > w && cut) break;
+                cut = n;
+            }
+            n++;
+        }
+        if (!s[n]) { memcpy(line, s, n); line[n] = 0; if (gfx_text_width(size, line) > w && cut) n = cut; }
+        else if (cut) n = cut;
+        memcpy(line, s, n); line[n] = 0;
+        gfx_text(x, y + lines * (size + 6), size, col, line);
+        lines++;
+        s += n;
+        while (*s == ' ') s++;
+    }
+    return lines;
+}
+
+#define TR_X 50
+#define TR_Y 66
+#define TR_RH 54
+#define TR_W 400
+
+static void train_draw(void)
+{
+    char buf[96];
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Training lessons");
+    int passed = 0;
+    for (int i = 0; i < TRAIN_LESSONS; i++) passed += training_passed(i);
+    snprintf(buf, sizeof buf, "%d of %d passed", passed, TRAIN_LESSONS);
+    gfx_text_r(SCREEN_W - 50, 24, 15, passed == TRAIN_LESSONS ? C_GOOD : C_DIM, buf);
+    for (int i = 0; i < TRAIN_LESSONS; i++) {
+        float y = TR_Y + i * TR_RH;
+        gfx_rect(TR_X, y, TR_W, TR_RH - 6, i == G.cursor2 ? RGBA(80, 160, 230, 110) : RGBA(255, 255, 255, 18));
+        snprintf(buf, sizeof buf, "%d. %s", i + 1, training_name(i));
+        gfx_text(TR_X + 14, y + 13, 20, C_TEXT, buf);
+        if (training_passed(i)) gfx_text_r(TR_X + TR_W - 12, y + 16, 15, C_GOOD, "PASSED");
+        else if (training_lesson() == i) gfx_text_r(TR_X + TR_W - 12, y + 16, 15, C_WARN, "FLYING");
+    }
+    int c = G.cursor2;
+    float px = TR_X + TR_W + 20, pw = SCREEN_W - 50 - px;
+    gfx_panel(px, TR_Y, pw, 300);
+    gfx_text(px + 16, TR_Y + 12, 22, C_ACC, training_name(c));
+    text_wrap(px + 16, TR_Y + 52, 17, pw - 32, C_TEXT, training_about(c));
+    text_wrap(px + 16, TR_Y + 150, 14, pw - 32, C_DIM, "The jet is put in place for you. Steps show at the top of the screen and move on by themselves when you do them.");
+    gfx_rect(px, TR_Y + 320, pw, 46, RGBA(80, 160, 230, 110));
+    gfx_text_c(px + pw / 2, TR_Y + 332, 20, C_TEXT, training_lesson() == c ? "Start this lesson again" : "Start this lesson");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: start   O: back");
+}
+
+static void train_input(const Input *in)
+{
+    G.cursor2 = move_cursor(in, G.cursor2, TRAIN_LESSONS);
+    int go = (in->pressed & BTN_CROSS) != 0;
+    if (in->tapped) {
+        float px = TR_X + TR_W + 20;
+        for (int i = 0; i < TRAIN_LESSONS; i++)
+            if (in->tx > TR_X && in->tx < TR_X + TR_W && in->ty >= TR_Y + i * TR_RH && in->ty < TR_Y + (i + 1) * TR_RH) {
+                if (G.cursor2 == i) go = 1;
+                G.cursor2 = i;
+            }
+        if (in->tx > px && in->ty > TR_Y + 320 && in->ty < TR_Y + 366) go = 1;
+    }
+    if (go) {
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+        training_start(G.cursor2);
+        return;
+    }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) { G.mode = M_PAUSE; G.cursor = 0; }
 }
 
 /* the screens below can be opened from the pause menu or while walking; O goes back */
@@ -1407,6 +1504,7 @@ static void help_draw(void)
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
         "Pod: with a Maverick or GBU-12, zoom the TGP screen for its live heat camera. Tap a vehicle to lock it.",
         "MiGs: choose AIM-9, put the MiG in the circle, wait for the tone, then Circle. Gun: put the small ring on it.",
+        "Lessons: pause and pick Training lessons. An instructor shows each step at the top of the screen.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
         "In trouble: pull the yellow seat handle twice, tap EJECT twice, or pick Eject! in the pause menu.",
@@ -1796,6 +1894,7 @@ void ui_draw_mode(void)
     case M_CONFIRM_NEW: confirm_draw(); break;
     case M_LOADOUT: loadout_draw(); break;
     case M_BRIEF: brief_draw(); break;
+    case M_TRAIN: train_draw(); break;
     case M_DEBRIEF: debrief_draw(); break;
     default: break;
     }
@@ -1822,6 +1921,7 @@ void ui_input(const Input *in)
         break;
     case M_LOADOUT: loadout_input(in); break;
     case M_BRIEF: brief_input(in); break;
+    case M_TRAIN: train_input(in); break;
     case M_DEBRIEF: debrief_input(in); break;
     case M_CONFIRM_NEW:
         if (in->pressed & BTN_CROSS) game_new();

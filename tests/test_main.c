@@ -23,6 +23,7 @@
 #include "../src/migs.h"
 #include "../src/tgp.h"
 #include "../src/campaign.h"
+#include "../src/training.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -2220,6 +2221,167 @@ static void save_files_test(void)
     }
 }
 
+/* ---- training lessons: each one sets the jet up, shows its steps and moves on as they're done ---- */
+static int find_pause(const char *what)
+{
+    G.cursor = 0;
+    for (int i = 0; i < 18; i++) {
+        if (strstr(ui_pause_label(G.cursor), what)) return 1;
+        press(BTN_DOWN);
+    }
+    return 0;
+}
+
+static void training_test(void)
+{
+    Aircraft *a = &G.ac;
+    printf("training lessons\n");
+    training_reset_progress();
+    game_recover();
+    clear_toasts();
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, 0);
+    run(0.5f);
+    /* the list, from the pause menu */
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Training lessons"), "the pause menu offers the training lessons");
+    snap("110a_pause_training");
+    press(BTN_CROSS); run(0.1f);
+    CHECK(G.mode == M_TRAIN, "Training lessons opens the list (mode %d)", G.mode);
+    press(BTN_DOWN); run(0.05f);
+    snap("110_training_list");
+    press(BTN_UP); run(0.05f);
+    press(BTN_CROSS); run(0.2f);
+
+    /* 1: starting the jet, from cold */
+    CHECK(G.mode == M_FLY && training_lesson() == 0, "lesson 1 should start (mode %d, lesson %d)", G.mode, training_lesson());
+    CHECK(a->on_ground && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF, "lesson 1 starts with a cold jet");
+    snap("111_lesson_start");
+    look(-1.45f, -0.8f);
+    CHECK(tap_tag("FUEL L") && tap_tag("FUEL R"), "fuel switches on screen");
+    run(0.8f);
+    CHECK(training_step() == 1, "switching the fuel on moves the lesson on (step %d)", training_step());
+    look(0, 0);
+    game_autostart();
+    for (int i = 0; i < 60 * 120 && training_active() && training_lesson() == 0 && !training_passed(0); i++) {
+        if (a->eng_state[1] == SYS_RUN && a->canopy_open && !G.autostart) { a->canopy_open = 0; }
+        frame();
+    }
+    CHECK(training_passed(0), "lesson 1 should pass once the engines run and the canopy is shut (step %d)", training_step());
+    snap("111b_lesson_passed");
+    run(9);
+    CHECK(!training_active(), "the passed box goes away after a while");
+
+    /* 2: take-off, flown like a player with the pad */
+    training_start(1);
+    run(0.6f);
+    CHECK(a->on_ground && a->eng_state[0] == SYS_RUN && a->park_brake, "lesson 2 starts on the runway, engines running");
+    press(BTN_RIGHT); run(0.6f);
+    CHECK(a->flaps == 1 && training_step() == 1, "flaps MVR is step 1 (flaps %d, step %d)", a->flaps, training_step());
+    in.held = BTN_UP;
+    for (int i = 0; i < 60 * 4 && a->throttle < 0.95f; i++) frame();
+    in.held = 0;
+    for (int i = 0; i < 60 * 60 && a->on_ground && !a->crashed; i++) { steer(a->ias * 1.944f > 120 ? 0.2f : 0, 0); frame(); }
+    for (int i = 0; i < 60 * 3; i++) { steer(0.15f, 0); frame(); }
+    in.ly = in.lx = 0;
+    press(BTN_CIRCLE);
+    for (int i = 0; i < 60; i++) { steer(0.15f, 0); frame(); }
+    press(BTN_LEFT);
+    for (int i = 0; i < 60 * 60 && training_active() && !training_passed(1) && !a->crashed; i++) { steer(0.15f, 0); frame(); }
+    in.ly = in.lx = 0;
+    CHECK(training_passed(1), "lesson 2 should pass after the climb out (step %d, agl %.0f, gear %d, flaps %d)", training_step(), a->agl, a->gear_down, a->flaps);
+
+    /* 3: landing, from 7 km out */
+    training_start(2);
+    run(0.3f);
+    CHECK(!a->on_ground && !a->crashed && a->agl > 200, "lesson 3 starts on the approach (agl %.0f)", a->agl);
+    snap("112_lesson_landing");
+    press(BTN_CIRCLE); run(0.6f);
+    press(BTN_RIGHT); press(BTN_RIGHT); run(0.6f);
+    CHECK(a->gear_down && a->flaps == 2 && training_step() >= 2, "gear and flaps steps (step %d)", training_step());
+    {
+        Airport hap;
+        if (!airport_by_id(G.home_cell, &hap)) world_start_airport(&hap);
+        final_approach(&hap);
+    }
+    run(1);
+    CHECK(training_passed(2), "lesson 3 should pass after landing and stopping (step %d)", training_step());
+
+    /* 4: gun and rockets on the range */
+    training_start(3);
+    run(0.3f);
+    CHECK(!a->crashed && a->agl > 400 && weapons_count(WPN_ROCKETS) > 0, "lesson 4 starts near the range with rockets");
+    tap_hud(6); run(0.6f);
+    while (weapons_selected() != WPN_ROCKETS) press(BTN_TRIANGLE);
+    run(0.6f);
+    CHECK(training_step() == 2, "armed and rockets chosen (step %d)", training_step());
+    {
+        double rx, rz;
+        weapons_range_pos(&rx, &rz);
+        for (int k = 0; k < 2; k++) {
+            int ti = nearest_target(-1, rx, rz);
+            if (ti >= 0) weapons_hit_target(ti, 1e6f);
+            run(0.7f);
+        }
+    }
+    CHECK(training_passed(3), "lesson 4 should pass after two range kills (step %d)", training_step());
+
+    /* 5: a Maverick with the pod's live picture */
+    training_start(4);
+    run(0.3f);
+    tap_hud(6); run(0.6f);
+    while (weapons_selected() != WPN_MAVERICK) press(BTN_TRIANGLE);
+    run(0.6f);
+    look(0, 0);
+    CHECK(tap_action(ACT_MFD_L), "left screen on view");
+    tap_osb(3);
+    tap_osb(7);
+    run(0.6f);
+    CHECK(training_step() == 3, "the live pod picture is step 3 (step %d)", training_step());
+    snap("113_lesson_pod");
+    press(BTN_SQUARE); run(0.6f);
+    CHECK(weapons_lock() >= 0 && training_step() == 4, "Square locks a vehicle (lock %d, step %d)", weapons_lock(), training_step());
+    press(BTN_CIRCLE);
+    for (int i = 0; i < 60 * 40 && training_active() && !training_passed(4); i++) frame();
+    CHECK(training_passed(4), "lesson 5 should pass when the Maverick hits its target (step %d)", training_step());
+    tap(60, 300); run(0.1f);   /* close the zoomed screen */
+
+    /* 6: GBU-12 set-up, and 7: the MiGs come when their step starts */
+    training_start(5);
+    run(0.5f);
+    CHECK(!a->crashed && a->agl > 1500 && weapons_count(WPN_GBU12) > 0, "lesson 6 starts high with GBU-12s");
+    training_start(6);
+    run(0.3f);
+    tap_hud(6); run(0.6f);
+    while (weapons_selected() != WPN_AIM9) press(BTN_TRIANGLE);
+    run(0.8f);
+    CHECK(training_step() == 2 && migs_alive() == 2, "the lesson calls in two MiGs (step %d, MiGs %d)", training_step(), migs_alive());
+    snap("114_lesson_migs");
+
+    /* losing the jet stops the lesson; the pause menu can stop one too */
+    eject_start();
+    run(0.5f);
+    CHECK(training_active(), "the stopped box shows for a while");
+    run(9);
+    CHECK(!training_active(), "losing the jet ends the lesson");
+    game_recover();
+    migs_reset();
+    run(0.5f);
+    training_start(1);
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Stop this lesson"), "the pause menu can stop a lesson");
+    press(BTN_CROSS); run(0.1f);
+    CHECK(!training_active() && G.mode == M_FLY, "Stop this lesson ends it");
+    {
+        unsigned char buf[16];
+        long n = file_get("training.bin", buf, sizeof buf);
+        unsigned bits = 0;
+        if (n == 8) memcpy(&bits, buf + 4, 4);
+        CHECK(n == 8 && (bits & 0x1f) == 0x1f, "training.bin keeps the passed lessons (%ld bytes, bits %x)", n, bits);
+    }
+    weapons_set_armed(0);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -2273,6 +2435,11 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         eject_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "training")) {
+        training_test();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -2648,6 +2815,7 @@ int main(int argc, char **argv)
     flight_model_test(&ap);
     eject_test(&ap);
     mig_test(&ap);
+    training_test();
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

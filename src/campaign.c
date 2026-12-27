@@ -8,6 +8,7 @@
 #include "game.h"
 #include "weapons.h"
 #include "migs.h"
+#include "training.h"
 #include "world.h"
 #include "audio.h"
 #include "r3d.h"
@@ -1217,7 +1218,10 @@ void campaign_hud(int cockpit)
             }
         }
     }
-    /* the radio, under the top-left panel: newest call first, older ones dimmer */
+    /* the radio, under the top-left panel: newest call first, older ones dimmer.
+     * A flying lesson's box says it all, so the radio stays out of its way */
+    float ty0, ty1;
+    if (training_box(&ty0, &ty1)) return;
     float x = 10, w = 440, y = cockpit ? 56 : 178;
     const float ts = 13, head = 14;
     int shown[CAMP_RADIO], nl[CAMP_RADIO], ns = 0;

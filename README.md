@@ -4,6 +4,16 @@ A low-poly A-10 Warthog flight sim for the PS Vita, written in C with VitaSDK.
 
 Work in progress. The first flyable version is being built on a branch.
 
+## Training lessons
+
+Pause and pick **Training lessons**. Seven short lessons put the jet where it needs to be, show one
+step at a time at the top of the screen and move on by themselves when you have done it:
+
+1. Starting the jet  2. Take-off  3. Landing  4. Gun and rockets  5. Mavericks and the pod
+6. GBU-12 laser bombs  7. MiGs and AIM-9s
+
+Passed lessons get a tick. "Stop this lesson" in the pause menu leaves one early.
+
 ## In trouble
 
 - **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet
