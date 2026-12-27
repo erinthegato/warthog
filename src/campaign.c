@@ -832,10 +832,18 @@ void campaign_start(void)
         /* enemy fighters some days: likelier deep in their country and where the threat is heavy */
         static const float CHANCE[MIS_TYPES] = {[MIS_CAS] = 0.25f, [MIS_STRIKE] = 0.55f, [MIS_CONVOY] = 0.3f, [MIS_SAMHUNT] = 0.45f,
                                                 [MIS_ESCORT] = 0.4f, [MIS_CSAR] = 0.45f, [MIS_SPOTTER] = 0.25f};
-        float ch = CHANCE[C.m.type] + 0.12f * C.m.threat;
+        float ch = CHANCE[C.m.type] + 0.12f * C.m.threat + game_enemy(-0.1f, 0, 0.12f);
         float roll = rnd(), when = rnd();
         C.mig_at = roll < ch ? 60 + when * 180 : -1;
         C.mig_called = 0;
+        /* enemy attack helicopters over the battle: on close-in missions, where the friendlies are */
+        static const float HCH[MIS_TYPES] = {[MIS_CAS] = 0.4f, [MIS_CONVOY] = 0.3f, [MIS_ESCORT] = 0.45f, [MIS_CSAR] = 0.4f, [MIS_SPOTTER] = 0.3f};
+        float hc = HCH[C.m.type] + 0.1f * C.m.threat + game_enemy(-0.15f, 0, 0.15f);
+        /* its own dice, so the rest of the sortie comes out as it did before helicopters were added */
+        uint32_t hh = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 977u + 5u);
+        float hroll = (hh & 0xffff) / 65536.0f, hwhen = (hh >> 16) / 65536.0f;
+        C.ehelo_at = hroll < hc ? 40 + hwhen * 160 : -1;
+        C.ehelo_called = 0;
     }
     if (C.m.type == MIS_ESCORT) weapons_set_area(1, C.hx, C.hz, "LIFT");
     else weapons_set_area(1, C.m.x, C.m.z, LAB[C.m.type]);
@@ -1218,6 +1226,21 @@ void campaign_update(float dt)
             else radio(AWACS, "Warthog, Magic. A bandit, a MiG, %s of you, 22 km and closing fast! Choose your AIM-9s.", campaign_dir_word(h));
         }
     }
+    /* enemy attack helicopters come over the battle from their side, low */
+    if (C.state == CS_ACTIVE && !C.ehelo_called && C.ehelo_at >= 0 && C.sortie_secs > C.ehelo_at && !a->crashed &&
+        G.ac.type == PLANE_A10 && G.mode == M_FLY && C.airborne) {
+        C.ehelo_called = 1;
+        double tx = C.m.type == MIS_ESCORT ? C.hx : C.m.x, tz = C.m.type == MIS_ESCORT ? C.hz : C.m.z;
+        float h = C.m.axis + rnd2() * 0.5f;
+        double x = tx + sinf(h) * 7000, z = tz + cosf(h) * 7000;
+        int n = C.m.threat >= 1 || G.set.enemy >= 2 ? 2 : 1;
+        if (migs_spawn_helos(n, x, z, tx, tz))
+            radio(AWACS, n == 2 ? "Warthog, Magic. Two enemy attack helicopters, low, coming in from the %s toward %s. Your gun or AIM-9s will take them."
+                                : "Warthog, Magic. An enemy attack helicopter, low, coming in from the %s toward %s. Your gun or AIM-9s will take it.",
+                  campaign_dir_word(h), C.m.grid);
+    }
+    if (weapons_sam_moved() && C.state == CS_ACTIVE)
+        radio(AWACS, "Warthog, Magic. That SAM launcher just packed up and is moving. Look for it again.");
     const char *wm = weapons_wing_msg();
     if (wm) radio("Warthog 2", "%s", wm);
     if (a->crashed && a->crashed != CRASH_SLIDE && C.state != CS_FAILED) {

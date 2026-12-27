@@ -40,6 +40,7 @@ typedef struct {
      * of the button that does it now. Always a reshuffle of the usual buttons, so no job is lost. */
     unsigned char btn_job[8];
     int crew;             /* 0/1: the ground crew rearm, refuel and fix the jet while you watch (0: at once) */
+    int enemy;            /* 0 Easy, 1 Normal, 2 Hard: how well the enemy fights */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
@@ -239,6 +240,8 @@ void ui_draw_mode(void);
 void ui_input(const Input *in);
 const char *ui_pause_label(int i);         /* a pause menu line, for the tests */
 int ui_title_row(const char *label);
+/* the enemy setting: picks the easy, normal or hard number */
+float game_enemy(float easy, float normal, float hard);
 int ui_help_page(void);                     /* the controls page showing, for the tests */
 int ui_help_pages(void);        /* the main menu row with this label, or -1, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */

@@ -101,6 +101,9 @@ typedef struct {
     /* enemy fighters: when in the sortie they come (sortie seconds, or -1 not today) */
     float mig_at;
     int mig_called, mig_kills;
+    /* enemy attack helicopters: when they come over the battle (sortie seconds, or -1 not today) */
+    float ehelo_at;
+    int ehelo_called;
     /* the forward strip on this sortie */
     int winch_called, bingo_called;     /* Magic sent you to the strip: out of weapons, low on fuel */
     int strip_mark;                     /* the strip's marker is on the HUD */

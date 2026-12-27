@@ -8,6 +8,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "migs.h"
 #include "game.h"
 #include "weapons.h"
@@ -26,6 +27,11 @@
 #define MIG_HIT_R 7.0f          /* your rounds count as hits this close to its middle */
 #define MIG_FIGHT_SECS 150.0f   /* fuel for this long near you, then it goes home */
 #define MAX_AIM9 4
+#define HELO_SPEED 62.0f        /* the attack helicopter, m/s (about 120 knots) */
+#define HELO_TURN 0.55f
+#define HELO_HP 80.0f
+#define HELO_ROUNDS 360
+#define HELO_FIGHT_SECS 320.0f
 #define AIM9_CONE 0.21f         /* the seeker sees about 12 degrees off the nose */
 #define AIM9_MIN 300.0f
 #define AIM9_MAX 6000.0f
@@ -34,6 +40,9 @@ enum { MG_OFF, MG_INBOUND, MG_ATTACK, MG_EXTEND, MG_DEFEND, MG_LEAVE, MG_DOWN };
 
 typedef struct {
     int state, missiles, rounds, flares, burst;
+    int helo;                   /* an attack helicopter, not a MiG */
+    double hx, hz;              /* the helicopter's hunting ground */
+    float rotor, jink_t, jink, see;
     double x, y, z;
     float v[3], hdg, pitch, bank;
     float hp, state_t, fight_t, life, gun_cool, mis_cool, shot_t, flare_t, hit_t;
@@ -51,7 +60,7 @@ static Aim9 aim9[MAX_AIM9];
 static int kills, seek, seek_mig = -1, said_tone;
 static char msg[100];
 static int msg_new;
-static Mesh m_mig, m_aim9;
+static Mesh m_mig, m_aim9, m_hind, m_hind_rotor, m_hind_tail;
 static int built;
 
 static uint32_t g_rng = 0x51f15e7u;
@@ -139,6 +148,46 @@ static void build(void)
     mesh_slab(m, fin, fo, grey);
     mesh_box(m, 0, 2.2f, -6.6f, 0.09f, 0.35f, 0.35f, red);          /* a red band on the fin */
 
+    /* the attack helicopter: a long body with two cockpits one behind the other, stub wings with
+       rocket pods, in brown and green, nose toward +z (about 150 triangles with its rotors) */
+    {
+        u32 tan = RGB(120, 104, 70), green = RGB(72, 86, 56), dk = RGB(36, 38, 34), gl = RGB(60, 80, 96);
+        m = &m_hind;
+        mesh_init(m, NULL, 0);
+        static const float hz[6] = {6.2f, 5.2f, 2.5f, -1.5f, -3.5f, -4.2f};
+        static const float hy[6] = {-0.2f, 0, 0.15f, 0.3f, 0.4f, 0.45f};
+        static const float hrx[6] = {0.35f, 0.62f, 0.95f, 1.0f, 0.7f, 0.45f};
+        static const float hry[6] = {0.4f, 0.75f, 1.05f, 1.1f, 0.8f, 0.5f};
+        mesh_tube(m, 6, hz, hy, hrx, hry, 6, 0, tan, NULL, 1);
+        mesh_box(m, 0, 0.55f, 4.7f, 0.42f, 0.35f, 0.75f, gl);        /* the gunner's glass, low in front */
+        mesh_box(m, 0, 1.05f, 3.2f, 0.45f, 0.38f, 0.7f, gl);         /* the pilot's glass, higher behind */
+        mesh_box(m, 0, 1.3f, 0.2f, 0.7f, 0.42f, 1.9f, green);        /* the engines on top */
+        mesh_box(m, 0, 1.85f, 0.4f, 0.12f, 0.2f, 0.12f, dk);         /* rotor mast */
+        mesh_box(m, 0, 0.7f, -8.0f, 0.22f, 0.25f, 3.9f, tan);        /* tail boom */
+        mesh_box(m, 0, 1.7f, -11.4f, 0.1f, 1.25f, 0.55f, green);     /* fin */
+        mesh_box(m, 0, -0.75f, 5.6f, 0.14f, 0.14f, 0.5f, dk);        /* the gun under the nose */
+        for (int sd = -1; sd <= 1; sd += 2) {
+            mesh_box(m, sd * 1.75f, 0.05f, 0.6f, 0.85f, 0.07f, 0.55f, green);   /* stub wing */
+            mesh_box(m, sd * 2.1f, -0.25f, 0.6f, 0.22f, 0.22f, 0.8f, dk);       /* rocket pod */
+            mesh_box(m, sd * 1.4f, -0.25f, 0.6f, 0.2f, 0.2f, 0.75f, dk);
+            mesh_box(m, sd * 0.75f, -1.05f, 1.8f, 0.06f, 0.35f, 0.06f, dk);     /* wheels */
+            mesh_box(m, sd * 2.55f, -0.05f, 0.4f, 0.03f, 0.3f, 0.3f, mark);     /* the Kessar Pact mark */
+            mesh_box(m, sd * 2.56f, -0.05f, 0.4f, 0.03f, 0.08f, 0.3f, red);
+        }
+        mesh_init(&m_hind_rotor, NULL, 0);
+        for (int k = 0; k < 5; k++) {   /* five blades */
+            float a = k * 1.2566f, c = cosf(a), sn = sinf(a);
+            float b[4][3] = {{c * 0.4f - sn * 0.25f, 0, -sn * 0.4f - c * 0.25f}, {c * 8.6f - sn * 0.25f, 0, -sn * 8.6f - c * 0.25f},
+                             {c * 8.6f + sn * 0.25f, 0, -sn * 8.6f + c * 0.25f}, {c * 0.4f + sn * 0.25f, 0, -sn * 0.4f + c * 0.25f}};
+            float off[3] = {0, 0.05f, 0};
+            mesh_slab(&m_hind_rotor, b, off, dk);
+        }
+        mesh_box(&m_hind_rotor, 0, 0, 0, 0.35f, 0.12f, 0.35f, green);
+        mesh_init(&m_hind_tail, NULL, 0);
+        mesh_box(&m_hind_tail, 0, 0, 0, 0.03f, 1.3f, 0.12f, dk);
+        mesh_box(&m_hind_tail, 0, 0, 0, 0.03f, 0.12f, 1.3f, dk);
+    }
+
     m = &m_aim9;
     mesh_init(m, NULL, 0);
     mesh_box(m, 0, 0, 0, 0.065f, 0.065f, 1.45f, RGB(225, 225, 220));
@@ -181,14 +230,53 @@ int migs_spawn(int n, double x, double z, float hdg)
         m->home_hdg = hdg + 3.14159f;
         m->v[0] = sinf(hdg) * MIG_SPEED; m->v[1] = 0; m->v[2] = cosf(hdg) * MIG_SPEED;
         m->hp = MIG_HP;
-        m->missiles = MIG_MISSILES;
+        m->missiles = (int)game_enemy(1, MIG_MISSILES, MIG_MISSILES + 1);   /* the enemy setting */
         m->rounds = MIG_ROUNDS;
         m->flares = MIG_FLARES;
         m->mis_cool = 6 + made * 5;    /* the pair don't both fire at once */
+        m->jink = made & 1 ? 1 : -1;   /* the second one swings out to its own side, the first to the other */
         made++;
     }
     return made;
 }
+
+int migs_spawn_helos(int n, double x, double z, double hx, double hz)
+{
+    int made = 0;
+    float hdg = atan2f((float)(hx - x), (float)(hz - z));
+    for (int i = 0; i < MAX_MIGS && made < n; i++) {
+        if (mig[i].state != MG_OFF) continue;
+        Mig *m = &mig[i];
+        memset(m, 0, sizeof *m);
+        m->helo = 1;
+        m->state = MG_INBOUND;
+        /* the second one 150 m off to the side and a little behind */
+        m->x = x + cosf(hdg) * made * 150 - sinf(hdg) * made * 80;
+        m->z = z - sinf(hdg) * made * 150 - cosf(hdg) * made * 80;
+        m->y = scene_ground(m->x, m->z) + 45;
+        m->hdg = hdg;
+        m->home_hdg = hdg + 3.14159f;
+        m->v[0] = sinf(hdg) * HELO_SPEED; m->v[2] = cosf(hdg) * HELO_SPEED;
+        m->hp = HELO_HP;
+        m->rounds = HELO_ROUNDS;
+        m->flares = 8;
+        m->hx = hx + made * 300; m->hz = hz - made * 200;
+        m->jink = made & 1 ? -1 : 1;
+        m->rotor = made * 0.7f;
+        made++;
+    }
+    return made;
+}
+
+int migs_helos_alive(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_MIGS; i++) n += live(&mig[i]) && mig[i].helo && mig[i].state != MG_LEAVE;
+    return n;
+}
+int migs_is_helo(int i) { return i >= 0 && i < MAX_MIGS && mig[i].helo; }
+int migs_state(int i) { return i >= 0 && i < MAX_MIGS ? mig[i].state : 0; }
+int migs_test_rounds(int i) { return i >= 0 && i < MAX_MIGS ? mig[i].rounds : 0; }
 
 int migs_practice(void)
 {
@@ -274,7 +362,8 @@ static void fire_gun(Mig *m, const float *aim)
     if (al < 1) return;
     double fx = m->v[0] / (len3(m->v) + 1e-3f), fy = m->v[1] / (len3(m->v) + 1e-3f), fz = m->v[2] / (len3(m->v) + 1e-3f);
     float v[3];
-    for (int k = 0; k < 3; k++) v[k] = m->v[k] + (aim[k] / al + srand1() * 0.007f) * 820.0f;
+    float spread = game_enemy(0.013f, 0.007f, 0.005f);   /* the enemy setting: how well it aims */
+    for (int k = 0; k < 3; k++) v[k] = m->v[k] + (aim[k] / al + srand1() * spread) * 820.0f;
     weapons_air_shot(m->x + fx * 8, m->y + fy * 8, m->z + fz * 8, v);
     m->rounds--;
 }
@@ -287,6 +376,11 @@ static void mig_down(Mig *m, const char *by)
     weapons_fx(FX_FLASH, m->x, m->y, m->z, 10);
     play_at(SND_EXPLODE, m->x, m->y, m->z, 1.0f, 12000);
     kills++;
+    if (m->helo) {
+        toast(RGB(140, 240, 160), "Enemy helicopter shot down by your %s!", by);
+        say("Enemy helicopter down! Good kill, Warthog.");
+        return;
+    }
     toast(RGB(140, 240, 160), "MiG shot down by your %s!", by);
     say(kills > 1 ? "Splash another MiG! Good shooting, Warthog." : "Splash one MiG! Good kill, Warthog.");
 }
@@ -301,7 +395,7 @@ static void mig_hit(Mig *m, float d, const char *by)
     else if (m->state != MG_LEAVE && m->hp < 45) {   /* badly hurt: it gives up and runs for home */
         m->state = MG_LEAVE;
         m->state_t = 0;
-        say("That MiG is trailing smoke and running for home.");
+        say(m->helo ? "That helicopter is smoking and turning back." : "That MiG is trailing smoke and running for home.");
     }
 }
 
@@ -343,9 +437,11 @@ static void defend(int i, float dt)
         if (frand() < 0.05f) { s->decoyed = 1;   /* the AIM-9X is hard to fool */
             s->dx = m->x - m->v[0] * 0.05f; s->dy = m->y - 6; s->dz = m->z - m->v[2] * 0.05f; }
         /* and it breaks hard across the missile's path */
-        if (m->state == MG_ATTACK || m->state == MG_EXTEND) { m->state = MG_DEFEND; m->state_t = 0; }
+        if ((m->state == MG_ATTACK || m->state == MG_EXTEND || m->state == MG_INBOUND) && m->state != MG_DEFEND) { m->state = MG_DEFEND; m->state_t = 0; }
     }
 }
+
+static void update_helo(int i, float dt);
 
 static void update_mig(int i, float dt)
 {
@@ -373,6 +469,7 @@ static void update_mig(int i, float dt)
         }
         return;
     }
+    if (m->helo) { update_helo(i, dt); return; }
     int fly = jet_flying();
     /* you landed, crashed or got out: they go home */
     if (!fly && m->state != MG_LEAVE) { m->state = MG_LEAVE; m->state_t = 0; }
@@ -383,8 +480,22 @@ static void update_mig(int i, float dt)
     float to[3] = {(float)rx / (dist + 1e-3f), (float)ry / (dist + 1e-3f), (float)rz / (dist + 1e-3f)};
     float off = acosf(fmaxf(-1, fminf(1, fwd[0] * to[0] + fwd[1] * to[1] + fwd[2] * to[2])));
     float want[3] = {fwd[0], fwd[1], fwd[2]};
-    float spd = MIG_SPEED, turn = MIG_TURN;
+    float spd = MIG_SPEED, turn = MIG_TURN * game_enemy(0.85f, 1, 1.1f);
     if (m->state != MG_INBOUND && m->state != MG_LEAVE) m->fight_t += dt;
+    /* you sit on its tail, nose on it: it breaks hard to one side and may throw out flares first */
+    if ((m->state == MG_ATTACK || m->state == MG_EXTEND) && fly && dist < 2500 && dist > 150) {
+        float nose = (float)((-rx * a->rot[6] - ry * a->rot[7] - rz * a->rot[8]) / (dist + 1e-3f));
+        float tail = -(fwd[0] * to[0] + fwd[1] * to[1] + fwd[2] * to[2]);   /* 1: you are straight behind it */
+        if (nose > 0.95f && tail > 0.3f && frand() < dt * game_enemy(0.3f, 0.9f, 1.6f)) {
+            m->state = MG_DEFEND;
+            m->state_t = 0;
+            m->jink = -m->jink;   /* the other way from last time */
+            if (seek == 2 && seek_mig == i && m->flares > 0 && G.set.enemy > 0) {
+                m->flares -= 2;
+                for (int s2 = -1; s2 <= 1; s2 += 2) weapons_fx(FX_FLARE, m->x + s2 * 2, m->y - 1, m->z, 1.2f);
+            }
+        }
+    }
     if ((m->state == MG_ATTACK || m->state == MG_EXTEND || m->state == MG_DEFEND) &&
         (m->fight_t > MIG_FIGHT_SECS || (m->missiles == 0 && m->rounds <= 0))) {
         m->state = MG_LEAVE;
@@ -396,6 +507,12 @@ static void update_mig(int i, float dt)
         /* straight at you, a little above */
         double ty = fmax(a->y + 400, scene_ground(a->x, a->z) + 500);
         want[0] = (float)rx; want[1] = (float)(ty - m->y) * 0.6f; want[2] = (float)rz;
+        /* the pair split, each swinging out to one side, to come at you from two directions */
+        if (dist > 9000) {
+            float hr = sqrtf((float)(rx * rx + rz * rz)) + 1, out = game_enemy(0, 3500, 4500) * m->jink;
+            want[0] += (float)(rz / hr) * out;
+            want[2] -= (float)(rx / hr) * out;
+        }
         spd = 250;
         if (dist < 7500) { m->state = MG_ATTACK; m->state_t = 0; }
         break;
@@ -442,7 +559,7 @@ static void update_mig(int i, float dt)
     case MG_DEFEND: {
         /* a hard break across the missile, down toward the ground clutter */
         float rgt[3] = {cosf(m->hdg), 0, -sinf(m->hdg)};
-        float sgn = (i & 1) ? -1.0f : 1.0f;
+        float sgn = m->jink < 0 ? -1.0f : 1.0f;
         for (int k = 0; k < 3; k++) want[k] = fwd[k] * 0.3f + rgt[k] * sgn;
         want[1] = -0.25f;
         turn = MIG_TURN * 1.3f;
@@ -476,6 +593,121 @@ static void update_mig(int i, float dt)
     float bank = atanf(rate * sp / 9.8f);
     if (bank > 1.35f) bank = 1.35f;
     if (bank < -1.35f) bank = -1.35f;
+    m->bank += (bank - m->bank) * fminf(1, dt * 3);
+}
+
+/* an enemy attack helicopter: low over the battle, circling where it hunts, and when you come in
+   low and close it turns its nose and chin gun on you */
+static void update_helo(int i, float dt)
+{
+    Mig *m = &mig[i];
+    const Aircraft *a = &G.ac;
+    m->rotor += dt * 26;
+    double gy = scene_ground(m->x, m->z);
+    int fly = jet_flying();
+    if (!fly && m->state != MG_LEAVE && m->state != MG_ATTACK && m->state != MG_INBOUND) { m->state = MG_ATTACK; m->state_t = 0; }
+    double rx = a->x - m->x, ry = a->y - m->y, rz = a->z - m->z;
+    float dist = (float)sqrt(rx * rx + ry * ry + rz * rz), hd = sqrtf((float)(rx * rx + rz * rz)) + 1e-3f;
+    float sp = len3(m->v) + 1e-3f;
+    float fwd[3] = {m->v[0] / sp, 0, m->v[2] / sp};
+    float want[3] = {fwd[0], 0, fwd[2]};
+    float spd = HELO_SPEED;
+    float agl = 38 + 10 * m->jink;
+    if (m->state == MG_ATTACK || m->state == MG_DEFEND) m->fight_t += dt;
+    if (m->state != MG_LEAVE && (m->fight_t > HELO_FIGHT_SECS || m->rounds <= 0)) {
+        m->state = MG_LEAVE;
+        m->state_t = 0;
+        say("The enemy helicopters are turning back.");
+    }
+    /* it sees you: close, low enough to matter and nothing in between (looked at twice a second) */
+    m->jink_t -= dt;
+    if (m->jink_t <= 0) {
+        m->jink_t = 0.5f;
+        m->see = fly && dist < game_enemy(2400, 3200, 3800) && a->agl < 1100 && clear_line(m->x, m->y + 2, m->z, a->x, a->y, a->z) ? 1 : -1;
+    }
+    int threat = m->see > 0 && m->state != MG_LEAVE;
+    double ox = m->hx - m->x, oz = m->hz - m->z, od = sqrt(ox * ox + oz * oz) + 1e-3;
+    switch (m->state) {
+    case MG_INBOUND:
+        want[0] = (float)(ox / od); want[2] = (float)(oz / od);
+        if (od < 1300 || threat) { m->state = MG_ATTACK; m->state_t = 0; }
+        break;
+    case MG_ATTACK: {
+        if (threat) {
+            /* nose round toward you; the chin gun swings up to 35 degrees each way */
+            want[0] = (float)(rx / hd); want[2] = (float)(rz / hd);
+            spd = 40;
+            float off = acosf(fmaxf(-1, fminf(1, fwd[0] * want[0] + fwd[2] * want[2])));
+            float tgo = dist / 900.0f;
+            float lead[3] = {(float)rx + a->vel[0] * tgo, (float)ry + a->vel[1] * tgo + 4.9f * tgo * tgo, (float)rz + a->vel[2] * tgo};
+            if (m->burst > 0) {
+                m->shot_t -= dt;
+                while (m->shot_t <= 0 && m->burst > 0 && m->rounds > 0) {
+                    float al = len3(lead), v[3];
+                    float spread = game_enemy(0.022f, 0.013f, 0.009f);
+                    for (int k = 0; k < 3; k++) v[k] = m->v[k] + (lead[k] / al + srand1() * spread) * 900.0f;
+                    weapons_air_shot(m->x + fwd[0] * 5, m->y - 0.8, m->z + fwd[2] * 5, v);
+                    m->rounds--; m->burst--;
+                    m->shot_t += 1.0f / 12;
+                }
+                if (m->burst <= 0 || m->rounds <= 0) { m->burst = 0; m->gun_cool = game_enemy(4.0f, 2.5f, 1.8f); }
+            } else if (m->gun_cool <= 0 && dist < 1700 && off < 0.6f && m->rounds > 0) {
+                m->burst = 16;
+                m->shot_t = 0;
+                play_at(SND_GUN, m->x, m->y, m->z, 0.5f, 4500);
+            }
+        } else {
+            /* circle the hunting ground, about 900 m round */
+            float side = (float)m->jink;
+            want[0] = (float)(-oz / od) * side + (float)(ox / od) * (float)((od - 900) / 600);
+            want[2] = (float)(ox / od) * side + (float)(oz / od) * (float)((od - 900) / 600);
+            spd = 48;
+            m->burst = 0;
+        }
+        break;
+    }
+    case MG_DEFEND: {
+        /* an AIM-9 is coming: drop to the treetops and turn hard across it */
+        float rgt[3] = {cosf(m->hdg), 0, -sinf(m->hdg)};
+        for (int k = 0; k < 3; k += 2) want[k] = fwd[k] * 0.3f + rgt[k] * (float)m->jink;
+        agl = 14;
+        spd = HELO_SPEED + 8;
+        if (m->state_t > 4) { m->state = MG_ATTACK; m->state_t = 0; }
+        break;
+    }
+    case MG_LEAVE:
+        want[0] = sinf(m->home_hdg); want[2] = cosf(m->home_hdg);
+        spd = HELO_SPEED;
+        if ((m->state_t > 30 && dist > 9000) || m->state_t > 160) { m->state = MG_OFF; return; }
+        break;
+    }
+    if (m->hp < 55 && frand() < dt * 10 && view_dist(m->x, m->y, m->z) < 7000) weapons_fx(FX_SMOKE, m->x, m->y + 1.5, m->z, 1.4f);
+    defend(i, dt);
+    /* straight behind: pick a side to turn to, or it never starts the turn */
+    if (fwd[0] * want[0] + fwd[2] * want[2] < -0.9f) {
+        float side = m->jink ? (float)m->jink : 1;
+        want[0] = fwd[2] * side; want[2] = -fwd[0] * side;
+    }
+    /* turn flat, then hold its height over the ground (looking 3 s ahead) */
+    float oh = m->hdg;
+    float vy = m->v[1];
+    m->v[1] = 0;
+    steer(m, want, spd, HELO_TURN * game_enemy(0.85f, 1, 1.1f), dt);
+    double ahead = scene_ground(m->x + m->v[0] * 3, m->z + m->v[2] * 3);
+    double ty = fmax(gy, ahead) + agl;
+    float wantvy = fmaxf(-7, fminf(10, (float)(ty - m->y) * 0.9f));
+    vy += (wantvy - vy) * fminf(1, dt * 2.5f);
+    m->v[1] = vy;
+    m->x += m->v[0] * dt; m->y += m->v[1] * dt; m->z += m->v[2] * dt;
+    if (m->y < gy + 6) { m->y = gy + 6; if (m->v[1] < 0) m->v[1] = 0; }
+    sp = sqrtf(m->v[0] * m->v[0] + m->v[2] * m->v[2]);
+    m->hdg = atan2f(m->v[0], m->v[2]);
+    /* nose down to fly forward, more the faster it goes; nose up a little to aim at a jet above */
+    float pitch = -0.16f * sp / HELO_SPEED;
+    if (threat && m->state == MG_ATTACK) pitch += fminf(0.25f, fmaxf(0, (float)(ry / hd)) * 0.5f);
+    m->pitch += (pitch - m->pitch) * fminf(1, dt * 2);
+    float rate = dt > 0 ? wrap_pi(m->hdg - oh) / dt : 0;
+    float bank = fmaxf(-0.6f, fminf(0.6f, atanf(rate * sp / 9.8f)));
     m->bank += (bank - m->bank) * fminf(1, dt * 3);
 }
 
@@ -607,6 +839,19 @@ void migs_update(float dt)
 
 /* ------------------------------------------------------------------ drawing and sound */
 
+static void draw_helo(const Xform *xf, int down, float rotor, int firing)
+{
+    if (down) mesh_draw_ex(&m_hind, xf, NULL, 0, 0.4f);
+    else mesh_draw(&m_hind, xf);
+    Xform part;
+    xf_local(&part, xf, 0, 2.05f, 0.4f, 1, rotor);
+    mesh_draw(&m_hind_rotor, &part);
+    xf_local(&part, xf, 0.2f, 2.2f, -11.6f, 0, rotor * 3);
+    mesh_draw(&m_hind_tail, &part);
+    if (firing && ((int)(G.time_real * 24) & 1))
+        model_glow(xf->x + xf->rot[6] * 6.3f - xf->rot[3] * 0.8f, xf->y + xf->rot[7] * 6.3f - xf->rot[4] * 0.8f, xf->z + xf->rot[8] * 6.3f - xf->rot[5] * 0.8f, 0.9f, 255, 210, 120);
+}
+
 void migs_draw(void)
 {
     if (!built) build();
@@ -619,6 +864,7 @@ void migs_draw(void)
         Xform xf;
         xf.x = m->x; xf.y = m->y; xf.z = m->z;
         rot_from_hpb(xf.rot, m->hdg, m->pitch, m->bank);
+        if (m->helo) { draw_helo(&xf, m->state == MG_DOWN, m->rotor, m->burst > 0); continue; }
         if (m->state == MG_DOWN) mesh_draw_ex(&m_mig, &xf, NULL, 0, 0.45f);
         else mesh_draw(&m_mig, &xf);
         /* the jet pipe glows; brighter with the afterburner in a hard turn */
@@ -649,7 +895,7 @@ int migs_replay_objs(RObj *out, int max)
         const Mig *m = &mig[i];
         if (m->state == MG_OFF) continue;
         RObj *o = &out[n++];
-        o->kind = RO_MIG; o->id = i | (m->state == MG_DOWN ? 0x100 : 0);
+        o->kind = RO_MIG; o->id = i | (m->state == MG_DOWN ? 0x100 : 0) | (m->helo ? 0x200 : 0);
         o->x = m->x; o->y = m->y; o->z = m->z; o->hdg = m->hdg; o->pitch = m->pitch; o->bank = m->bank;
     }
     for (int i = 0; i < MAX_AIM9 && n < max; i++) {
@@ -676,6 +922,7 @@ void migs_replay_draw(const RObj *o, float time)
         return;
     }
     int down = (o->id & 0x100) != 0;
+    if (o->id & 0x200) { draw_helo(&xf, down, time * 26, 0); return; }
     if (down) mesh_draw_ex(&m_mig, &xf, NULL, 0, 0.45f);
     else mesh_draw(&m_mig, &xf);
     model_glow(o->x - xf.rot[6] * 7.8f, o->y - xf.rot[7] * 7.8f, o->z - xf.rot[8] * 7.8f, down ? 0.6f + 0.3f * sinf(time * 20) : 0.9f, 255, 150, 70);
@@ -707,8 +954,9 @@ void migs_hud(int cockpit)
         int above = 0;
         for (int j = 0; j < n - 1; j++) if (fabsf(lab_x[j] - sx) < 60 && fabsf(lab_y[j] - sy) < 24) above = 1;
         lab_x[n - 1] = sx; lab_y[n - 1] = sy;
-        if (G.set.units == 0) snprintf(buf, sizeof buf, "MIG %.1f", d / 1852.0);
-        else snprintf(buf, sizeof buf, "MIG %.1f", d / 1000.0);
+        const char *nm = m->helo ? "HELO" : "MIG";
+        if (G.set.units == 0) snprintf(buf, sizeof buf, "%s %.1f", nm, d / 1852.0);
+        else snprintf(buf, sizeof buf, "%s %.1f", nm, d / 1000.0);
         gfx_text_c(sx, above ? sy - r - 14 : sy + r + 2, 11, BANDIT, buf);
     }
     if (n) {
@@ -771,9 +1019,16 @@ void migs_sounds(float *want, float *pitch)
     float best = 1e9f;
     int bi = -1;
     for (int i = 0; i < MAX_MIGS; i++) {
-        if (mig[i].state == MG_OFF) continue;
+        if (mig[i].state == MG_OFF || mig[i].helo) continue;
         float d = view_dist(mig[i].x, mig[i].y, mig[i].z);
         if (d < best) { best = d; bi = i; }
+    }
+    /* the nearest enemy helicopter's blades */
+    float hb = 1e9f;
+    for (int i = 0; i < MAX_MIGS; i++) if (live(&mig[i]) && mig[i].helo) hb = fminf(hb, view_dist(mig[i].x, mig[i].y, mig[i].z));
+    if (hb < 2500) {
+        float w = fminf(0.7f, 1.0f / (1.0f + hb / 120.0f));
+        if (w > want[SND_ROTOR]) { want[SND_ROTOR] = w; pitch[SND_ROTOR] = 0.85f; }
     }
     if (bi >= 0 && best < 6000) {
         const Mig *m = &mig[bi];

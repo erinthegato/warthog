@@ -3178,7 +3178,7 @@ static void replay_test(const Airport *ap)
     weapons_reload();
     campaign_pick(0);
     campaign_start();
-    CAMP.mig_at = -1;
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;
     CAMP.wing_called = 1;
     CHECK(replay_recording() && replay_frames() <= 1, "starting a sortie starts the replay (%d frames)", replay_frames());
     run(3.0f);   /* a few seconds parked */
@@ -3387,7 +3387,7 @@ static void strip_test(const Airport *ap)
     weapons_reload();
     campaign_pick(0);
     campaign_start();
-    CAMP.mig_at = -1;
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;
     CAMP.wing_called = 1;   /* no wingman today */
     double sx, sz;
     airport_point(&fs, -fs.len / 2 - 9000, 0, &sx, &sz);
@@ -3496,6 +3496,135 @@ static void strip_test(const Airport *ap)
     CHECK(CAMP.strip_on && fob_on() && world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) < 10, "the strip is kept in the save");
     game_recover();
     run(0.3f);
+}
+
+/* ---- smarter enemies: a MiG pair splits, a MiG with you behind it breaks, enemy helicopters, SAMs that move ---- */
+static void enemy_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, -5000, -6000, &x, &z);
+    int enemy0 = G.set.enemy;
+    float spread[2];
+    for (int pass = 0; pass < 2; pass++) {
+        /* two MiGs 22 km ahead, coming at you: on Normal they split, on Easy they stay together */
+        G.set.enemy = pass ? 0 : 1;
+        fly_at(x, z, 1800, ap->x, ap->z, 150);
+        float hdg = world_bearing(x, z, ap->x, ap->z);
+        a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 150; a->ap_hdg = hdg;
+        for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+        a->engine_on = 1;
+        G.mode = M_FLY;
+        weapons_repair();
+        migs_reset();
+        migs_spawn(2, a->x + sinf(hdg) * 22000, a->z + cosf(hdg) * 22000, hdg + 3.14159f);
+        run(24);
+        double p0[3], p1[3];
+        migs_info(0, p0, NULL); migs_info(1, p1, NULL);
+        spread[pass] = fabsf(wrap_angle_t(world_bearing(a->x, a->z, p0[0], p0[2]) - world_bearing(a->x, a->z, p1[0], p1[2])));
+        if (!pass) { G.look_yaw = wrap_angle_t(world_bearing(a->x, a->z, (p0[0] + p1[0]) / 2, (p0[2] + p1[2]) / 2) - hdg); clear_toasts(); frame(); snap("150_mig_pair_splits"); G.look_yaw = 0; }
+        CHECK(migs_state(0) == 1 && migs_state(1) == 1, "the MiGs should still be on their way in (%d %d)", migs_state(0), migs_state(1));
+    }
+    printf("  MiG pair: %.2f rad apart on Normal, %.2f on Easy\n", spread[0], spread[1]);
+    CHECK(spread[0] > 0.12f, "on Normal the two MiGs should split to come from two sides (%.2f rad)", spread[0]);
+    CHECK(spread[1] < spread[0] * 0.6f, "on Easy they should stay together (%.2f rad)", spread[1]);
+
+    /* a MiG with you sitting on its tail, nose on it, breaks hard (Hard: soon) */
+    G.set.enemy = 2;
+    migs_reset();
+    float hdg = a->heading;
+    migs_test_place(0, a->x + sinf(hdg) * 700, a->y + 20, a->z + cosf(hdg) * 700, hdg, 3);
+    double mp[3];
+    float v0[3];
+    migs_info(0, mp, v0);
+    int broke = 0;
+    for (int i = 0; i < 60 * 5 && !broke; i++) {
+        migs_info(0, mp, NULL);
+        point_jet_at(mp[0], mp[1], mp[2], 150);
+        frame();
+        broke = migs_state(0) == 4;
+    }
+    CHECK(broke, "a MiG with you on its tail should break (state %d)", migs_state(0));
+    run(2.0f);
+    float v1[3];
+    migs_info(0, mp, v1);
+    float turned = fabsf(wrap_angle_t(atan2f(v1[0], v1[2]) - atan2f(v0[0], v0[2])));
+    CHECK(turned > 0.3f, "breaking, it should turn hard (%.2f rad)", turned);
+
+    /* enemy attack helicopters: low over the ground, they turn and shoot at a jet coming in low */
+    G.set.enemy = 1;
+    migs_reset();
+    fly_at(x, z, 250, ap->x, ap->z, 120);
+    hdg = world_bearing(x, z, ap->x, ap->z);
+    int n = migs_spawn_helos(2, a->x + sinf(hdg) * 2600, a->z + cosf(hdg) * 2600, a->x, a->z);
+    run(0.2f);
+    CHECK(n == 2 && migs_helos_alive() == 2 && migs_is_helo(0) && migs_is_helo(1), "two enemy helicopters (%d)", migs_helos_alive());
+    migs_info(0, mp, NULL);
+    double agl = mp[1] - scene_ground(mp[0], mp[2]);
+    CHECK(agl > 10 && agl < 90, "the helicopter should fly low (%.0f m up)", agl);
+    int r0 = migs_test_rounds(0);
+    for (int i = 0; i < 60 * 15 && migs_test_rounds(0) == r0; i++) {
+        /* hang 1200 m off it, 200 m up, crossing slowly */
+        migs_info(0, mp, NULL);
+        a->x = mp[0] + sinf(hdg) * 1200; a->z = mp[2] + cosf(hdg) * 1200; a->y = scene_ground(a->x, a->z) + 200;
+        rot_from_hpb(a->rot, hdg + 1.57f, 0, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 60;
+        weapons_repair();
+        frame();
+    }
+    CHECK(migs_test_rounds(0) < r0, "the helicopter should turn and shoot at a jet that comes in low (%d rounds of %d)", migs_test_rounds(0), r0);
+    /* a picture from just behind and above it */
+    {
+        float v[3];
+        /* up out of its sight first, so its last rounds are gone */
+        a->y = scene_ground(a->x, a->z) + 2500;
+        for (int i = 0; i < 150; i++) { weapons_repair(); frame(); }
+        migs_info(0, mp, v);
+        float h = atan2f(v[0], v[2]);
+        a->x = mp[0] - sinf(h) * 38 + cosf(h) * 9; a->z = mp[2] - cosf(h) * 38 - sinf(h) * 9; a->y = mp[1] + 2;
+        a->ap_on = 0;
+        point_jet_at(mp[0] - cosf(h) * 9, mp[1] + 1, mp[2] + sinf(h) * 9, 60);
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        clear_toasts(); frame(); frame();
+        snap("151_enemy_helicopter");
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    }
+    /* ten rounds through it bring it down */
+    {
+        int k0 = migs_kills();
+        migs_info(0, mp, NULL);
+        double p0[3] = {mp[0] - 40, mp[1], mp[2]}, p1[3] = {mp[0] + 40, mp[1], mp[2]};
+        CHECK(migs_gun_hit(p0, p1, 10), "rounds through the helicopter should hit it");
+        CHECK(migs_kills() == k0 + 1 && migs_helos_alive() == 1, "ten hits should bring the helicopter down (kills %d, %d left)", migs_kills() - k0, migs_helos_alive());
+    }
+    migs_reset();
+
+    /* a SAM that shoots at you may pack up and drive off (Hard: always), with its radar down */
+    G.set.enemy = 2;
+    weapons_clear_group(1);
+    fly_at(x, z, 2200, ap->x, ap->z, 150);
+    hdg = world_bearing(x, z, ap->x, ap->z);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 150; a->ap_hdg = hdg;
+    int si = weapons_add_target_ex(TGT_SAM, a->x + sinf(hdg) * 6000, a->z + cosf(hdg) * 6000, hdg, 0, 1);
+    Target *sam = weapons_target(si);
+    int l0 = weapons_launches();
+    for (int i = 0; i < 60 * 30 && weapons_launches() == l0 && !a->crashed; i++) { weapons_repair(); frame(); }
+    CHECK(weapons_launches() > l0, "the SAM should fire (launches %d)", weapons_launches() - l0);
+    double sx = sam->x, sz = sam->z;
+    /* now land the jet far off, so nothing else happens */
+    park_at(ap);
+    weapons_repair();
+    for (int i = 0; i < 60 * 15 && !sam->moving; i++) frame();
+    CHECK(sam->moving, "the SAM should pack up and move after it fired");
+    int moved_l = weapons_launches();
+    for (int i = 0; i < 60 * 200 && sam->moving; i++) frame();
+    double went = world_dist(sx, sz, sam->x, sam->z);
+    printf("  SAM moved %.0f m after firing\n", went);
+    CHECK(!sam->moving && went > 400 && went < 1000, "the SAM should drive 500 to 900 m and set up again (%.0f m)", went);
+    CHECK(weapons_launches() == moved_l, "it doesn't fire while it moves");
+    weapons_clear_group(1);
+    G.set.enemy = enemy0;
+    migs_reset();
 }
 
 int main(int argc, char **argv)
@@ -3933,10 +4062,15 @@ int main(int argc, char **argv)
         G.cursor2 = 0; press(BTN_RIGHT);
         CHECK(G.set.assist != before.assist, "the first Gameplay row should be the flying assist (%d)", G.set.assist);
         press(BTN_LEFT);
+        G.cursor2 = 1; press(BTN_RIGHT);
+        CHECK(G.set.enemy == 2 && game_enemy(1, 2, 3) == 3, "the second Gameplay row should be the enemies, Normal to Hard (%d)", G.set.enemy);
+        press(BTN_LEFT); press(BTN_LEFT);
+        CHECK(G.set.enemy == 0 && game_enemy(1, 2, 3) == 1, "two steps left should make the enemies Easy (%d)", G.set.enemy);
+        press(BTN_RIGHT);
         CHECK(memcmp(&G.set, &before, sizeof before) == 0, "the settings should be as they were after going there and back");
     }
     /* Settings > Gameplay > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
-    G.cursor2 = 9; press(BTN_CROSS);
+    G.cursor2 = 10; press(BTN_CROSS);
     press(BTN_RIGHT);
     CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
     {
@@ -4088,6 +4222,7 @@ int main(int argc, char **argv)
     tanker_test(&ap);
     strip_test(&ap);
     replay_test(&ap);
+    enemy_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

@@ -42,6 +42,9 @@ typedef struct {
     int seek;
     double goal_x, goal_z;
     int hidden;           /* taken away (a rescued pilot): not drawn or counted */
+    /* a SAM that shot packs up and drives to a new spot (shoot and scoot): no radar while it moves */
+    float scoot_t;        /* seconds until it packs up after a launch (0: staying) */
+    int moving;           /* driving to goal_x, goal_z */
 } Target;
 
 enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE, SMOKE_ORANGE };
@@ -82,6 +85,8 @@ void weapons_hit_target(int i, float damage);   /* hurt one target (the robot te
 int weapons_add_target_ex(int kind, double x, double z, float hdg, int side, int group);
 Target *weapons_target(int i);
 int weapons_alive(int group, int side);   /* how many still stand */
+/* 1 once each time a mission SAM packs up and moves after shooting */
+int weapons_sam_moved(void);
 void weapons_clear_group(int group);
 const char *weapons_target_name(int kind);
 /* a coloured smoke marker on the ground for this many seconds */

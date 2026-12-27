@@ -166,6 +166,9 @@ int weapons_add_target(int kind, double x, double z, float hdg) { return weapons
 
 Target *weapons_target(int i) { return i >= 0 && i < ntg ? &tg[i] : NULL; }
 
+static int sam_moved_new;
+int weapons_sam_moved(void) { int r = sam_moved_new; sam_moved_new = 0; return r; }
+
 const char *weapons_target_name(int kind) { return kind >= 0 && kind < TGT_COUNT ? TK[kind].name : ""; }
 
 int weapons_alive(int group, int side)
@@ -379,6 +382,24 @@ static void update_targets(float dt)
                 t->x += dx / d * t->speed * dt;
                 t->z += dz / d * t->speed * dt;
                 target_y(t);
+            }
+            continue;
+        }
+        if (t->moving) {
+            /* a SAM launcher driving to its new spot; it sets up again there */
+            double dx = t->goal_x - t->x, dz = t->goal_z - t->z, d = sqrt(dx * dx + dz * dz);
+            if (d > 6) {
+                float want = atan2f((float)dx, (float)dz), dh = want - t->hdg;
+                while (dh > 3.14159f) dh -= 6.28318f;
+                while (dh < -3.14159f) dh += 6.28318f;
+                t->hdg += dh * fminf(1, dt * 1.5f);
+                double step = fmin(d, 7.0 * dt);
+                t->x += dx / d * step;
+                t->z += dz / d * step;
+                target_y(t);
+            } else {
+                t->moving = 0;
+                t->cool = game_enemy(14, 10, 7);   /* the radar goes up again */
             }
             continue;
         }
@@ -1089,6 +1110,7 @@ static void jet_hit(float d, const char *what)
     Aircraft *a = &G.ac;
     if (a->crashed || d <= 0) return;
     float before = TH.damage;
+    d *= game_enemy(0.6f, 1, 1.25f);   /* the enemy setting */
     TH.damage += d;
     TH.hits++;
     replay_event(RE_HIT, 0, a->x, a->y, a->z);
@@ -1418,6 +1440,20 @@ static void update_threats(float dt)
         if (!t->alive || t->side || t->group != 1) continue;
         const Shooter *sh = &SH[t->kind];
         if (sh->range <= 0) continue;
+        if (t->moving) continue;   /* a SAM on the move: its radar is packed away */
+        if (t->scoot_t > 0) {
+            t->scoot_t -= dt;
+            if (t->scoot_t <= 0) {
+                /* its missile has flown: pack up and drive 500 to 900 m off before it is found */
+                float ang = frand() * 6.28318f, far = 500 + frand() * 400;
+                t->goal_x = t->x + sinf(ang) * far;
+                t->goal_z = t->z + cosf(ang) * far;
+                t->moving = 1;
+                t->burst = 0;
+                sam_moved_new = 1;
+                continue;
+            }
+        }
         if (t->cool > 0) t->cool -= dt;
         /* an AA gun keeps firing through its burst */
         if (t->kind == TGT_AAA && t->burst > 0) {
@@ -1431,7 +1467,7 @@ static void update_threats(float dt)
         if (jet_ok) {
             double dx = a->x - t->x, dy = a->y - t->y, dz = a->z - t->z;
             double d = sqrt(dx * dx + dy * dy + dz * dz);
-            float rng = t->kind == TGT_SAM ? sh->range : sh->range * eye;
+            float rng = (t->kind == TGT_SAM ? sh->range : sh->range * eye) * game_enemy(0.85f, 1, 1.1f);
             int reach = d <= rng && dy <= sh->max_up && a->agl >= sh->min_agl;   /* min_agl: under the radar */
             if (t->kind == TGT_SAM && reach) {
                 /* the radar looks twice a second, and the jet's warning shows while it can see you */
@@ -1459,16 +1495,19 @@ static void update_threats(float dt)
         if (aim == -2) { t->cool = 1; continue; }
         if (aim == -1 && t->kind != TGT_SAM && !sees_jet(t->x, t->y + 2.5, t->z)) { t->cool = 1.5f; continue; }
         t->aim = aim;
+        float slow = game_enemy(1.5f, 1, 0.75f);   /* the enemy setting: how soon they shoot again */
         if (t->kind == TGT_AAA) {
             t->burst = 1.0f + frand() * 0.6f;
-            t->cool = sh->cool + frand() * 2;
+            t->cool = (sh->cool + frand() * 2) * slow;
         } else if (t->ammo > 0) {
             int flying = 0;
             for (int k = 0; k < MAX_EMIS; k++) flying += emis[k].on;
-            if (flying >= 2) { t->cool = 2; continue; }
+            if (flying >= (G.set.enemy >= 2 ? 3 : 2)) { t->cool = 2; continue; }
             launch_missile(t);
             t->ammo--;
-            t->cool = sh->cool + frand() * 4;
+            t->cool = (sh->cool + frand() * 4) * slow;
+            /* shoot and scoot: a SAM that fired at you may move once its missile has flown */
+            if (t->kind == TGT_SAM && aim == -1 && t->ammo > 0 && frand() < game_enemy(0, 0.5f, 1)) t->scoot_t = 8 + frand() * 4;
         }
     }
 }
