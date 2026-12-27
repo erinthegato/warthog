@@ -726,10 +726,12 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         float rain = env_rain(env, a->x, a->z), wet = clampf(rain * 1.5f, 0, 1);
         float sp = fabsf(spd);
         float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
-        /* toe brakes: X brakes both main wheels; steering while braking brakes the inside wheel
-         * harder, so the jet pivots like a real one taxiing on differential brakes */
-        float bl = 0, br = 0;
-        if (c.brakes) { bl = 1 - fmaxf(0, steer) * 0.85f; br = 1 + fminf(0, steer) * 0.85f; }
+        /* wheel brakes: holding X builds the pressure up over about a quarter of a second and
+         * brakes both main wheels hard. Like a pilot's toe brakes on the rudder pedals, holding L or
+         * R as well brakes that side's wheel harder, so the jet pivots that way */
+        a->brake_p += ((c.brakes ? 1.0f : 0.0f) - a->brake_p) * fminf(1, dt * (c.brakes ? 8.0f : 12.0f));
+        float bl = a->brake_p, br = a->brake_p;
+        if (c.brakes) { bl *= 1 - fmaxf(0, c.yaw) * 0.85f; br *= 1 + fminf(0, c.yaw) * 0.85f; }
         float bmean = (bl + br) * 0.5f, bdiff = bl - br;   /* bdiff > 0: the left wheel is braked harder */
         /* rolling: tyres on concrete or grass, a little more drag as they speed up, and a little
          * extra push needed to get a parked jet moving. Braking: anti-skid brakes grip about half
@@ -791,7 +793,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         /* the oleos: the nose dips under braking and rises a touch under power, the jet leans out
          * in a turn, and grass is bumpy */
         float a_long = (spd_new - spd) / fmaxf(dt, 1e-3f);
-        float dip = nose_down ? clampf(a_long * 0.004f, -0.03f, 0.015f) : 0;
+        float dip = nose_down ? clampf(a_long * 0.006f, -0.045f, 0.015f) : 0;
         float lean = clampf(-spd_new * a->rate[2] * 0.006f, -0.04f, 0.04f);
         if (!on_paved && sp > 1) {
             float ph = (float)(a->x * 0.41 + a->z * 0.57);
@@ -814,6 +816,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
             a->on_ground = 0;
             a->susp_p = 0;
             a->skid = 0;
+            a->brake_p = 0;
             a->vel[1] = Fw[1] / m * dt + 0.3f;
             a->y += 0.05;
         }
