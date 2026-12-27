@@ -39,7 +39,9 @@ moves on to that time (a dawn mission waits for the next morning) and the sky tu
 you land. The first mission of a new war is always in daylight with clear skies.
 
 - **Night:** tap NVG to see the ground.
-- **Rain:** low cloud, and the runway is wet, so the brakes grip less.
+- **Rain:** low cloud, and the runway is wet, so the brakes grip less. In the cockpit, drops land on the
+  canopy glass, sit still while you are parked and get pushed back across the glass by the air once you
+  roll. Outside views show the rain falling in the world. Settings > Rain turns it Off, Light or Heavy.
 - **Fog:** the ground fades out past a couple of kilometres. Enemy gunners and missile teams see you later
   too (the SAM radar doesn't care), so the targeting pod is your friend.
 

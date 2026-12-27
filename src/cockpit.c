@@ -41,6 +41,7 @@ typedef struct {
     Mesh fixed;              /* panel, frame, glareshield */
     Mesh canopy;             /* the canopy's frame and glass, which swing up about its back hinge */
     float hinge[3];          /* where the canopy is hinged, in plane space */
+    CockpitGlass glass;      /* the windscreen and canopy glass, for the rain drops on it */
     Mesh inst[I_COUNT];      /* faces of the instruments */
     Ctl ctl[MAX_CTL];
     int nctl;
@@ -1256,6 +1257,16 @@ static void build(Cockpit *ck, int type)
         beam(ck, a, c, 0.042f, frame);
         beam(ck, b, d, 0.042f, frame);
         beam(ck, c, d, 0.036f, frame);
+        /* the glass inside those frames: the windscreen, then the small side panels between its posts
+         * and the canopy's front bow (corners: bottom front, bottom back / right, top back, top front) */
+        {
+            CockpitGlass *g = &ck->glass;
+            float ra[3] = {-cw * 0.97f, ysill + 0.035f, E[2] + 0.29f}, rb[3] = {cw * 0.97f, ysill + 0.035f, E[2] + 0.29f};
+            float ca[3] = {-0.3f, c[1] + 0.03f, E[2] + 0.27f}, cb[3] = {0.3f, c[1] + 0.03f, E[2] + 0.27f};
+            memcpy(g->p[0][0], a, 12); memcpy(g->p[0][1], b, 12); memcpy(g->p[0][2], d, 12); memcpy(g->p[0][3], c, 12);
+            memcpy(g->p[1][0], a, 12); memcpy(g->p[1][1], ra, 12); memcpy(g->p[1][2], ca, 12); memcpy(g->p[1][3], c, 12);
+            memcpy(g->p[2][0], b, 12); memcpy(g->p[2][1], rb, 12); memcpy(g->p[2][2], cb, 12); memcpy(g->p[2][3], d, 12);
+        }
         /* the canopy: its own mesh, so it swings up about its hinge behind the seat when it opens.
          * Its front bow sits just behind the windscreen's, its rails lie on the sills, and its
          * bow behind the seat and the rails go back to the hinge */
@@ -1272,6 +1283,15 @@ static void build(Cockpit *ck, int type)
             for (int i = 0; i < 3; i++) beam(ck, fb[i], fb[i + 1], 0.03f, frame);
             float p[4][3] = {{-cw * 0.97f, yr, zr}, {-0.26f, E[1] + 0.3f, zr}, {0.26f, E[1] + 0.3f, zr}, {cw * 0.97f, yr, zr}};
             for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+            /* the canopy's glass: three panels (left side, top, right side) from the front bow to the bow
+             * behind the seat, in the canopy's own space so they swing up with it */
+            for (int i = 0; i < 3; i++) {
+                CockpitGlass *g = &ck->glass;
+                memcpy(g->p[3 + i][0], fb[i], 12); memcpy(g->p[3 + i][1], fb[i + 1], 12);
+                memcpy(g->p[3 + i][2], p[i + 1], 12); memcpy(g->p[3 + i][3], p[i], 12);
+                g->on_canopy[3 + i] = 1;
+            }
+            ck->glass.n = 6;
             for (int side = -1; side <= 1; side += 2) {
                 /* the rail along the sill, and the frame's foot going back to the hinge */
                 float r0[3] = {side * cw * 0.97f, yr, zf2 + 0.02f}, r1[3] = {side * cw * 0.97f, yr, zh};
@@ -1406,6 +1426,13 @@ static Cockpit *get(int type)
 }
 
 void cockpit_eye(int type, float *eye) { ac_eye(type, eye); }
+
+const CockpitGlass *cockpit_glass(int type, float *hinge)
+{
+    Cockpit *ck = get(type);
+    if (hinge) memcpy(hinge, ck->hinge, sizeof ck->hinge);
+    return &ck->glass;
+}
 
 /* ---------------------------------------------------------------- drawing */
 

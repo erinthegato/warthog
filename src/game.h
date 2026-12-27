@@ -91,7 +91,6 @@ enum { CAM_COCKPIT, CAM_CHASE, CAM_WING, CAM_TOWER, CAM_FLYBY, CAM_ORBIT, CAM_CI
 
 #define MAX_TOASTS 4
 #define BOARD_SIZE 6
-#define MAX_RAIN 200
 
 typedef struct {
     /* ---- saved ---- */
@@ -144,7 +143,6 @@ typedef struct {
     int map_zoom;
     int fuel_choice;
     /* effects */
-    float rain_x[MAX_RAIN], rain_y[MAX_RAIN];
     float time_real;
     float fps, fps_acc;
     int fps_frames;
