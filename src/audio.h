@@ -16,6 +16,10 @@ enum {
     SND_CABIN, SND_AIRFIELD, SND_STALL,
     SND_GUN,            /* the GAU-8 firing */
     SND_CAR,            /* the base pickup's engine */
+    SND_RUSH,           /* air tearing past at high speed */
+    SND_GEAR_AIR,       /* the wheels hanging out in the airflow */
+    SND_HYDRAULIC,      /* the hydraulic pump while the gear moves */
+    SND_RADIO,          /* radio hiss while someone talks */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
@@ -28,6 +32,8 @@ enum {
     SND_GUN_HIT,        /* 30 mm rounds landing */
     SND_ROCKET, SND_MISSILE, SND_RELEASE, SND_EXPLODE,
     SND_SPD_BRAKE,      /* the speed brakes opening or closing */
+    SND_GEAR_LOCK,      /* the gear locking up or down */
+    SND_RADIO_ON, SND_RADIO_OFF,   /* the radio squelch opening and closing */
     SND_COUNT
 };
 
@@ -41,6 +47,9 @@ void audio_play(int id, float vol, float pitch);
 void audio_music(int on);
 /* master volumes, 0..1 */
 void audio_volumes(float effects, float music);
+/* for the robot test: how loud the game last asked a loop to be, and how often a sound was played */
+float audio_loop_level(int id);
+int audio_play_count(int id);
 /* fills frames of interleaved stereo 16-bit samples at AUDIO_RATE */
 void audio_mix(int16_t *out, int frames);
 

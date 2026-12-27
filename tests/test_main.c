@@ -3,6 +3,7 @@
  * Build and run with:  make -C tests && ./tests/warthog_test out_dir
  * It starts the A-10 by touching the cockpit switches, takes off, flies a circuit and lands. */
 #include <math.h>
+#include <dirent.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -934,12 +935,15 @@ static void campaign_test(const Airport *ap)
         for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 1 && t[i].alive) { weapons_hit_target(i, 9999); break; }
         run(0.2f);
         CHECK(CAMP.fr_lost == 1 && strstr(CAMP.radio[0].text, "Cease fire"), "hitting a friendly should bring a cease fire call (%d, %s)", CAMP.fr_lost, CAMP.radio[0].text);
+        CHECK(audio_play_count(SND_RADIO_ON) > 0 && audio_loop_level(SND_RADIO) > 0.1f, "a radio call opens the squelch and hisses while it's spoken (%.2f)", audio_loop_level(SND_RADIO));
+        listen("radio_call", 1.0f);
         n = weapons_targets(&t);
         for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 0) weapons_hit_target(i, 9999);
         run(0.3f);
     }
     CHECK(CAMP.state == CS_DONE, "destroying every enemy should finish the CAS (state %d)", CAMP.state);
     snap("86_cleared_rtb");
+    CHECK(audio_play_count(SND_RADIO_OFF) > 0, "the squelch should close after a radio call");
 
     /* the map shows the front line */
     G.back_mode = M_FLY; G.mode = M_MAP; G.map_cx = CAMP.m.x; G.map_cz = CAMP.m.z; G.map_zoom = 1; run(0.2f); map_fill(); snap("87_map_front");
@@ -1630,6 +1634,30 @@ int main(int argc, char **argv)
     run(3);
     snap("01_title");
     CHECK(listen("title_music", 3) > 0.02f, "the title music should play");
+    /* every sound in the snd folder goes into the Vita package (CMakeLists.txt lists them one by one) */
+    {
+        char p[512];
+        snprintf(p, sizeof p, "%sCMakeLists.txt", plat_asset_dir());
+        FILE *f = fopen(p, "rb");
+        static char cm[65536];
+        size_t n = f ? fread(cm, 1, sizeof cm - 1, f) : 0;
+        if (f) fclose(f);
+        cm[n] = 0;
+        snprintf(p, sizeof p, "%ssnd", plat_asset_dir());
+        DIR *d = opendir(p);
+        int files = 0;
+        struct dirent *e;
+        while (d && (e = readdir(d))) {
+            size_t l = strlen(e->d_name);
+            if (l < 5 || strcmp(e->d_name + l - 4, ".ogg")) continue;
+            char want[300];
+            snprintf(want, sizeof want, "FILE snd/%s ", e->d_name);
+            CHECK(strstr(cm, want) != NULL, "snd/%s is missing from the Vita package list in CMakeLists.txt", e->d_name);
+            files++;
+        }
+        if (d) closedir(d);
+        CHECK(files >= SND_COUNT, "only %d sound files found", files);
+    }
 
     /* a new game: same world every run. The jet starts cold, canopy open */
     G.time_real = 1.25f;
@@ -1803,6 +1831,31 @@ int main(int argc, char **argv)
         CHECK(!a->crashed && fabsf((float)a->y - a->ap_alt) < 60, "autopilot height off by %.0f m", (float)a->y - a->ap_alt);
         CHECK(fabsf(wrapf(a->ap_hdg - a->heading)) < 0.1f, "autopilot heading off");
         snap("14_autopilot_cockpit");
+        /* the flying sounds: the gear pump runs while the legs move, they lock with a clunk,
+         * the wheels roar in the airflow, and a fast dive adds the rush of air */
+        {
+            int locks = audio_play_count(SND_GEAR_LOCK);
+            CHECK(audio_loop_level(SND_GEAR_AIR) < 0.01f && audio_loop_level(SND_HYDRAULIC) < 0.01f, "gear up and still: no gear sounds");
+            a->gear_down = 1;
+            run(1);
+            CHECK(audio_loop_level(SND_HYDRAULIC) > 0.1f, "the hydraulic pump should whine while the gear comes down (%.2f)", audio_loop_level(SND_HYDRAULIC));
+            run(4);
+            CHECK(audio_play_count(SND_GEAR_LOCK) == locks + 1, "the gear should lock down with one clunk (%d)", audio_play_count(SND_GEAR_LOCK) - locks);
+            CHECK(audio_loop_level(SND_HYDRAULIC) < 0.01f, "the pump stops once the gear is down");
+            CHECK(audio_loop_level(SND_GEAR_AIR) > 0.1f, "the lowered wheels should roar in the airflow (%.2f)", audio_loop_level(SND_GEAR_AIR));
+            listen("gear_down_in_flight", 1.5f);
+            a->gear_down = 0;
+            run(4.5f);
+            CHECK(audio_play_count(SND_GEAR_LOCK) == locks + 2 && audio_loop_level(SND_GEAR_AIR) < 0.01f, "the gear should lock up again, quietly");
+            float slow = audio_loop_level(SND_RUSH);
+            float sp = 200 / sqrtf(a->vel[0] * a->vel[0] + a->vel[2] * a->vel[2] + 1);
+            a->vel[0] *= sp; a->vel[2] *= sp;
+            run(0.3f);
+            CHECK(audio_loop_level(SND_RUSH) > slow + 0.1f, "air rush should grow at high speed (%.2f, was %.2f)", audio_loop_level(SND_RUSH), slow);
+            listen("fast_air_rush", 1.5f);
+            a->vel[0] /= sp; a->vel[2] /= sp;
+            run(1);
+        }
         /* bingo fuel reached in the air: the BINGO light and the master caution come on */
         {
             float b = a->bingo;

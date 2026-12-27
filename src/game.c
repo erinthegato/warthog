@@ -1593,6 +1593,7 @@ static void sounds_update(float dt)
 {
     static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1, prev_eng[2];
     static float prev_spdbrk; static int prev_sb_dir;
+    static float prev_gear_pos = 1; static int prev_gear_moving, prev_talk;
     static float prev_flash, run, thr;
     static int prev_step, prev_stall, prev_low_fuel, voice_q = -1;
     static unsigned prev_cau;
@@ -1663,6 +1664,17 @@ static void sounds_update(float dt)
         } else {
             if (outside) want[SND_ENGINE_EXT] = ev * 0.8f;
             else want[eng] = ev;
+            /* fast air: a hiss that grows with speed, the buffet and an open canopy */
+            {
+                float r = fminf(1.0f, fmaxf(0.0f, (a->ias - 105.0f) / 110.0f));
+                want[SND_RUSH] = r * r * (outside ? 0.55f : 0.3f) + a->buffet * w * 0.18f + a->canopy * w * 0.4f;
+                pitch[SND_RUSH] = 0.85f + 0.3f * r;
+                /* the wheels hanging out roar in the airflow */
+                if (s->retract) {
+                    want[SND_GEAR_AIR] = a->gear * w * (outside ? 0.45f : 0.3f);
+                    pitch[SND_GEAR_AIR] = 0.8f + 0.35f * w;
+                }
+            }
             want[SND_WIND] = w * (outside ? 0.65f : 0.5f) + fminf(0.15f, gust * 0.03f) * w;
             pitch[SND_WIND] = 0.8f + 0.4f * w;
             want[SND_RAIN] = rain * 0.55f;
@@ -1670,7 +1682,18 @@ static void sounds_update(float dt)
             /* the stall warning tone starts in the buffet, a little before the stall itself */
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
-        if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; }
+        if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
+
+        /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
+         * A message takes about a second for every 16 letters. */
+        {
+            float age = 14.0f - CAMP.radio[0].t;
+            float talk_len = fminf(5.0f, fmaxf(1.2f, (float)strlen(CAMP.radio[0].text) / 16.0f));
+            int talk = world && m != M_CRASH && CAMP.radio[0].t > 0 && age >= 0.12f && age < talk_len;
+            if (talk) { want[SND_RADIO] = 0.25f; pitch[SND_RADIO] = 1.0f; }
+            if (prev_talk && !talk && world) audio_play(SND_RADIO_OFF, 0.5f, 1.0f);
+            prev_talk = talk;
+        }
         /* the APU: a small turbine whine that rises as it spins up */
         if (a->apu_rpm > 0.02f && !a->crashed) {
             float d = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
@@ -1692,6 +1715,16 @@ static void sounds_update(float dt)
                 int sb_dir = a->spd_brake > prev_spdbrk + 1e-4f ? 1 : a->spd_brake < prev_spdbrk - 1e-4f ? -1 : 0;
                 if (sb_dir && sb_dir != prev_sb_dir && m == M_FLY) audio_play(SND_SPD_BRAKE, 0.5f, sb_dir > 0 ? 1.0f : 0.92f);
                 prev_sb_dir = sb_dir;
+            }
+            /* the gear: the hydraulic pump whines while the legs move, then they lock with a clunk */
+            if (s->retract) {
+                float gd = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 20.0f) : 1.0f;
+                float dg = fabsf(a->gear - prev_gear_pos);
+                int moving = dg > 1e-5f && dg < dt * 0.5f + 1e-4f;   /* a jump (a new plane set up) isn't the gear moving */
+                if (moving) { want[SND_HYDRAULIC] = (m == M_FLY && G.cam_shown != CAM_COCKPIT ? 0.2f : 0.3f) * gd; pitch[SND_HYDRAULIC] = 1.0f; }
+                if (!moving && prev_gear_moving && (a->gear < 0.001f || a->gear > 0.999f))
+                    audio_play(SND_GEAR_LOCK, 0.7f * gd, a->gear > 0.5f ? 1.0f : 0.9f);
+                prev_gear_moving = moving;
             }
             if (prev_ap && !a->ap_on) audio_play(SND_AP_OFF, 0.6f, 1.0f);
             /* engine starter and shutdown, heard less from outside */
@@ -1753,6 +1786,7 @@ static void sounds_update(float dt)
     prev_low_fuel = G.low_fuel_warned;
     if (m != M_FLY || a->crashed) prev_cau = cockpit_cautions(a);
     prev_gear = a->gear_down;
+    prev_gear_pos = a->gear;
     prev_spdbrk = a->spd_brake;
     prev_eng[0] = a->eng_state[0];
     prev_eng[1] = a->eng_state[1];

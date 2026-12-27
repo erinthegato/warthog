@@ -33,12 +33,13 @@
 
 static const char *NAMES[SND_COUNT] = {
     "engine", "engine_ext", "apu", "wind", "rain", "cabin", "airfield", "stall", "gun", "car",
+    "rush", "gear_air", "hydraulic", "radio",
     "thunder", "gear", "touchdown", "crash", "footstep",
     "click_toggle", "click_button", "click_knob",
     "flaps", "canopy", "eng_start", "eng_stop", "ap_off",
     "caution", "v_stall", "v_pull_up", "v_low_fuel", "v_engine_out",
     "gun_hit", "rocket", "missile", "release", "explosion",
-    "speed_brake",
+    "speed_brake", "gear_lock", "radio_on", "radio_off",
 };
 
 typedef struct {
@@ -140,9 +141,15 @@ void audio_loop(int id, float vol, float pitch)
     plat_audio_unlock();
 }
 
+static int play_count[SND_COUNT];
+
+float audio_loop_level(int id) { return id >= 0 && id < SND_NUM_LOOPS ? loops[id].want : 0; }
+int audio_play_count(int id) { return id >= 0 && id < SND_COUNT ? play_count[id] : 0; }
+
 void audio_play(int id, float vol, float pitch)
 {
     if (id < SND_NUM_LOOPS || id >= SND_COUNT || !snd[id].data || vol <= 0) return;
+    play_count[id]++;
     plat_audio_lock();
     int best = 0;
     double far = -1;
