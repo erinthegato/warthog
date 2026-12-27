@@ -6,6 +6,7 @@
 #include "scene.h"
 #include "tex.h"
 #include "noise.h"
+#include "fob.h"
 
 SceneLight SL;
 
@@ -731,9 +732,11 @@ static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
     /* apron */
     float far = (float)airport_apron_far(a), alen = (float)airport_apron_len(a);
     g_tex = TEX[T_APRON]; g_flags = R3D_TEX | R3D_DECAL;
+    uint8_t pad[3] = {c128[0], c128[1], c128[2]};
+    if (fob_is(a)) { g_tex = TEX[T_GROUND]; scene_shade(up, 118, 108, 80, pad); }   /* the forward strip's pad is packed dirt */
     float az0 = -L / 2 + 20, az1 = -L / 2 + alen;
     for (float z = az0; z < az1; z += 64)
-        ground_rect(W / 2 + 12, z, far, fminf(z + 64, az1), 0.1f, 0, 0, (far - W / 2 - 12) / 32, fminf(64, az1 - z) / 32, c128);
+        ground_rect(W / 2 + 12, z, far, fminf(z + 64, az1), 0.1f, 0, 0, (far - W / 2 - 12) / 32, fminf(64, az1 - z) / 32, pad);
     /* runway lights at night (seen from far away too) */
     if (opt->lights && SL.night > 0.3f && a->size != AP_STRIP) {
         int k = (int)(200 * SL.night);

@@ -14,12 +14,14 @@
 #include "audio.h"
 #include "r3d.h"
 #include "noise.h"
+#include "fob.h"
+#include "sim.h"
 
 Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 3   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather (1, 2 still load) */
+#define CAMP_VERSION 4   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip (1-3 still load) */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -516,6 +518,137 @@ static void spawn(const Mission *m)
     #undef AT
 }
 
+/* ------------------------------------------------------------------ the forward strip */
+
+/* how far toward the enemy and sideways (km) a point is from the base */
+static void base_frame(double x, double z, float *along, float *across)
+{
+    Airport ap;
+    double bx = 0, bz = 0;
+    if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
+    float s = sinf(C.axis), c = cosf(C.axis);
+    *along = (float)((s * (x - bx) + c * (z - bz)) / 1000.0);
+    *across = (float)((c * (x - bx) - s * (z - bz)) / 1000.0);
+}
+
+#define STRIP_BEHIND 11.0f    /* km behind the front, where a new strip goes */
+#define STRIP_NEAR 6.0f       /* closer to the front than this, and it moves back */
+#define STRIP_FAR 18.0f       /* further behind than this, and it moves up */
+
+int campaign_place_strip(int force)
+{
+    int was = C.strip_on;
+    float al, ac;
+    if (C.strip_on && !force) {
+        base_frame(C.strip_x, C.strip_z, &al, &ac);
+        float gap = campaign_front_at(ac) - al;
+        if (gap >= STRIP_NEAR && gap <= STRIP_FAR) return 0;
+    }
+    float want = campaign_front_at(0) - STRIP_BEHIND;
+    int ok = 0;
+    double x = 0, z = 0;
+    float h = 0;
+    Airport ap;
+    double bx = 0, bz = 0;
+    if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
+    if (want >= 12) {
+        double cx, cz;
+        front_point(want, 0, &cx, &cz);
+        if (fob_find(cx, cz, C.axis, bx, bz, &x, &z, &h)) {
+            base_frame(x, z, &al, &ac);
+            ok = campaign_front_at(ac) - al >= STRIP_NEAR - 1;
+        }
+    }
+    C.strip_on = ok;
+    if (ok) { C.strip_x = x; C.strip_z = z; C.strip_hdg = h; }
+    fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
+    if (C.strip_on && !fob_on()) C.strip_on = 0;
+    if (!C.strip_on) return was ? 2 : 0;
+    return was ? 1 : 3;
+}
+
+void campaign_mark_strip(void) { if (C.state != CS_NONE && fob_on()) C.strip_mark = 1; }
+
+/* what you take on (or swap) while parked at an airfield in the middle of a sortie is not "used"
+ * in the debrief: the starting counts move with it */
+static int g_track_rounds, g_track[8];
+static void stores_track_reset(void)
+{
+    g_track_rounds = weapons_gun_rounds();
+    for (int w = 0; w < WPN_COUNT && w < 8; w++) g_track[w] = weapons_count(w);
+}
+static void stores_track(void)
+{
+    Airport ap;
+    int parked = game_at_airport(&ap);
+    int r = weapons_gun_rounds();
+    if (parked) C.rounds0 += r - g_track_rounds;
+    g_track_rounds = r;
+    for (int w = 0; w < WPN_COUNT && w < 8; w++) {
+        int n = weapons_count(w);
+        if (parked) C.count0[w] += n - g_track[w];
+        g_track[w] = n;
+    }
+}
+
+/* "bearing 214 for 13 km" to the strip */
+static void strip_vector(char *out, int n)
+{
+    Airport fs;
+    if (!fob_get(&fs)) { snprintf(out, n, "nowhere"); return; }
+    const Aircraft *a = &G.ac;
+    int brg = (int)lroundf(world_bearing(a->x, a->z, fs.x, fs.z) * 57.29578f) % 360;
+    int km = (int)lround(world_dist(a->x, a->z, fs.x, fs.z) / 1000.0);
+    if (km < 1) km = 1;
+    snprintf(out, n, "bearing %03d for %d km", brg, km);
+}
+
+/* Magic sends you to the strip when you run out of weapons or fuel; Anvil talks you in, and once
+ * you're off again it's back to the job */
+static void strip_calls(void)
+{
+    Aircraft *a = &G.ac;
+    if (a->crashed || G.ac.type != PLANE_A10) return;
+    Airport ap;
+    int parked = game_at_airport(&ap) && fob_is(&ap);
+    if (parked && !C.strip_landed) {
+        C.strip_landed = 1;
+        C.strip_mark = 0;
+        C.strip_stops++;
+        radio("Anvil", "Warthog 1, Anvil. Welcome to the strip. Fuel and bombs are on the pad, help yourself.");
+        prompt("Refuel and load weapons from the pause menu, then take off and finish the job");
+    }
+    if (C.strip_landed && !a->on_ground && a->agl > 40) {
+        C.strip_landed = 0;
+        if (C.state == CS_ACTIVE) {
+            radio("Anvil", "Warthog 1, Anvil. Good luck out there.");
+            prompt("Fly back to the %s marker and finish the job", LAB[C.m.type]);
+        }
+    }
+    if (C.state != CS_ACTIVE || a->on_ground || !fob_on()) return;
+    int stores = 0;
+    for (int w = 0; w < WPN_COUNT; w++) if (w != WPN_AIM9) stores += weapons_count(w);
+    int rounds = weapons_gun_rounds();
+    char v[40];
+    if (stores > 0 || rounds > 300) C.winch_called = 0;
+    if (stores == 0 && rounds < 150 && !C.winch_called) {
+        C.winch_called = 1;
+        C.strip_mark = 1;
+        strip_vector(v, sizeof v);
+        radio(AWACS, "Warthog 1, Magic, copy Winchester. %s is open, %s. Land there to rearm.", FOB_NAME, v);
+        prompt("Out of weapons: land at %s (%s) to rearm", FOB_NAME, FOB_CODE);
+    }
+    float fmax = ac_fuel_max(a);
+    if (a->fuel > fmax * 0.3f) C.bingo_called = 0;
+    if (a->fuel < fmax * 0.18f && !C.bingo_called) {
+        C.bingo_called = 1;
+        C.strip_mark = 1;
+        strip_vector(v, sizeof v);
+        radio(AWACS, "Warthog 1, Magic, copy bingo fuel. %s is %s, or call for the tanker.", FOB_NAME, v);
+        prompt("Low on fuel: land at %s (%s) or join the tanker", FOB_NAME, FOB_CODE);
+    }
+}
+
 /* ------------------------------------------------------------------ state */
 
 static void clear_sortie(void)
@@ -540,6 +673,7 @@ static void clear_sortie(void)
     weapons_wing_clear();
     C.wing_called = C.wing_kills = C.wing_lost = C.crashed = 0;
     C.sortie_secs = 0;
+    C.winch_called = C.bingo_called = C.strip_mark = C.strip_landed = C.strip_stops = 0;
     C.rank_up = -1; C.medal_new = 0;
     weapons_clear_group(1);
     weapons_clear_smoke();
@@ -549,6 +683,7 @@ static void clear_sortie(void)
 void campaign_new(void)
 {
     memset(&C, 0, sizeof C);
+    fob_set(0, 0, 0, 0);   /* the last war's strip goes */
     Airport ap;
     if (world_start_airport(&ap)) C.base_cell = ap.cell;
     g_rng = hash32((uint32_t)G.seed + 4242u);
@@ -556,6 +691,7 @@ void campaign_new(void)
     C.axis = pick_axis();
     for (int k = 0; k < CAMP_SECTORS; k++) C.sector[k] = 30 + rnd2() * 3;
     front_mean();
+    campaign_place_strip(1);
     make_offers();
     clear_sortie();
 }
@@ -581,6 +717,10 @@ void campaign_save(void)
     fwrite(&C.wing_off, sizeof C.wing_off, 1, f);
     fwrite(C.offer_when, sizeof C.offer_when, 1, f);
     fwrite(C.offer_sky, sizeof C.offer_sky, 1, f);
+    fwrite(&C.strip_on, sizeof C.strip_on, 1, f);
+    fwrite(&C.strip_hdg, sizeof C.strip_hdg, 1, f);
+    fwrite(&C.strip_x, sizeof C.strip_x, 1, f);
+    fwrite(&C.strip_z, sizeof C.strip_z, 1, f);
     save_close(f, p);
 }
 
@@ -620,7 +760,7 @@ void campaign_load(void)
     path(p, sizeof p);
     FILE *f = load_open(p);
     unsigned head[2] = {0, 0};
-    int ok = 0;
+    int ok = 0, strip = 0;
     if (f) {
         ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] >= 1 && head[1] <= CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
@@ -645,17 +785,24 @@ void campaign_load(void)
             memset(C.offer_when, WHEN_DAY, sizeof C.offer_when);
             memset(C.offer_sky, SKY_CLEAR, sizeof C.offer_sky);
         }
+        strip = ok && conds && head[1] >= 4 && fread(&C.strip_on, sizeof C.strip_on, 1, f) == 1 &&
+                fread(&C.strip_hdg, sizeof C.strip_hdg, 1, f) == 1 && fread(&C.strip_x, sizeof C.strip_x, 1, f) == 1 &&
+                fread(&C.strip_z, sizeof C.strip_z, 1, f) == 1;
+        if (strip && (!isfinite(C.strip_hdg) || !isfinite(C.strip_x) || !isfinite(C.strip_z) || fabs(C.strip_x) > 1e7 ||
+                      fabs(C.strip_z) > 1e7 || (C.strip_on != 0 && C.strip_on != 1))) strip = 0;
         fclose(f);
     }
     if (!ok || !war_ok()) { campaign_new(); return; }
     front_mean();
+    if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
+    else campaign_place_strip(1);   /* a war from before the strip: put one in */
     clear_sortie();
 }
 
 int campaign_at_base(void)
 {
     Airport ap;
-    if (G.ac.type != PLANE_A10 || !game_at_airport(&ap)) return 0;
+    if (G.ac.type != PLANE_A10 || !game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home */
     return ap.cell == C.base_cell || !C.base_cell;
 }
 
@@ -676,6 +823,7 @@ void campaign_start(void)
     weapons_kills_reset();
     migs_kills_reset();
     for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
+    stores_track_reset();
     g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
     spawn(&C.m);
     {
@@ -1079,6 +1227,8 @@ void campaign_update(float dt)
         C.launches = weapons_launches();
         return;
     }
+    stores_track();
+    strip_calls();
     if (C.state != CS_ACTIVE && C.state != CS_DONE) return;
     if (C.state == CS_DONE && C.helos_total) helo_calls(dt);   /* the helicopters still call out on the way home */
     /* someone calls out missiles fired at you */
@@ -1278,6 +1428,11 @@ void campaign_finish(void)
     C.day++;
     make_offers();
     clear_sortie();
+    /* the forward strip follows the front */
+    int moved = campaign_place_strip(0);
+    if (moved == 1) toast(RGB(140, 200, 255), "%s moved to stay behind the new front line", FOB_NAME);
+    if (moved == 2) toast(RGB(255, 180, 120), "%s is closed: the front is too close to the base", FOB_NAME);
+    if (moved == 3) toast(RGB(140, 240, 160), "%s is open again, behind the front", FOB_NAME);
     /* the ground crew patch the jet up: you can watch the crew chief at work, or it's done at once */
     if (!(G.set.crew && crew_jet_hurt() && crew_start(CREW_FIX, NULL, 0))) weapons_repair();
     campaign_save();
@@ -1334,6 +1489,26 @@ void campaign_hud(int cockpit)
                 if (G.set.units == 0) snprintf(buf, sizeof buf, "%.1f NM", m / 1852);
                 else snprintf(buf, sizeof buf, "%.1f KM", m / 1000);
                 gfx_text_c(sx, sy + 12, 11, col, buf);
+            }
+        }
+    }
+    /* the forward strip, once Magic has sent you there: a blue diamond with its code and distance */
+    Airport fs;
+    if (C.state != CS_NONE && C.strip_mark && !a->crashed && fob_get(&fs)) {
+        float sx, sy, d;
+        if (r3d_project(fs.x, fs.elev + 20, fs.z, &sx, &sy, &d) && d > 1) {
+            sx *= SCREEN_W / (float)R3D_W;
+            sy *= SCREEN_H / (float)R3D_H;
+            if (sx > 0 && sx < SCREEN_W && sy > 50 && sy < SCREEN_H) {
+                u32 col = RGBA(130, 200, 255, 230);
+                float r = 8;
+                gfx_line(sx, sy - r, sx + r, sy, 2, col); gfx_line(sx + r, sy, sx, sy + r, 2, col);
+                gfx_line(sx, sy + r, sx - r, sy, 2, col); gfx_line(sx - r, sy, sx, sy - r, 2, col);
+                char buf[32];
+                double m = world_dist(a->x, a->z, fs.x, fs.z);
+                if (G.set.units == 0) snprintf(buf, sizeof buf, "%s %.1f NM", FOB_CODE, m / 1852);
+                else snprintf(buf, sizeof buf, "%s %.1f KM", FOB_CODE, m / 1000);
+                gfx_text_c(sx, sy + 11, 11, col, buf);
             }
         }
     }
@@ -1481,6 +1656,16 @@ void campaign_war_map(float x, float y, float w, float h, int after, int sel)
             char t[4];
             snprintf(t, sizeof t, "%d", i + 1);
             gfx_text_c(mx + 11, my - 7, 12, on ? RGB(255, 210, 120) : RGBA(255, 220, 160, 170), t);
+        }
+    }
+    /* the forward strip: a small blue triangle */
+    if (C.strip_on) {
+        float sal, sac;
+        base_frame(C.strip_x, C.strip_z, &sal, &sac);
+        float sx = WX(sac), sy = WY(sal);
+        if (sx > x + 6 && sx < x + w - 6 && sy > y + 4) {
+            gfx_quad(sx - 5, sy + 4, sx + 5, sy + 4, sx, sy - 5, sx, sy - 5, RGB(140, 200, 255));
+            gfx_text(sx + 8, sy - 6, 10, RGB(140, 200, 255), FOB_CODE);
         }
     }
     gfx_text(x + 6, y + 4, 11, RGBA(255, 130, 120, 200), "KESSAR PACT");

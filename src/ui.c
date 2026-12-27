@@ -14,6 +14,7 @@
 #include "audio.h"
 #include "cockpit.h"
 #include "tanker.h"
+#include "fob.h"
 
 void game_enter_title(void);
 
@@ -1090,7 +1091,7 @@ static void map_airports(void)
             Airport ap;
             if (g_map_nap >= 300) return;
             if (!airport_in_cell(cx, cz, &ap)) continue;
-            if (G.map_zoom == 2 && ap.size == AP_STRIP) continue;
+            if (G.map_zoom == 2 && ap.size == AP_STRIP && !fob_is(&ap)) continue;
             MapAirport *m = &g_map_ap[g_map_nap++];
             m->x = ap.x; m->z = ap.z; m->size = ap.size; m->cell = ap.cell;
             memcpy(m->code, ap.code, 5);

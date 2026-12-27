@@ -58,6 +58,9 @@ typedef struct {
     Pilot rec;                
     int wing_off;             /* fly without a wingman */
     unsigned char offer_when[CAMP_OFFERS], offer_sky[CAMP_OFFERS];   /* each offer's time of day and weather */
+    int strip_on;             /* the forward strip (Anvil) is open */
+    float strip_hdg;          /* its runway */
+    double strip_x, strip_z;  /* its middle */
     /* ---- this sortie (not kept) ---- */
     float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
     int war_sector;           /* where the ground war moved the front by itself today */
@@ -98,6 +101,11 @@ typedef struct {
     /* enemy fighters: when in the sortie they come (sortie seconds, or -1 not today) */
     float mig_at;
     int mig_called, mig_kills;
+    /* the forward strip on this sortie */
+    int winch_called, bingo_called;     /* Magic sent you to the strip: out of weapons, low on fuel */
+    int strip_mark;                     /* the strip's marker is on the HUD */
+    int strip_landed;                   /* parked there now (until you take off again) */
+    int strip_stops;                    /* times you landed there */
 } Campaign;
 
 extern Campaign CAMP;
@@ -130,6 +138,10 @@ int campaign_weather(int setting);         /* the sky's weather mode: the sortie
 /* the front line and the target on the world map */
 void campaign_map(void (*to_screen)(double x, double z, float *px, float *py));
 const char *campaign_dir_word(float ang);   /* "north-east" */
+/* the forward strip: put it where the front is now (force), or move it if the front left it too
+ * close or too far behind; 0 kept, 1 moved, 2 closed, 3 opened again */
+int campaign_place_strip(int force);
+void campaign_mark_strip(void);             /* show the strip's marker on the HUD (Magic gave a vector) */
 float campaign_front_at(float across_km);   /* the front's distance from base this far sideways */
 /* the war map: the front line (and where it will be after the debrief), the base and the offers */
 void campaign_war_map(float x, float y, float w, float h, int after, int sel);

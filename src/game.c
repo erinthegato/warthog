@@ -14,6 +14,7 @@
 #include "crew.h"
 #include "rooms.h"
 #include "tanker.h"
+#include "fob.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -1051,7 +1052,7 @@ static void flight_events(void)
         G.tc_idx = 0;
     }
     Airport ap;
-    if (game_at_airport(&ap) && G.home_cell != ap.cell) {
+    if (game_at_airport(&ap) && G.home_cell != ap.cell && !fob_is(&ap)) {   /* the forward strip is only a stop */
         G.home_cell = ap.cell;
         game_save();
     }

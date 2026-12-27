@@ -28,6 +28,7 @@
 #include "../src/crew.h"
 #include "../src/rooms.h"
 #include "../src/tanker.h"
+#include "../src/fob.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -3092,6 +3093,183 @@ static void tanker_test(const Airport *ap)
     run(0.3f);
 }
 
+/* the forward strip: where it is, Magic's vector, Winchester and bingo calls, landing there to
+ * rearm without it counting as used, and the strip moving with the front */
+static void strip_engines(Aircraft *a)
+{
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.85f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+}
+
+static void strip_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    printf("forward strip\n");
+    game_recover();
+    migs_reset();
+    weapons_set_armed(0);
+    clear_toasts();
+    for (int i = 0; i < CAMP_RADIO; i++) CAMP.radio[i].t = 0;
+    run(0.3f);
+    int64_t home = G.home_cell;
+    Airport fs, t;
+    CHECK(fob_on() && CAMP.strip_on && fob_get(&fs), "the war has a forward strip (%d %d)", fob_on(), CAMP.strip_on);
+    if (!fob_get(&fs)) return;
+    CHECK(fs.size == AP_STRIP && !strcmp(fs.code, "ANVL") && fs.len >= 1100, "Anvil Strip is a dirt strip long enough for an A-10 (%s, %.0f m)", fs.code, fs.len);
+    double db = world_dist(ap->x, ap->z, fs.x, fs.z);
+    float sn = sinf(CAMP.axis), cs = cosf(CAMP.axis);
+    float along = (float)((sn * (fs.x - ap->x) + cs * (fs.z - ap->z)) / 1000), across = (float)((cs * (fs.x - ap->x) - sn * (fs.z - ap->z)) / 1000);
+    float gap = campaign_front_at(across) - along;
+    printf("  Anvil Strip: %.1f km from base, %.1f km behind the front, runway %03.0f, %.0f m high\n", db / 1000, gap, fs.hdg * 57.3f, fs.elev);
+    CHECK(db > 14000 && db < 45000 && along > 5, "the strip is out toward the front (%.1f km from base, %.1f km along)", db / 1000, along);
+    CHECK(gap > 4.5f && gap < 19, "the strip is a short way behind the front (%.1f km)", gap);
+    CHECK(airport_at(fs.x, fs.z, &t) && fob_is(&t) && airport_by_id(fs.cell, &t) && fob_is(&t), "the strip is an airfield in the world");
+    double x0, z0, x1, z1;
+    airport_point(&fs, -fs.len / 2, 0, &x0, &z0);
+    airport_point(&fs, fs.len / 2, 0, &x1, &z1);
+    CHECK(fabs(world_height(fs.x, fs.z) - fs.elev) < 0.5 && fabs(world_height(x0, z0) - fs.elev) < 0.5 && fabs(world_height(x1, z1) - fs.elev) < 0.5,
+          "the strip's runway is flat");
+    float jump = 0;
+    for (int i = 1; i <= 2000; i++) {
+        double f0 = (i - 1) / 2000.0, f1 = i / 2000.0;
+        double h0 = world_height(ap->x + (fs.x - ap->x) * f0, ap->z + (fs.z - ap->z) * f0);
+        double h1 = world_height(ap->x + (fs.x - ap->x) * f1, ap->z + (fs.z - ap->z) * f1);
+        if (fabs(h1 - h0) > jump) jump = (float)fabs(h1 - h0);
+    }
+    CHECK(jump < 0.0006f * db + 2, "no cliffs in the ground between the base and the strip (%.1f m in a step)", jump);
+    CHECK(fob_tris() > 100 && fob_tris() < 800, "the strip's camp stays low-poly (%d triangles)", fob_tris());
+    Airport list[4];
+    CHECK(airport_list(ap->x, ap->z, db + 3000, list, 4) == 2, "the map lists the base and the strip");
+
+    /* Magic's vector to the strip */
+    double x, z;
+    airport_point(ap, 6000, 0, &x, &z);
+    fly_at(x, z, 1200, fs.x, fs.z, 125);
+    strip_engines(a);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_hdg = world_bearing(x, z, fs.x, fs.z); a->ap_alt = (float)a->y; a->ap_spd = 125;
+    run(0.3f);
+    CHECK(radio_call_ok(RS_AWACS, 4, NULL) && !strcmp(radio_call_name(RS_AWACS, 4), "Vector to forward strip"), "Magic offers a vector to the strip");
+    radio_send(RS_AWACS, 4);
+    run(2.5f);
+    CHECK(radio_said("Magic", "Anvil Strip is bearing") && radio_said("Magic", "Dirt runway"), "Magic gives the way to the strip (%s)", CAMP.radio[0].text);
+
+    /* a sortie with only the gun: shoot it dry, and Magic sends you to the strip */
+    park_at(ap);
+    loadout_apply(a, LO_GUN);
+    weapons_reload();
+    campaign_pick(0);
+    campaign_start();
+    CAMP.mig_at = -1;
+    CAMP.wing_called = 1;   /* no wingman today */
+    double sx, sz;
+    airport_point(&fs, -fs.len / 2 - 9000, 0, &sx, &sz);
+    fly_at(sx, sz, 1500, fs.x, fs.z, 125);
+    strip_engines(a);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_hdg = fs.hdg; a->ap_alt = (float)a->y; a->ap_spd = 125;
+    weapons_set_armed(1);
+    run(0.5f);
+    for (int i = 0; i < 60 * 40 && weapons_gun_rounds() >= 150 && !a->crashed; i++) { in.held |= BTN_CROSS; frame(); }
+    in.held &= ~BTN_CROSS;
+    int used = CAMP.rounds0 - weapons_gun_rounds();
+    run(1.0f);
+    CHECK(weapons_gun_rounds() < 150, "the gun is nearly empty (%d rounds)", weapons_gun_rounds());
+    CHECK(CAMP.winch_called && CAMP.strip_mark && radio_said("Magic", "Winchester") && radio_said("Magic", "Anvil Strip"),
+          "Magic sends you to the strip when you're out of weapons (%s)", CAMP.radio[0].text);
+    CHECK(campaign_prompt() && strstr(campaign_prompt(), "ANVL"), "the prompt says to land at the strip (%s)", campaign_prompt() ? campaign_prompt() : "");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, -0.12f);
+    frame();
+    snap("135_strip_winchester");
+    look(0, 0);
+
+    /* parked at the strip: Anvil welcomes you, fuel and weapons are on offer, it's not home */
+    airport_point(&fs, -fs.len / 2 + 40, 0, &x, &z);
+    ac_init(a, PLANE_A10, x, z, fs.hdg);
+    a->park_brake = 1; a->throttle = 0;
+    run(1.0f);
+    CHECK(CAMP.strip_landed && CAMP.strip_stops == 1 && !CAMP.strip_mark, "landing at the strip counts (%d %d)", CAMP.strip_landed, CAMP.strip_stops);
+    CHECK(radio_said("Anvil", "Welcome"), "Anvil welcomes you (%s)", CAMP.radio[0].text);
+    CHECK(campaign_prompt() && strstr(campaign_prompt(), "Refuel"), "the prompt says to refuel and rearm (%s)", campaign_prompt() ? campaign_prompt() : "");
+    CHECK(!campaign_want_debrief() && CAMP.state == CS_ACTIVE, "the strip isn't the end of the sortie (state %d, debrief %d, mode %d)", CAMP.state, campaign_want_debrief(), G.mode);
+    CHECK(G.home_cell == home, "the strip doesn't become home");
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Refuel"), "the pause menu offers fuel at the strip");
+    CHECK(find_pause("Load weapons"), "the pause menu offers weapons at the strip");
+    G.mode = M_FLY;
+    a->fuel = 900;
+    game_refuel(1.0f);
+    loadout_apply(a, LO_STANDARD);
+    weapons_reload();
+    run(0.5f);
+    CHECK(a->fuel > ac_fuel_max(a) - 50, "the strip fills the tanks (%.0f kg)", a->fuel);
+    CHECK(CAMP.rounds0 - weapons_gun_rounds() == used, "rounds loaded at the strip don't count as used (%d, not %d)", CAMP.rounds0 - weapons_gun_rounds(), used);
+    int extra = 0;
+    for (int w = 0; w < WPN_COUNT; w++) extra += abs(CAMP.count0[w] - weapons_count(w));
+    CHECK(extra == 0 && weapons_count(WPN_MK82) > 0, "bombs loaded at the strip don't count as used (%d)", extra);
+    /* the strip and its camp from a little way off */
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    G.orbit_dist = 70; G.orbit_pitch = 0.5f; G.orbit_yaw = fs.hdg - 2.07f;
+    int hud = G.set.hud;
+    G.set.hud = 2;
+    clear_toasts();
+    for (int i = 0; i < CAMP_RADIO; i++) CAMP.radio[i].t = 0;
+    frame();
+    snap("136_strip_camp");
+    G.set.hud = hud;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    G.orbit_dist = 0;
+
+    /* off again: back to the job; low fuel sends you to the strip or the tanker */
+    airport_point(&fs, fs.len / 2 + 600, 0, &x, &z);
+    double fx, fz;
+    airport_point(&fs, fs.len / 2 + 9000, 0, &fx, &fz);
+    fly_at(x, z, 120, fx, fz, 110);
+    strip_engines(a);
+    run(0.6f);
+    CHECK(!CAMP.strip_landed && radio_said("Anvil", "Good luck") && campaign_prompt() && strstr(campaign_prompt(), "Fly back"),
+          "taking off from the strip sends you back to the job (%s)", campaign_prompt() ? campaign_prompt() : "");
+    a->fuel = ac_fuel_max(a) * 0.15f;
+    run(0.5f);
+    CHECK(CAMP.bingo_called && radio_said("Magic", "bingo") && radio_said("Magic", "tanker"), "low fuel: Magic points to the strip or the tanker (%s)", CAMP.radio[0].text);
+    /* the strip from the air, on a long final */
+    airport_point(&fs, -fs.len / 2 - 2600, 0, &x, &z);
+    fly_at(x, z, 260, fs.x, fs.z, 90);
+    a->gear = 1; a->gear_down = 1;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, -0.1f);
+    frame();
+    snap("137_strip_final");
+    look(0, 0);
+    campaign_abort();
+
+    /* the strip follows the front: up when the front moves away, closed when it comes too close */
+    float keep[CAMP_SECTORS];
+    memcpy(keep, CAMP.sector, sizeof keep);
+    double ox = CAMP.strip_x, oz = CAMP.strip_z;
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = keep[k] + 2;
+    CHECK(campaign_place_strip(0) == 0 && fob_on(), "a small move of the front leaves the strip where it is");
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = keep[k] + 20;
+    int r = campaign_place_strip(0);
+    CHECK(r == 1 && fob_on() && world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) > 8000, "the strip moves up behind a front that moved away (%d, %.1f km)",
+          r, world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) / 1000);
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = 19;
+    r = campaign_place_strip(0);
+    CHECK(r == 2 && !fob_on() && !CAMP.strip_on, "the strip closes when the front is close to the base (%d)", r);
+    fly_at(fs.x, fs.z, 1500, fs.x + 5000, fs.z, 125);
+    run(0.2f);
+    CHECK(!radio_call_ok(RS_AWACS, 4, NULL) && !airport_at(fs.x, fs.z, &t), "a closed strip is gone, and Magic can't vector you there");
+    memcpy(CAMP.sector, keep, sizeof keep);
+    r = campaign_place_strip(0);
+    CHECK(r == 3 && fob_on() && world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) < 10, "the strip opens again in the same place (%d)", r);
+    /* kept in campaign.bin */
+    campaign_save();
+    CAMP.strip_x += 4000;
+    campaign_load();
+    CHECK(CAMP.strip_on && fob_on() && world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) < 10, "the strip is kept in the save");
+    game_recover();
+    run(0.3f);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -3160,6 +3338,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         tanker_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "strip")) {
+        Airport sap;
+        world_start_airport(&sap);
+        strip_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -3567,6 +3752,7 @@ int main(int argc, char **argv)
     crew_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
+    strip_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);
