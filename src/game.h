@@ -39,6 +39,7 @@ typedef struct {
     /* button remapping: for each job (the X, O, square, triangle, L, R and SELECT jobs), the bit number
      * of the button that does it now. Always a reshuffle of the usual buttons, so no job is lost. */
     unsigned char btn_job[8];
+    int crew;             /* 0/1: the ground crew rearm, refuel and fix the jet while you watch (0: at once) */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */

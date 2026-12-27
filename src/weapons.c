@@ -437,6 +437,11 @@ static void threats_clear(void);
 void weapons_rearm(void)
 {
     weapons_repair();
+    weapons_reload();
+}
+
+void weapons_reload(void)
+{
     W.gun_rounds = GUN_ROUNDS;
     for (int i = 0; i < AC_STATIONS; i++) {
         W.rockets[i] = G.ac.stores[i] == STORE_LAU68 ? 7 : 0;
@@ -1018,6 +1023,7 @@ void weapons_repair(void)
 }
 
 float weapons_damage(void) { return TH.damage; }
+void weapons_refill_flares(void) { TH.flares = FLARES_FULL; }
 int weapons_flares(void) { return TH.flares; }
 int weapons_threat(void) { return TH.warn; }
 int weapons_hits_taken(void) { return TH.hits; }

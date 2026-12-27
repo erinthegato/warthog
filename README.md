@@ -44,6 +44,16 @@ you land. The first mission of a new war is always in daylight with clear skies.
 
 Settings > Weather also has "Always fog" for free flight.
 
+## Ground crew
+
+Parked at a base, the ground crew do the work in front of you instead of it happening at once:
+
+- **Fuel truck:** Refuel in the pause menu sends the truck. It drives up beside the right wing, the fuel man runs the hose to the jet and you watch the gauge climb.
+- **Weapons loaders:** close the loadout screen and two loaders bring a lift cart. They take down what has to come off and raise each new store to its pylon, one at a time, then fill the gun. A new drop tank comes full.
+- **Crew chief:** after a sortie, or with Fix the jet in the pause menu, the crew chief walks to the engines and fixes the damage.
+
+A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
+
 ## In trouble
 
 - **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet

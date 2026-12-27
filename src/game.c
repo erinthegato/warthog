@@ -11,6 +11,7 @@
 #include "campaign.h"
 #include "training.h"
 #include "radio.h"
+#include "crew.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -63,6 +64,7 @@ static void settings_default(Settings *s)
     s->music_vol = 6;
     s->look_spring = 1;
     s->assist = 0;
+    s->crew = 1;
     s->gpu = 1;
     for (int j = 0; j < NUM_JOBS; j++) s->btn_job[j] = JOB_DEFAULT[j];
 }
@@ -178,7 +180,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1);
 #undef FIX
 }
 
@@ -395,6 +397,7 @@ void game_new(void)
     campaign_new();
     training_stop();
     radio_reset();
+    crew_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -422,6 +425,7 @@ void game_recover(void)
     eject_reset();
     training_stop();
     radio_reset();
+    crew_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
@@ -583,6 +587,10 @@ void game_refuel(float to_frac)
     if (!game_at_airport(&ap)) return;
     float want = ac_fuel_max(&G.ac) * to_frac - G.ac.fuel;
     if (want <= 0.5f) { toast(RGB(200, 230, 255), "Tanks already have that much."); return; }
+    if (G.set.crew && crew_start(CREW_FUEL, NULL, G.ac.fuel + want)) {
+        toast(RGB(150, 230, 255), "The fuel truck is on its way for %d kg. Tap SKIP to have it done now.", (int)want);
+        return;
+    }
     G.ac.fuel += want;
     G.ac.fuel_out = 0;
     G.low_fuel_warned = 0;
@@ -929,6 +937,7 @@ static void fly_input(const Input *in, float dt)
 
     /* touching: the buttons on the screen first, then the cockpit */
     if (in->tapped && radio_touch(in->tx, in->ty)) return;
+    if (in->tapped && crew_touch(in->tx, in->ty)) return;
     if (in->tapped && hud_button(ui_hud_touch(in->tx, in->ty))) return;
     if (in->tapped && radio_open()) { radio_toggle(); return; }   /* a tap anywhere else closes the menu */
     view_cockpit_input(in, dt);
@@ -1877,7 +1886,7 @@ static void sounds_update(float dt)
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
         if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
-        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); }
+        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); }
 
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
@@ -2018,6 +2027,7 @@ void game_enter_title(void)
     if (G.mode != M_TITLE) game_save();
     training_stop();
     radio_reset();
+    crew_reset();
     G.mode = M_TITLE;
     G.title_cursor = 0;
     SaveData d;
@@ -2093,6 +2103,7 @@ void game_frame(const Input *in, float dt)
             campaign_update(dt * game_tc());
             training_update(dt * game_tc());
             radio_update(dt);
+            crew_update(dt);
         }
         /* back at base after a sortie (or given a new jet after losing one): the debrief */
         if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {

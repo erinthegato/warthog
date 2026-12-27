@@ -33,7 +33,7 @@
 
 static const char *NAMES[SND_COUNT] = {
     "engine", "engine_ext", "apu", "wind", "rain", "cabin", "airfield", "stall", "gun", "car",
-    "rush", "gear_air", "hydraulic", "radio", "scrape", "rotor", "mig", "growl", "tone",
+    "rush", "gear_air", "hydraulic", "radio", "scrape", "rotor", "mig", "growl", "tone", "pump",
     "thunder", "gear", "touchdown", "crash", "footstep",
     "click_toggle", "click_button", "click_knob",
     "flaps", "canopy", "eng_start", "eng_stop", "ap_off",

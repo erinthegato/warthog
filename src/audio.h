@@ -25,6 +25,7 @@ enum {
     SND_MIG,            /* an enemy fighter's engine */
     SND_GROWL,          /* the AIM-9 seeker searching */
     SND_TONE,           /* the AIM-9 seeker locked on */
+    SND_PUMP,           /* the fuel truck's pump while fuel flows */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
