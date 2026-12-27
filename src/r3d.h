@@ -70,6 +70,8 @@ typedef struct {
     int gpu;                   /* 1 = let the graphics chip draw when it is ready */
     float nvg;                 /* night vision: 0 off, otherwise how much brighter (everything turns green) */
     int nvg_grey;              /* 1 = grey instead of green (the targeting pod's heat camera) */
+    int fine;                  /* the graphics chip's picture has this many rows per 480x272 row (PC: the
+                                  window is much bigger, so thin triangles still show); 0 or 1 on the Vita */
 } R3DOptions;
 
 extern R3DOptions r3d_opt;

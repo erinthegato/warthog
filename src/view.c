@@ -546,6 +546,7 @@ void view_draw(void)
     r3d_opt.snap = G.set.jitter;
     r3d_opt.dither = G.set.dither;
     r3d_opt.gpu = G.set.gpu;
+    plat_render_options();
     SceneOptions so;
     so.view_dist = G.set.view_dist;
     so.trees = G.set.trees;

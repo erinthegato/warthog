@@ -234,6 +234,8 @@ void plat_memory(PlatMem *m)
     if (m->heap_used > peak) peak = m->heap_used;
     m->heap_peak = peak;
 }
+void plat_render_options(void) {}
+
 int plat_crash_dumps(char *newest, int n)
 {
     const char *f = getenv("WARTHOG_FAKE_DUMPS");   /* the test pretends the Vita wrote some */

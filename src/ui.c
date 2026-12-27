@@ -659,7 +659,11 @@ static void title_draw(void)
 {
     gfx_rect_vgrad(0, 0, SCREEN_W, 170, RGBA(0, 0, 0, 150), RGBA(0, 0, 0, 0));
     gfx_text_c(SCREEN_W / 2, 26, 64, RGB(255, 255, 255), "WARTHOG");
+#ifdef WARTHOG_PC
+    gfx_text_c(SCREEN_W / 2, 98, 22, RGB(200, 230, 255), "an A-10 flight sim for PC");
+#else
     gfx_text_c(SCREEN_W / 2, 98, 22, RGB(200, 230, 255), "an A-10 flight sim for PS Vita");
+#endif
     Item it[8];
     const char *about[8];
     int n = title_items(it, about);
@@ -671,7 +675,11 @@ static void title_draw(void)
         gfx_rect(SCREEN_W / 2 - w / 2, y, w, 30, RGBA(8, 14, 24, 170));
         gfx_text_c(SCREEN_W / 2, y + 6, 16, RGB(200, 225, 245), about[G.title_cursor]);
     }
+#ifdef WARTHOG_PC
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 14, RGBA(255, 255, 255, 170), "Enter or click: choose   up/down: move   v" GAME_VERSION);
+#else
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 14, RGBA(255, 255, 255, 170), "X or tap: choose   up/down: move   v" GAME_VERSION);
+#endif
 }
 
 static int train_from_title;   /* the lesson list was opened from the main menu: O goes back there */
@@ -1565,6 +1573,86 @@ back:
 
 /* the controls, one page per subject; tabs along the top, L / R or left / right to turn */
 typedef struct { const char *tab; const char *lines[13]; } HelpPage;
+#ifdef WARTHOG_PC
+static const HelpPage HELP[] = {
+    {"Keyboard", {
+        "Arrows or numpad: fly (down arrow climbs)    Z / X: rudder",
+        "W / S or Shift / Ctrl: more / less power    F / V: flaps down / up",
+        "G: landing gear    P: parking brake    C: canopy    J: autopilot",
+        "Space: wheel brakes, or the gun when armed    B (hold): speed brakes",
+        "M: arm the weapons    Enter: release weapon    Tab: next weapon    T: lock target",
+        "N: night vision    R: radio    F1: camera    F2: map    F3: time faster",
+        "K: wingman    Y: walk    Home / numpad 5: look ahead    Ctrl+E twice: eject",
+        "Esc: pause    F11 or Alt+Enter: full screen / window    F12: screenshot",
+        "Mouse: click the switches and buttons, hold the right button to look around",
+        "Menus: arrows and Enter, Backspace goes back. Walking: WASD, Shift runs",
+        "Take-off: parking brake off, full power, flaps MVR, pull gently at 120 knots",
+        "Landing: gear down, flaps DN, about 130 knots, then hold Space to brake"}},
+    {"X52 stick", {
+        "Stick: fly    Twist: rudder    Throttle lever: power",
+        "(move the lever a little to take over from the keys or autopilot)",
+        "Trigger: gun when armed, wheel brakes on the ground",
+        "Fire: release weapon    A: next weapon    B: lock target    C: arm",
+        "Pinkie (hold): speed brakes    Hat 1: look around",
+        "D: radio    E: camera",
+        "T1: gear    T2: parking brake    T3 / T4: flaps up / down",
+        "T5: autopilot    T6: night vision",
+        "Other flight sticks work too, with plainer buttons.",
+        "Button numbers can be changed in pc.ini (a controls screen is coming)."}},
+    {"Gamepad", {
+        "Xbox, PlayStation and most other gamepads. Plug in any time.",
+        "Left stick: fly    Right stick: look around    Triggers: rudder",
+        "A: brakes / gun    B: gear / release weapon",
+        "X: canopy / lock target    Y: autopilot / next weapon",
+        "Bumpers: L / R (both together arm the weapons, one wheel's brake)",
+        "D-pad up / down: power    D-pad left / right: flaps",
+        "Left stick click: camera    Right stick click: look ahead",
+        "Back: camera    Start: pause",
+        "Menus, walking and driving: like the Vita (A = X, B = Circle)"}},
+    {"Engines", {
+        "Click the switches on the left console, behind the throttles.",
+        "1. FUEL L and FUEL R on.",
+        "2. APU on, and wait for APU READY.",
+        "3. Press START L.",
+        "4. When it spins up, set throttle L to IDLE (or W).",
+        "5. The same for the right engine.",
+        "6. APU off, and close the canopy.",
+        "",
+        "The easy way: press AUTO START in the cockpit,",
+        "or pick Start the engines for me in the pause menu."}},
+    {"Weapons", {
+        "Arm: M, the X52's C button, both bumpers, or click ARM",
+        "Aim with the HUD: put the gun circle or the bomb dot on the target",
+        "Mavericks need a lock. GBU-12 bombs steer to the lock.",
+        "Pod: with a Maverick or GBU-12, click the TGP screen to zoom it",
+        "for its heat camera, then click a vehicle to lock it",
+        "MiGs: pick AIM-9, put the MiG in the circle, wait for the tone, release",
+        "Gun on a MiG: put the small ring on it",
+        "Load weapons: pause menu, when parked at a base"}},
+    {"War & radio", {
+        "The war: main menu > Campaign",
+        "Parked at your base, pause and pick Missions",
+        "Fly the sortie, then land back at base for the debrief",
+        "Lessons: main menu > Training, or pause > Training lessons",
+        "Radio (R): the tower, Magic (AWACS), your mission or Warthog 2",
+        "Wingman (K): ATTACK sends Warthog 2 at targets, REJOIN calls it back",
+        "In trouble: Ctrl+E twice, click EJECT twice, or pause > Eject!",
+        "Under the chute the stick steers. A helicopter comes for you.",
+        "Gear up on landing means a belly slide"}},
+    {"On foot", {
+        "Press Y or click WALK when the jet is stopped to climb out",
+        "WASD: walk    Shift: run    Backspace: jump    Enter: use",
+        "Walk through a doorway at the base to go inside the rooms",
+        "The car by the jet drives to the main base:",
+        "Shift: go    Ctrl: brake    Enter: get out",
+        "Back to the jet: pause > Back to the cockpit"}},
+    {"Credits", {
+        "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
+        "License: CC BY-NC-SA 4.0, remade low-poly for the game",
+        "Warthog is free and not for sale",
+        "Font: DejaVu Sans Bold    SDL2: zlib license    stb_truetype: public domain"}},
+};
+#else
 static const HelpPage HELP[] = {
     {"Flying", {
         "Left stick: fly (pull back to climb)",
@@ -1635,6 +1723,7 @@ static const HelpPage HELP[] = {
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
         "Warthog is free and not for sale"}},
 };
+#endif
 #define HELP_PAGES ((int)(sizeof HELP / sizeof HELP[0]))
 #define HELP_TAB_Y 58
 #define HELP_TAB_H 44
@@ -1666,7 +1755,11 @@ static void help_draw(void)
         y += 29;
     }
     char foot[96];
+    #ifdef WARTHOG_PC
+    snprintf(foot, sizeof foot, "Page %d of %d     left / right or click a tab: turn the page     Esc: back", help_page + 1, HELP_PAGES);
+#else
     snprintf(foot, sizeof foot, "Page %d of %d     L / R or tap a tab: turn the page     O: back", help_page + 1, HELP_PAGES);
+#endif
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, foot);
 }
 

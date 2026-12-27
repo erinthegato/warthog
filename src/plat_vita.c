@@ -274,6 +274,8 @@ void plat_memory(PlatMem *m)
     m->heap_peak = peak;
 }
 
+void plat_render_options(void) {}
+
 int plat_crash_dumps(char *newest, int n)
 {
     if (newest && n > 0) newest[0] = 0;

@@ -10,3 +10,5 @@ tests/warthog_test_gpu
 shots_gpu/
 tests/monkey_asan
 tests/monkey_gpu_asan
+pc/warthog
+pc/Warthog.exe

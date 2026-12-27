@@ -34,7 +34,44 @@ typedef struct {
     int touching;       /* finger on the front screen */
     int tapped;         /* finger went down this frame */
     float tx, ty;       /* touch position in screen pixels */
+    /* ---- the PC only (plat_pc.c): a flight stick such as the X52, and the keyboard's flying keys.
+     * The Vita leaves all of these at 0. ---- */
+    int ext_axes;               /* which of the stick's own axes are in use: EXT_AX_* */
+    float ext_pitch, ext_roll;  /* -1..1, like ly and lx (pull back is +) */
+    float ext_yaw;              /* -1..1, + is right rudder (the X52's twist) */
+    float ext_throttle;         /* 0..1, the throttle lever */
+    unsigned ext_held, ext_pressed; /* EXT_* commands held down now, and those that started this frame */
 } Input;
+
+enum { EXT_AX_STICK = 1, EXT_AX_RUDDER = 2, EXT_AX_THROTTLE = 4 };
+/* commands a stick button or a key can be given (the PC's controls screen lists them in this order) */
+enum {
+    EXT_GUN = 1u << 0,        /* the gun (held); on the ground or with master arm off: wheel brakes */
+    EXT_RELEASE = 1u << 1,    /* release the picked weapon */
+    EXT_WPN_NEXT = 1u << 2,
+    EXT_LOCK = 1u << 3,       /* lock the next target */
+    EXT_ARM = 1u << 4,        /* master arm on/off */
+    EXT_GEAR = 1u << 5,
+    EXT_FLAPS_UP = 1u << 6,
+    EXT_FLAPS_DOWN = 1u << 7,
+    EXT_SPDBRK = 1u << 8,     /* speed brakes (held); on the ground the wheel brakes */
+    EXT_AP = 1u << 9,
+    EXT_CANOPY = 1u << 10,
+    EXT_PARK = 1u << 11,
+    EXT_CAM = 1u << 12,
+    EXT_RADIO = 1u << 13,
+    EXT_NVG = 1u << 14,
+    EXT_EJECT = 1u << 15,
+    EXT_MAP = 1u << 16,
+    EXT_TIME = 1u << 17,      /* time faster */
+    EXT_LOOK_CENTER = 1u << 18,
+    EXT_PAUSE = 1u << 19,
+    EXT_WING = 1u << 20,      /* wingman: attack / rejoin */
+    EXT_WALK = 1u << 21,
+    EXT_THR_UP = 1u << 22,    /* throttle forward (held) */
+    EXT_THR_DOWN = 1u << 23
+};
+#define EXT_COUNT 24
 
 /* drawing: everything is made of flat-coloured triangles plus text */
 void gfx_begin(u32 clear_color);
@@ -80,6 +117,9 @@ void plat_memory(PlatMem *m);
 /* crash dumps the Vita has written (the .psp2dmp files in ux0:data): how many, and the newest one's name
    and date in newest (may be NULL) */
 int plat_crash_dumps(char *newest, int n);
+/* the platform's last word on the 3D drawing options, after the game set them from its Settings
+   (the PC turns the Vita's pixel snapping off, since it draws at the screen's full size) */
+void plat_render_options(void);
 
 /* ---- shape helpers (gfx.c), built from gfx_tri ---- */
 void gfx_rect(float x, float y, float w, float h, u32 c);

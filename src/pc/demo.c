@@ -1,0 +1,84 @@
+/* demo.c - "warthog --shots folder": plays a few scenes by itself and saves screenshots, so the
+ * PC build can be checked without anyone at the keyboard (the build machine does this). */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "pc.h"
+#include "game.h"
+#include "world.h"
+#include "sim.h"
+
+void pc_shot_next_frame(const char *path);
+static char g_dir[900];
+static Input g_in;
+
+static void frames(int n)
+{
+    for (int i = 0; i < n; i++) {
+        game_frame(&g_in, 1.0f / 60.0f);
+        g_in.pressed = 0;
+        g_in.tapped = 0;
+        g_in.ext_pressed = 0;
+    }
+}
+
+static void shot(const char *name)
+{
+    static char path[1000];
+    snprintf(path, sizeof path, "%s/%s.bmp", g_dir, name);
+    pc_shot_next_frame(path);
+    frames(1);
+}
+
+static void fly_at(const Airport *ap, double along, double across, double agl, float speed)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, along, across, &x, &z);
+    a->x = x; a->z = z; a->y = world_height(x, z) + agl;
+    a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 0;
+    a->canopy_open = 0; a->canopy = 0;
+    a->eng_state[0] = a->eng_state[1] = SYS_RUN;
+    a->eng_n[0] = a->eng_n[1] = 0.9f;
+    a->thr_cut[0] = a->thr_cut[1] = 0;
+    a->pump[0] = a->pump[1] = 1;
+    a->engine_on = 1;
+    a->engine_rpm = 0.9f;
+    rot_from_hpb(a->rot, ap->hdg, 0, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
+    a->throttle = 0.8f;
+    a->ap_on = 0;
+    G.chase_hdg = ap->hdg;
+}
+
+int pc_demo_run(const char *dir)
+{
+    snprintf(g_dir, sizeof g_dir, "%s", dir);
+    memset(&g_in, 0, sizeof g_in);
+    frames(120);
+    shot("01_title");
+    game_new();
+    G.set.crew = 0;
+    frames(60);
+    shot("02_cockpit_parked");
+    Airport ap;
+    world_start_airport(&ap);
+    fly_at(&ap, -6000, 0, 300, 140);
+    G.mode = M_FLY; G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    frames(30);
+    shot("03_cockpit_flying");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    frames(60);
+    shot("04_chase");
+    /* the flight stick's axes: full right roll for a second */
+    g_in.ext_axes = EXT_AX_STICK | EXT_AX_THROTTLE;
+    g_in.ext_roll = 1;
+    g_in.ext_throttle = 1;
+    frames(60);
+    float bank0 = G.ac.bank;
+    printf("stick test: bank %.0f degrees after a second of full right stick, throttle %.2f\n", bank0 * 57.3f, G.ac.throttle);
+    g_in.ext_roll = 0;
+    shot("05_rolling");
+    return 0;
+}
