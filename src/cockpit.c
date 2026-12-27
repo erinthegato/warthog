@@ -351,7 +351,7 @@ static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
 }
 
 /* weapons: what is left of each, which is picked, and master arm */
-static const char *WPN_SHORT[WPN_COUNT] = {"MK82", "GBU12", "RKT", "AGM65"};
+static const char *WPN_SHORT[WPN_COUNT] = {"MK82", "GBU12", "RKT", "AGM65", "AIM9"};
 static void page_wpn(const Pen *p, const Aircraft *a, const CockpitInfo *in)
 {
     (void)a;
@@ -361,8 +361,8 @@ static void page_wpn(const Pen *p, const Aircraft *a, const CockpitInfo *in)
     int sel = weapons_selected();
     for (int k = 0; k < WPN_COUNT; k++) {
         int n = weapons_count(k);
-        float y = 22 + k * 7;
-        if (k == sel) pn_rect(p, 6, y - 1, 52, 8, RGB(20, 60, 30));
+        float y = 21 + k * 6;
+        if (k == sel) pn_rect(p, 6, y - 1, 52, 7, RGB(20, 60, 30));
         pn_text(p, 8, y, n > 0 ? (k == sel ? MG : MWHITE) : MGREY, WPN_SHORT[k]);
         snprintf(b, sizeof b, "%d", n);
         pn_text_r(p, 56, y, n > 0 ? (k == sel ? MG : MWHITE) : MGREY, b);

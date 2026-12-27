@@ -5,6 +5,7 @@
 #include "game.h"
 #include "weapons.h"
 #include "eject.h"
+#include "migs.h"
 #include "campaign.h"
 #include "a10_data.h"
 #include "audio.h"
@@ -671,7 +672,7 @@ choose:
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS };
 
 static int pause_items(Item *it)
 {
@@ -692,6 +693,8 @@ static int pause_items(Item *it)
     if (eject_down()) ADD(P_PICKUP, "Get picked up now", 1);
     else if ((G.back_mode == M_WALK || G.back_mode == M_DRIVE) && G.ac.crashed && !eject_active()) ADD(P_NEWJET, "New jet at the base", 1);
     if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active()) ADD(P_EJECT, "Eject!", 1);
+    if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active() && !migs_alive())
+        ADD(P_MIGS, "Practice: MiGs attack", 1);
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
@@ -699,6 +702,14 @@ static int pause_items(Item *it)
     ADD(P_TITLE, "Save and quit to title", 1);
     #undef ADD
     return n;
+}
+
+/* the label of pause menu line i ("" past the end), for the tests */
+const char *ui_pause_label(int i)
+{
+    static Item it[14];
+    int n = pause_items(it);
+    return i >= 0 && i < n ? it[i].label : "";
 }
 
 static void pause_draw(void)
@@ -744,6 +755,7 @@ static void pause_input(const Input *in)
     case P_EJECT: G.mode = G.back_mode; eject_start(); break;
     case P_PICKUP: eject_board(); break;
     case P_NEWJET: game_recover(); break;
+    case P_MIGS: G.mode = G.back_mode; migs_practice(); break;
     }
 }
 
@@ -1300,6 +1312,7 @@ static void help_draw(void)
         "Armed, in the air: X (hold) fires the gun, Circle drops a bomb or fires a rocket pair or Maverick",
         "Triangle: next weapon    Square: lock the next target (Mavericks need a lock, GBU-12s steer to it)",
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
+        "MiGs: choose AIM-9, put the MiG in the circle, wait for the tone, then Circle. Gun: put the small ring on it.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
         "In trouble: pull the yellow seat handle twice, tap EJECT twice, or pick Eject! in the pause menu.",
@@ -1450,6 +1463,7 @@ static void pilot_draw(void)
     y = 122;
     int total = 0;
     for (int k = 0; k < 8 && k < TGT_COUNT; k++) total += p->kills[k];
+    total += p->kills[CAMP_MIG_KILLS];
     snprintf(buf, sizeof buf, "Destroyed yourself: %d", total);
     gfx_text(580, y, 15, C_TEXT, buf); y += 26;
     static const int order[] = {TGT_TANK, TGT_TRUCK, TGT_AAA, TGT_SAM, TGT_MANPADS, TGT_BUNKER};
@@ -1457,6 +1471,8 @@ static void pilot_draw(void)
         snprintf(buf, sizeof buf, "%s: %d", weapons_target_name(order[i]), p->kills[order[i]]);
         gfx_text(596, y, 14, C_DIM, buf); y += 22;
     }
+    snprintf(buf, sizeof buf, "MiGs: %d", p->kills[CAMP_MIG_KILLS]);
+    gfx_text(596, y, 14, C_DIM, buf); y += 22;
     snprintf(buf, sizeof buf, "Wingmen: %d destroyed, %d lost", p->wing_kills, p->wing_lost);
     gfx_text(580, y + 4, 14, C_DIM, buf);
     /* the medals: a ribbon each, grey until won */
@@ -1565,6 +1581,7 @@ static void debrief_draw(void)
     if (mine < 0) mine = 0;
     if (CAMP.wing_kills) ROW("Enemy destroyed: %d of %d (you %d, Warthog 2 %d)", CAMP.killed, CAMP.enemies, mine, CAMP.wing_kills);
     else ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
+    if (CAMP.mig_kills) ROW("MiGs shot down: %d", CAMP.mig_kills);
     if (CAMP.friendlies || CAMP.fr_lost) ROW("Friendlies you hit: %d", CAMP.fr_lost);
     ROW("Gun rounds fired: %d", CAMP.rounds_used);
     ROW("Bombs, rockets and missiles used: %d", CAMP.stores_used);

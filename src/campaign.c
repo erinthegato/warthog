@@ -7,6 +7,7 @@
 #include "campaign.h"
 #include "game.h"
 #include "weapons.h"
+#include "migs.h"
 #include "world.h"
 #include "audio.h"
 #include "r3d.h"
@@ -554,9 +555,19 @@ void campaign_start(void)
     C.state = CS_ACTIVE;
     C.rounds0 = weapons_gun_rounds();
     weapons_kills_reset();
+    migs_kills_reset();
     for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
     g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
     spawn(&C.m);
+    {
+        /* enemy fighters some days: likelier deep in their country and where the threat is heavy */
+        static const float CHANCE[MIS_TYPES] = {[MIS_CAS] = 0.25f, [MIS_STRIKE] = 0.55f, [MIS_CONVOY] = 0.3f, [MIS_SAMHUNT] = 0.45f,
+                                                [MIS_ESCORT] = 0.4f, [MIS_CSAR] = 0.45f, [MIS_SPOTTER] = 0.25f};
+        float ch = CHANCE[C.m.type] + 0.12f * C.m.threat;
+        float roll = rnd(), when = rnd();
+        C.mig_at = roll < ch ? 60 + when * 180 : -1;
+        C.mig_called = 0;
+    }
     if (C.m.type == MIS_ESCORT) weapons_set_area(1, C.hx, C.hz, "LIFT");
     else weapons_set_area(1, C.m.x, C.m.z, LAB[C.m.type]);
     C.launch_t = 99;
@@ -909,6 +920,8 @@ static void spotter_update(float dt, Aircraft *a, double dist)
 void campaign_update(float dt)
 {
     for (int i = 0; i < CAMP_RADIO; i++) if (C.radio[i].t > 0) C.radio[i].t -= dt;
+    const char *mm = migs_msg();
+    if (mm) radio(AWACS, "%s", mm);
     if (C.state == CS_NONE) return;
     Aircraft *a = &G.ac;
     if (!a->on_ground) C.airborne = 1;
@@ -921,6 +934,18 @@ void campaign_update(float dt)
         weapons_wing_spawn(hx, hz);
         C.wing_called = 1;
         radio("Warthog 2", "Warthog 2 is up, joining on your right wing. Tap WING to send me after targets.");
+    }
+    /* enemy fighters come in from their side */
+    if (C.state == CS_ACTIVE && !C.mig_called && C.mig_at >= 0 && C.sortie_secs > C.mig_at && !a->crashed && a->agl > 150 &&
+        G.ac.type == PLANE_A10 && G.mode == M_FLY) {
+        C.mig_called = 1;
+        int n = C.m.threat >= 1 ? 2 : 1;
+        float h = C.m.axis + rnd2() * 0.6f;
+        double x = a->x + sinf(h) * 22000, z = a->z + cosf(h) * 22000;
+        if (migs_spawn(n, x, z, h + 3.14159f)) {
+            if (n == 2) radio(AWACS, "Warthog, Magic. Two bandits, MiGs, %s of you, 22 km and closing fast! Choose your AIM-9s.", campaign_dir_word(h));
+            else radio(AWACS, "Warthog, Magic. A bandit, a MiG, %s of you, 22 km and closing fast! Choose your AIM-9s.", campaign_dir_word(h));
+        }
     }
     const char *wm = weapons_wing_msg();
     if (wm) radio("Warthog 2", "%s", wm);
@@ -1079,7 +1104,8 @@ void campaign_debrief_begin(void)
     }
     C.front_change = front_at_after(mac) - campaign_front_at(mac);
     for (int k = 0; k < 8 && k < TGT_COUNT; k++) C.my_kills[k] = weapons_kills_of(k);
-    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200
+    C.mig_kills = C.my_kills[CAMP_MIG_KILLS] = migs_kills();   /* the slot after the ground kinds */
+    C.gained = C.killed * 100 + C.mig_kills * 150 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200
              - C.wing_lost * 300;
     C.rounds_used = C.rounds0 - weapons_gun_rounds();
     if (C.rounds_used < 0) C.rounds_used = 0;

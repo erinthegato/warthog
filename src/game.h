@@ -229,6 +229,7 @@ int view_in_cockpit(void);
 void ui_hud(void);
 void ui_draw_mode(void);
 void ui_input(const Input *in);
+const char *ui_pause_label(int i);         /* a pause menu line, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */
 void ui_map_image(void);                     /* draw the map picture (instead of the 3D one) */
 void fmt_speed(char *buf, int n, float ms);

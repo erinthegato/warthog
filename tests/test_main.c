@@ -20,6 +20,7 @@
 #endif
 #include "../src/weapons.h"
 #include "../src/eject.h"
+#include "../src/migs.h"
 #include "../src/tgp.h"
 #include "../src/campaign.h"
 #include "../src/scene.h"
@@ -1893,6 +1894,175 @@ static void eject_test(const Airport *ap)
     CHECK(a->eng_state[0] == SYS_RUN, "the new jet is running");
 }
 
+/* ---- enemy fighters: MiGs come in, shoot at you, and you shoot them down (v0.36) ---- */
+static void point_jet_at(double x, double y, double z, float speed)
+{
+    Aircraft *a = &G.ac;
+    double dx = x - a->x, dy = y - a->y, dz = z - a->z;
+    rot_from_hpb(a->rot, world_bearing(a->x, a->z, x, z), atan2f((float)dy, (float)sqrt(dx * dx + dz * dz)), 0);
+    memset(a->rate, 0, sizeof a->rate);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
+}
+
+static void clear_toasts(void) { for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0; }
+
+static void mig_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, -5000, -6000, &x, &z);
+    fly_at(x, z, 1800, ap->x, ap->z, 150);
+    float hdg = world_bearing(x, z, ap->x, ap->z);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 150; a->ap_hdg = hdg;
+    G.mode = M_FLY; G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    loadout_apply(a, LO_STANDARD);
+    weapons_rearm();
+    weapons_repair();
+    weapons_set_armed(1);
+    /* both engines running */
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    migs_reset();
+    migs_kills_reset();
+    run(0.3f);
+    CHECK(weapons_count(WPN_AIM9) == 2, "the standard loadout carries two AIM-9s (%d)", weapons_count(WPN_AIM9));
+
+    /* a picture of a MiG beside you, from the chase camera */
+    {
+        float s = sinf(hdg), c = cosf(hdg);
+        migs_test_place(0, a->x + c * 17 + s * 26, a->y + 4, a->z - s * 17 + c * 26, hdg, 5);
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = hdg;
+        run(0.05f);
+        migs_test_place(0, a->x + c * 17 + s * 26, a->y + 4, a->z - s * 17 + c * 26, hdg, 5);
+        frame();
+        snap("104_mig_alongside");
+        migs_reset();
+    }
+
+    /* practice from the pause menu: two MiGs come at you */
+    press(BTN_START); run(0.1f);
+    CHECK(G.mode == M_PAUSE, "Start pauses (mode %d)", G.mode);
+    {
+        int found = 0;
+        G.cursor = 0;
+        for (int i = 0; i < 16 && !found; i++) {
+            if (strstr(ui_pause_label(G.cursor), "MiGs")) found = 1;
+            else press(BTN_DOWN);
+        }
+        if (found) snap("104b_pause_migs");
+        CHECK(found, "the pause menu offers a MiG practice");
+        if (found) press(BTN_CROSS);
+    }
+    run(0.2f);
+    if (G.mode == M_PAUSE) { press(BTN_CIRCLE); migs_practice(); }
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    CHECK(migs_alive() == 2, "two MiGs should be on the way (%d)", migs_alive());
+
+    /* they close in and fire a heat-seeker; your flares go out by themselves */
+    int launches0 = weapons_launches(), flares0 = weapons_flares(), saw_box = 0;
+    for (int i = 0; i < 60 * 90 && weapons_launches() == launches0 && !a->crashed; i++) {
+        frame();
+        double p[3];
+        if (!saw_box && migs_info(0, p, NULL) && world_dist(a->x, a->z, p[0], p[2]) < 9000) {
+            saw_box = 1;
+            G.look_yaw = wrap_angle_t(world_bearing(a->x, a->z, p[0], p[2]) - hdg); G.look_pitch = 0.1f;
+            frame();
+            snap("105_mig_inbound_hud");
+            listen("mig_inbound", 1);
+            G.look_yaw = 0; G.look_pitch = 0;
+        }
+    }
+    CHECK(weapons_launches() > launches0, "a MiG should fire a missile at you (launches %d)", weapons_launches());
+    printf("  MiG missile: threat %d, flares %d\n", weapons_threat(), weapons_flares());
+    for (int i = 0; i < 60 * 12 && !a->crashed && (weapons_threat() == 2 || i < 30); i++) frame();
+    CHECK(!a->crashed, "the first MiG missile shouldn't always kill you (%s)", a->crash_reason);
+    CHECK(weapons_flares() < flares0, "flares should go out against the MiG's missile (%d left of %d)", weapons_flares(), flares0);
+    printf("  MiG fight: damage %.0f%%, %d hits, %d flares left\n", weapons_damage(), weapons_hits_taken(), weapons_flares());
+    if (a->crashed) return;
+
+    /* the AIM-9: choose it, point at a MiG, wait for the tone, fire */
+    weapons_repair();
+    while (weapons_selected() != WPN_AIM9) press(BTN_TRIANGLE);
+    CHECK(migs_seeker() >= 1, "the AIM-9 seeker should be looking (%d)", migs_seeker());
+    int target = -1;
+    for (int i = 0; i < MAX_MIGS; i++) if (migs_info(i, NULL, NULL) > 0 && migs_info(i, NULL, NULL) < 6) { target = i; break; }
+    CHECK(target >= 0, "a MiG to shoot at");
+    if (target < 0) return;
+    /* put it 2.5 km in front of you, flying away */
+    {
+        float s = sinf(hdg), c = cosf(hdg);
+        migs_test_place(target, a->x + s * 2500, a->y + 150, a->z + c * 2500, hdg, 3);
+    }
+    double mp[3];
+    for (int i = 0; i < 60 * 3 && migs_seeker() != 2; i++) {
+        migs_info(target, mp, NULL);
+        point_jet_at(mp[0], mp[1], mp[2], 150);
+        frame();
+    }
+    CHECK(migs_seeker() == 2, "pointing at the MiG should give the AIM-9 tone (%d)", migs_seeker());
+    for (int i = 0; i < 150; i++) { migs_info(target, mp, NULL); point_jet_at(mp[0], mp[1], mp[2], 150); frame(); }   /* the weapon list fades */
+    clear_toasts(); frame();
+    snap("106_aim9_tone");
+    CHECK(listen("aim9_tone", 1) > 0.01f, "the tone should be heard");
+    int n0 = weapons_count(WPN_AIM9);
+    press(BTN_CIRCLE);
+    CHECK(weapons_count(WPN_AIM9) == n0 - 1 && migs_aim9_flying() == 1, "O should fire an AIM-9 (%d left, %d flying)", weapons_count(WPN_AIM9), migs_aim9_flying());
+    run(0.6f);
+    clear_toasts(); frame();
+    snap("107_aim9_away");
+    for (int i = 0; i < 60 * 20 && migs_kills() == 0 && migs_aim9_flying(); i++) frame();
+    if (migs_kills() == 0 && weapons_count(WPN_AIM9) > 0 && migs_info(target, mp, NULL) > 0 && migs_info(target, mp, NULL) < 6) {
+        printf("  the first AIM-9 missed (flares); firing the second at a MiG with no flares left\n");
+        float s = sinf(hdg), c = cosf(hdg);
+        migs_test_place(target, a->x + s * 2500, a->y + 150, a->z + c * 2500, hdg, 3);
+        migs_test_flares(target, 0);
+        for (int i = 0; i < 60 * 3 && migs_seeker() != 2; i++) { migs_info(target, mp, NULL); point_jet_at(mp[0], mp[1], mp[2], 150); frame(); }
+        press(BTN_CIRCLE);
+        for (int i = 0; i < 60 * 20 && migs_kills() == 0 && migs_aim9_flying(); i++) frame();
+    }
+    CHECK(migs_kills() == 1, "an AIM-9 should shoot the MiG down (kills %d)", migs_kills());
+    /* follow the burning wreck down with the nose for a picture */
+    for (int i = 0; i < 70 && migs_info(target, mp, NULL) == 6; i++) { point_jet_at(mp[0], mp[1], mp[2], 150); frame(); }
+    clear_toasts(); frame();
+    snap("108_mig_going_down");
+
+    /* the gun: sit behind the other MiG and fire */
+    int other = -1;
+    for (int i = 0; i < MAX_MIGS; i++) if (i != target && migs_info(i, NULL, NULL) > 0 && migs_info(i, NULL, NULL) < 6) { other = i; break; }
+    CHECK(other >= 0, "the second MiG is still up");
+    if (other >= 0) {
+        float s = sinf(hdg), c = cosf(hdg);
+        migs_test_place(other, a->x + s * 420, a->y + 10, a->z + c * 420, hdg, 3);
+        int kills0 = migs_kills();
+        in.held |= BTN_CROSS;
+        for (int i = 0; i < 60 * 4 && migs_kills() == kills0; i++) {
+            float v[3];
+            migs_info(other, mp, v);
+            /* stay 420 m behind it, nose on it */
+            float sp = sqrtf(v[0] * v[0] + v[2] * v[2]) + 1e-3f;
+            a->x = mp[0] - v[0] / sp * 420; a->z = mp[2] - v[2] / sp * 420; a->y = mp[1] - 8;
+            /* like a player: put the gun pipper on the MiG */
+            double aim[3] = {mp[0], mp[1], mp[2]}, gp[3];
+            for (int it = 0; it < 3; it++) {
+                point_jet_at(aim[0], aim[1], aim[2], sp);
+                weapons_gun_air_point(420, gp);
+                for (int k = 0; k < 3; k++) aim[k] += mp[k] - gp[k];
+            }
+            point_jet_at(aim[0], aim[1], aim[2], sp);
+            for (int k = 0; k < 3; k++) a->vel[k] = v[k];   /* flying along with it */
+            if (i == 0) { weapons_gun_air_point(420, gp); printf("  gun pipper off the MiG by %.1f m\n", sqrt((gp[0]-mp[0])*(gp[0]-mp[0])+(gp[1]-mp[1])*(gp[1]-mp[1])+(gp[2]-mp[2])*(gp[2]-mp[2]))); }
+            frame();
+            if (i == 40) { clear_toasts(); snap("109_mig_gun_hits"); }
+        }
+        in.held &= ~BTN_CROSS;
+        frame();
+        CHECK(migs_kills() == kills0 + 1, "the gun should shoot the MiG down (kills %d)", migs_kills());
+    }
+    for (int i = 0; i < 60 * 30 && migs_active(); i++) frame();
+    CHECK(!migs_active(), "the wrecks should hit the ground and be gone (%d)", migs_active());
+    weapons_set_armed(0);
+}
+
 /* ---- damaged or half-written save files must never crash the game (bug sweep, v0.31) ---- */
 static long file_get(const char *name, unsigned char *buf, long max)
 {
@@ -2057,6 +2227,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         eject_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "migs")) {
+        Airport sap;
+        world_start_airport(&sap);
+        mig_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -2403,6 +2580,7 @@ int main(int argc, char **argv)
     spotter_test(&ap);
     flight_model_test(&ap);
     eject_test(&ap);
+    mig_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

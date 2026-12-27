@@ -7,6 +7,7 @@
 #include "game.h"
 #include "weapons.h"
 #include "eject.h"
+#include "migs.h"
 #include "campaign.h"
 #include "audio.h"
 #include "noise.h"
@@ -1845,7 +1846,7 @@ static void sounds_update(float dt)
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
         if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
-        if (world) eject_sounds(want, pitch);
+        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); }
 
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
