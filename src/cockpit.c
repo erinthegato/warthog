@@ -1307,6 +1307,34 @@ static int lit_of(const Ctl *c, const Aircraft *a)
     return 0;
 }
 
+/* one gauge each, the slowest first so they finish together */
+enum { G_ATT, G_HDG, G_EGAUGE, G_ASI, G_ALT, G_VSI, G_FUEL, G_START, G_GEARP, G_LCON, G_RPLATE, G_CANOPY, G_COUNT };
+typedef struct {
+    const Aircraft *a;
+    const CockpitInfo *in;
+    float kt, kt_max, alt;
+} GaugeJob;
+
+static void paint_gauge(int i, void *user)
+{
+    const GaugeJob *j = user;
+    const Aircraft *a = j->a;
+    switch (i) {
+    case G_ATT: draw_att(g_tex[I_ATT], a->pitch, a->bank); break;
+    case G_HDG: draw_hdg(g_tex[I_HDG], a->heading, a->ap_hdg); break;
+    case G_EGAUGE: draw_egauge(g_tex[I_EGAUGE], a); break;
+    case G_ASI: draw_asi(g_tex[I_ASI], j->kt, j->kt_max); break;
+    case G_ALT: draw_alt(g_tex[I_ALT], j->alt); break;
+    case G_VSI: draw_vsi(g_tex[I_VSI], a->vs * 196.85f); break;
+    case G_FUEL: draw_fuel(g_tex[I_FUEL], a); break;
+    case G_START: draw_start(g_tex[I_START], a, j->in); break;
+    case G_GEARP: draw_gearp(g_tex[I_GEARP], a); break;
+    case G_LCON: draw_lcon(g_tex[I_LCON], a); break;
+    case G_RPLATE: draw_rplate(g_tex[I_RPLATE], a, j->in); break;
+    case G_CANOPY: draw_canopy(g_tex[I_CANOPY], a); break;
+    }
+}
+
 static int g_type_drawn = -1;
 
 void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, float dt)
@@ -1317,21 +1345,17 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     int metric = in->metric;
     g_info = *in;
     (void)sp;
-    float kt = a->ias * (metric ? 3.6f : 1.944f);
-    draw_asi(g_tex[I_ASI], kt, metric ? 800.0f : 450.0f);
-    draw_att(g_tex[I_ATT], a->pitch, a->bank);
-    draw_alt(g_tex[I_ALT], (float)a->y * (metric ? 1.0f : 3.281f));
-    draw_hdg(g_tex[I_HDG], a->heading, a->ap_hdg);
-    draw_vsi(g_tex[I_VSI], a->vs * 196.85f);
+    /* the round gauges and plain panels only read the plane and paint their own picture, so the
+       other cores paint them while this one does the two screens (which read the weapons and the pod) */
+    GaugeJob gj = {a, in, a->ias * (metric ? 3.6f : 1.944f), metric ? 800.0f : 450.0f,
+                   (float)a->y * (metric ? 1.0f : 3.281f)};
+    /* (with software drawing the other cores are busy with the picture, so they are painted here) */
+    int par = r3d_uses_gpu();
+    if (par) plat_parallel_start(G_COUNT, paint_gauge, &gj);
+    else for (int i = 0; i < G_COUNT; i++) paint_gauge(i, &gj);
     draw_mfd(g_tex[I_MFDR], 1, a, in, dt);
-    draw_gearp(g_tex[I_GEARP], a);
-    draw_rplate(g_tex[I_RPLATE], a, in);
-    draw_start(g_tex[I_START], a, in);
-    draw_canopy(g_tex[I_CANOPY], a);
-    draw_lcon(g_tex[I_LCON], a);
     draw_mfd(g_tex[I_MFDL], 0, a, in, dt);
-    draw_fuel(g_tex[I_FUEL], a);
-    draw_egauge(g_tex[I_EGAUGE], a);
+    if (par) plat_parallel_wait();
     /* panels that change seldom are only redrawn when they do */
     {
         static int lt_key = -1, cau_key = -1;

@@ -595,16 +595,11 @@ void r3dg_begin(px16 clear, int dither)
     add_clear(G_ZWRITE, clear);   /* colour to the clear colour, depth to "nothing drawn yet" */
 }
 
-R3DGVert *r3dg_tri(const R3DTex *tex, int state)
+R3DGVert *r3dg_tris(const R3DTex *tex, int state, int n)
 {
-    if (!g_in_frame) return NULL;
-    if (state & G_DEPTH_ONLY) {
-        /* the second half of a ground marking: held back so the markings stay one run */
-        if (g_open && g_npend + 3 <= MAX_PEND) { g_npend += 3; return &g_pend[g_npend - 3]; }
-        /* otherwise it becomes a run of its own below */
-    }
+    if (!g_in_frame || n <= 0) return NULL;
     Run *r = g_nruns ? &g_runs[g_nruns - 1] : NULL;
-    int same = g_open && r && r->kind == K_TRIS && r->state == state && r->tex == tex && r->count + 3 <= MAX_RUN;
+    int same = g_open && r && r->kind == K_TRIS && r->state == state && r->tex == tex && r->count + n <= MAX_RUN;
     if (!same) {
         close_run();
         if (g_nruns >= MAX_RUNS) return NULL;
@@ -617,11 +612,22 @@ R3DGVert *r3dg_tri(const R3DTex *tex, int state)
         r->count = 0;
         g_open = !(state & G_DEPTH_ONLY);
     }
-    if (g_nv + 3 + g_npend + 3 > MAX_VERTS) return NULL;
+    if (g_nv + n + g_npend + 3 > MAX_VERTS) return NULL;
     R3DGVert *v = &g_vbuf[g_set][g_nv];
-    g_nv += 3;
-    r->count += 3;
+    g_nv += n;
+    r->count += n;
     return v;
+}
+
+R3DGVert *r3dg_tri(const R3DTex *tex, int state)
+{
+    if (!g_in_frame) return NULL;
+    if (state & G_DEPTH_ONLY) {
+        /* the second half of a ground marking: held back so the markings stay one run */
+        if (g_open && g_npend + 3 <= MAX_PEND) { g_npend += 3; return &g_pend[g_npend - 3]; }
+        /* otherwise it becomes a run of its own below */
+    }
+    return r3dg_tris(tex, state, 3);
 }
 
 void r3dg_clear_depth(void)

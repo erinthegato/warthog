@@ -108,6 +108,27 @@ void r3d_gpu_retry(void);   /* the Settings switch was turned on: try the graphi
 /* stats from the last frame */
 extern int r3d_stat_tris, r3d_stat_drawn;
 
+/* Recording (graphics chip only): pieces of the scene that do not depend on each other can be worked
+ * out on all cores at once. Each piece is recorded on whichever core runs it, then this core sends the
+ * recordings in order with r3d_rec_send, so the picture is the same as drawing them one by one.
+ * r3d_rec_ok says whether recording can be used this frame (otherwise draw the usual way). */
+typedef struct {
+    float xf[12];             /* the piece's own model placement */
+    int lane, seg0, nseg, tris, drawn;
+} R3DRec;
+int r3d_rec_ok(void);
+/* 1 when the graphics chip draws the 3D picture: the other cores are then free between pictures
+ * (the software drawing keeps them busy drawing the picture) */
+int r3d_uses_gpu(void);
+void r3d_rec_reset(void);     /* this core, before a set of pieces (the last set must be sent already) */
+void r3d_rec_begin(R3DRec *r);               /* any core: the start of one piece */
+void r3d_rec_model(R3DRec *r, double px, double py, double pz, const float rot[9], float scale);
+void r3d_rec_model_identity(R3DRec *r, double px, double py, double pz);
+void r3d_rec_draw(R3DRec *r, const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags);
+void r3d_rec_quad(R3DRec *r, const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags);
+void r3d_rec_end(R3DRec *r);
+void r3d_rec_send(const R3DRec *r);          /* this core, in drawing order */
+
 /* ---- drawing flat 2D things into a texture (for instrument faces and screens) ---- */
 void cv_clear(R3DTex *t, px16 c);
 void cv_rect(R3DTex *t, int x, int y, int w, int h, px16 c);

@@ -7,6 +7,7 @@
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/gxm.h>
 #include <vita2d.h>
 #include <string.h>
 #include <math.h>
@@ -86,9 +87,28 @@ float gfx_text_width(float size, const char *s)
 
 static int drawing;
 
+/* The 2D drawing of a frame is kept in vita2d's memory pool, which the next frame clears and
+   reuses. The chip writes done2d_val here when it has finished a frame's 2D drawing, and the next
+   frame waits for that before it reuses the pool. (vita2d's own end of frame instead waited for
+   the screen's next refresh, which left the CPU idle and halved the frame rate whenever a frame
+   took a little longer than 1/60 s. The screen still changes only on a refresh: the display
+   queue waits for it.) */
+static volatile unsigned int *done2d;
+static unsigned done2d_val;
+
+static void wait_2d(void)
+{
+    if (!done2d || !done2d_val) return;
+    SceGxmNotification n;
+    n.address = done2d;
+    n.value = done2d_val;
+    sceGxmNotificationWait(&n);
+}
+
 void gfx_begin(u32 clear_color)
 {
     if (drawing) return;
+    wait_2d();
     if (r3dg_has_picture()) {
         /* the graphics chip has just drawn the 3D picture: this scene must wait until it is done */
         vita2d_pool_reset();
@@ -140,7 +160,15 @@ void gfx_end(void)
 {
     if (!drawing) gfx_begin(RGB(0, 0, 0));
     flush();
-    vita2d_end_drawing();
+    if (done2d) {
+        SceGxmNotification n;
+        n.address = done2d;
+        n.value = ++done2d_val;
+        if (n.value == 0) n.value = done2d_val = 1;
+        sceGxmEndScene(vita2d_get_context(), NULL, &n);
+    } else {
+        vita2d_end_drawing();
+    }
     vita2d_swap_buffers();
     drawing = 0;
 }
@@ -279,6 +307,9 @@ int main(void)
 
     vita2d_init_advanced(16 * 1024 * 1024);
     vita2d_set_vblank_wait(1);
+    /* a free slot in the chip's notification memory (r3d_gxm.c uses 480 to 482) */
+    done2d = sceGxmGetNotificationRegion();
+    if (done2d) { done2d += 490; *done2d = 0; }
     font = vita2d_load_default_pgf();
 
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);

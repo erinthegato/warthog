@@ -82,14 +82,11 @@ void r3dg_begin(px16 clear, int dither)
     add_clear(G_ZWRITE, clear);
 }
 
-R3DGVert *r3dg_tri(const R3DTex *tex, int state)
+R3DGVert *r3dg_tris(const R3DTex *tex, int state, int n)
 {
-    if (!g_in_frame) return NULL;
-    if (state & G_DEPTH_ONLY) {
-        if (g_open && g_npend + 3 <= MAX_PEND) { g_npend += 3; return &g_pend[g_npend - 3]; }
-    }
+    if (!g_in_frame || n <= 0) return NULL;
     Run *r = g_nruns ? &g_runs[g_nruns - 1] : NULL;
-    int same = g_open && r && r->kind == K_TRIS && r->state == state && r->tex == tex && r->count + 3 <= MAX_RUN;
+    int same = g_open && r && r->kind == K_TRIS && r->state == state && r->tex == tex && r->count + n <= MAX_RUN;
     if (!same) {
         close_run();
         if (g_nruns >= MAX_RUNS) return NULL;
@@ -98,11 +95,20 @@ R3DGVert *r3dg_tri(const R3DTex *tex, int state)
         r->first = g_nv; r->count = 0;
         g_open = !(state & G_DEPTH_ONLY);
     }
-    if (g_nv + 3 + g_npend + 3 > MAX_VERTS) return NULL;
+    if (g_nv + n + g_npend + 3 > MAX_VERTS) return NULL;
     R3DGVert *v = &g_v[g_nv];
-    g_nv += 3;
-    r->count += 3;
+    g_nv += n;
+    r->count += n;
     return v;
+}
+
+R3DGVert *r3dg_tri(const R3DTex *tex, int state)
+{
+    if (!g_in_frame) return NULL;
+    if (state & G_DEPTH_ONLY) {
+        if (g_open && g_npend + 3 <= MAX_PEND) { g_npend += 3; return &g_pend[g_npend - 3]; }
+    }
+    return r3dg_tris(tex, state, 3);
 }
 
 void r3dg_clear_depth(void)
@@ -219,11 +225,14 @@ static void draw_tri(const Run *r, const R3DGVert *v)
         }
 }
 
+extern int soft_timing;
 void r3dg_finish(void)
 {
     if (!g_in_frame) return;
     close_run();
     g_in_frame = 0;
+    /* the speed test times only what the Vita's CPU does: the chip's own drawing is skipped */
+    if (soft_timing) { g_has_pic = 1; return; }
     for (int i = 0; i < g_nruns; i++) {
         const Run *r = &g_runs[i];
         for (int k = 0; k + 2 < r->count; k += 3) draw_tri(r, &g_v[r->first + k]);
