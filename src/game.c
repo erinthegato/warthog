@@ -2031,10 +2031,6 @@ void game_init(void)
     G.mode = M_TITLE;
     G.title_cursor = 0;
     G.map_zoom = 1;
-    for (int i = 0; i < MAX_RAIN; i++) {
-        G.rain_x[i] = (float)(hash32(i * 3 + 1) % SCREEN_W);
-        G.rain_y[i] = (float)(hash32(i * 7 + 2) % SCREEN_H);
-    }
     title_demo_setup();
 }
 

@@ -10,6 +10,7 @@
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
+#include "rain.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -378,6 +379,8 @@ void view_update(const Input *in, float dt)
     int m = picture_mode();
     g_view_mode = m;
     int live = G.mode == m;   /* not under a menu */
+    rain_update(a, live && m != M_TITLE ? dt : 0);
+    rain_tick(live ? dt : 0);
 
     /* the chase camera follows the way the plane goes, smoothly */
     float target = a->heading;
@@ -602,6 +605,7 @@ void view_draw(void)
         r3d_flush();
         model_draw_plane(a, &xf, !stepin, G.time_real);
         if (stepin) model_draw_lights(a, &xf, G.time_real);
+        rain_draw_world(c);   /* the rain outside, seen through the glass */
         r3d_flush();
         r3d_clear_depth();
         CockpitInfo ci;
@@ -620,6 +624,7 @@ void view_draw(void)
         ci.master_caution = G.master_caution;
         ci.armed = weapons_armed();
         cockpit_draw(a, &xf, &ci, g_dt);
+        if (!stepin) rain_draw_glass(a, &xf);   /* the drops on the windscreen and canopy */
         if (stepin) {
             PilotPose pp = G.pilot;
             pp.first_person = 1;
@@ -634,6 +639,7 @@ void view_draw(void)
             model_draw_pilot(&xf, &pp);
         }
         if (m == M_WALK) draw_walker();
+        if (m != M_TITLE) rain_draw_world(c);   /* falling in the world: the jet and buildings hide it */
     }
     r3d_finish();
     gfx_image(r3d_pixels(), R3D_W, R3D_H);

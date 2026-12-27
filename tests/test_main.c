@@ -31,6 +31,7 @@
 #include "../src/tanker.h"
 #include "../src/fob.h"
 #include "../src/replay.h"
+#include "../src/rain.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -2669,6 +2670,63 @@ static int aa_fires(double gx, double gz)
     return fired;
 }
 
+/* rain: drops on the canopy glass in the cockpit, falling streaks in the world outside */
+static void rain_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    campaign_abort();
+    G.set.weather = WX_RAIN;
+    G.set.rain_fx = 1;
+    G.env.time = env_day(&G.env) * 86400.0 + 13.0 * 3600.0;
+    park_at(ap);
+    G.mode = M_FLY;
+    a->canopy_open = 0; a->canopy = 0;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    G.look_yaw = 0; G.look_pitch = 0.12f;
+    run(8.0f);
+    CHECK(env_rain(&G.env, a->x, a->z) > 0.3f, "it rains with Settings > Weather on Always rain (%.2f)", env_rain(&G.env, a->x, a->z));
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    run(0.05f);
+    snap("140_rain_parked_cockpit");
+    int parked_drops = rain_glass_drops();
+    float parked_speed = rain_glass_speed();
+    printf("    parked: %d drops on the glass, %d streaks outside, speed %.3f\n", parked_drops, rain_world_drawn(), parked_speed);
+    CHECK(parked_drops > 20, "rain drops sit on the canopy glass when parked in the rain (%d)", parked_drops);
+    CHECK(rain_world_drawn() > 0, "rain falls outside the cockpit (%d streaks)", rain_world_drawn());
+    G.look_yaw = 1.2f; G.look_pitch = 0.25f;
+    run(0.5f);
+    snap("141_rain_parked_canopy_side");
+    G.look_yaw = 0; G.look_pitch = 0.05f;
+    double x, z;
+    airport_point(ap, 0, 0, &x, &z);
+    fly_at(x + 1500, z + 1500, 300, x + 30000, z + 9000, 130);
+    run(1.5f);
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    run(0.05f);
+    snap("142_rain_flying_cockpit");
+    printf("    flying: %d drops on the glass, %d streaks outside, speed %.3f\n", rain_glass_drops(), rain_world_drawn(), rain_glass_speed());
+    CHECK(rain_glass_drops() > 20, "rain drops stay on the glass in flight (%d)", rain_glass_drops());
+    CHECK(rain_glass_speed() > parked_speed + 0.2f, "the airflow pushes drops across the glass faster in flight (%.3f vs %.3f parked)", rain_glass_speed(), parked_speed);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    run(1.0f);
+    snap("143_rain_chase");
+    CHECK(rain_world_drawn() > 10, "rain streaks fall in the world in the outside view (%d)", rain_world_drawn());
+    /* Settings > Rain off: nothing on the glass, nothing in the world */
+    G.set.rain_fx = 0;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.5f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(rain_glass_drops() == 0 && rain_world_drawn() == 0, "Settings > Rain Off draws no rain (%d drops, %d streaks)", rain_glass_drops(), rain_world_drawn());
+    G.set.rain_fx = 1;
+    /* clear sky: drops dry off */
+    G.set.weather = WX_CLEAR;
+    run(25.0f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(rain_glass_drops() < 5 && rain_world_drawn() == 0, "drops run off and stop when the rain stops (%d drops, %d streaks)", rain_glass_drops(), rain_world_drawn());
+    G.set.weather = WX_DYNAMIC;
+    G.look_yaw = 0; G.look_pitch = 0;
+}
+
 static void weather_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -3539,6 +3597,13 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "rain")) {
+        Airport sap;
+        world_start_airport(&sap);
+        rain_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "weather")) {
         Airport sap;
         world_start_airport(&sap);
@@ -3959,6 +4024,7 @@ int main(int argc, char **argv)
     mig_test(&ap);
     training_test();
     radio_test(&ap);
+    rain_test(&ap);
     weather_test(&ap);
     crew_test(&ap);
     rooms_test(&ap);

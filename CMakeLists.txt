@@ -51,6 +51,7 @@ add_executable(${PROJECT_NAME}
   src/radio.c
   src/crew.c
   src/rooms.c
+  src/rain.c
   src/tanker.c
   src/fob.c
   src/replay.c

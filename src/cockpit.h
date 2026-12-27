@@ -62,6 +62,18 @@ void cockpit_mfd_draw_zoom(const Aircraft *a);
 /* where a control for an action is on the screen (the robot test taps it); 0 if not seen */
 int cockpit_find_action(int action, float *x, float *y);
 
+/* the cockpit's glass as four-cornered panels (bilinear patches) in plane space: the windscreen,
+ * its two small side panels, then the canopy's left, top and right panels. Corners go p00, p10, p11, p01.
+ * The canopy's panels (on_canopy) are in the canopy's space: turn them about *hinge by a->canopy * 0.5
+ * round the x axis, as cockpit_draw does with the canopy's frame */
+#define GLASS_MAX 6
+typedef struct {
+    int n;
+    float p[GLASS_MAX][4][3];
+    int on_canopy[GLASS_MAX];
+} CockpitGlass;
+const CockpitGlass *cockpit_glass(int type, float *hinge);
+
 /* where the pilot's eye is in the plane */
 void cockpit_eye(int type, float *eye);
 /* draw the cockpit of plane a (call after the world, with depth cleared) */

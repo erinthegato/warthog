@@ -8,6 +8,9 @@
 
 /* before drawing: which buildings are near enough to the camera to be drawn as rooms */
 void rooms_prepare(double cam_x, double cam_z);
+/* is (x, z) under the roof of a building drawn as a room now (no rain falls there)? */
+int rooms_roof_over(double x, double z);
+int rooms_any_open(void);
 /* after the scene: the walls, the furniture and the people of those buildings */
 void rooms_draw(float time);
 /* is (along, across) inside a wall or a piece of furniture of building b (BB_HQ, BB_MESS, BB_HANGAR,

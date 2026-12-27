@@ -171,29 +171,6 @@ static void here_pos(double *x, double *z)
     else { *x = G.ac.x; *z = G.ac.z; }
 }
 
-/* rain on the screen: streaks that fall (faster when flying fast) */
-static void draw_rain(double x, double z, float speed, int covered)
-{
-    static float last;
-    float dt = G.time_real - last;
-    last = G.time_real;
-    if (dt < 0 || dt > 0.1f) dt = 0.03f;
-    if (!G.set.rain_fx || covered) return;
-    float rain = env_rain(&G.env, x, z);
-    if (rain < 0.05f) return;
-    int n = (int)(MAX_RAIN * rain * (G.set.rain_fx == 1 ? 0.45f : 1.0f));
-    float slant = fminf(speed * 0.004f, 0.9f);
-    float fall = 900 + speed * 6;
-    for (int i = 0; i < n && i < MAX_RAIN; i++) {
-        G.rain_y[i] += fall * dt;
-        G.rain_x[i] -= fall * slant * dt;
-        if (G.rain_y[i] > SCREEN_H) { G.rain_y[i] -= SCREEN_H + 30; G.rain_x[i] = (float)((i * 7919 + (int)(G.time_real * 1000)) % (SCREEN_W + 200)); }
-        if (G.rain_x[i] < -20) G.rain_x[i] += SCREEN_W + 40;
-        float len = 18 + speed * 0.08f;
-        gfx_line(G.rain_x[i], G.rain_y[i], G.rain_x[i] + len * slant, G.rain_y[i] - len, 1.5f, RGBA(200, 215, 235, 110));
-    }
-}
-
 static void prompt_box(const char *t)
 {
     if (!t[0]) return;
@@ -358,8 +335,6 @@ static void hud_fly(void)
     int level = G.set.hud;                 /* 0 full, 1 minimal, 2 off */
     int cockpit = view_in_cockpit();
 
-    draw_rain(G.view.x, G.view.z, a->gs, 0);
-
     /* top left: autopilot, time, clock, weather */
     if (level < 2) {
         gfx_panel(10, 8, 548, level == 0 ? 52 : 30);
@@ -492,7 +467,6 @@ static void hud_walk(void)
 {
     char buf[96];
     Airport ap;
-    draw_rain(G.walk_x, G.walk_z, 0, 0);
     if (airport_at(G.walk_x, G.walk_z, &ap)) {
         gfx_panel(10, 8, 420, 52);
         gfx_text(22, 14, 20, C_TEXT, ap.name);
@@ -515,7 +489,6 @@ static void hud_drive(void)
 {
     char buf[96];
     Airport ap;
-    draw_rain(G.walk_x, G.walk_z, 0, 0);
     if (airport_at(G.walk_x, G.walk_z, &ap)) {
         gfx_panel(10, 8, 420, 52);
         gfx_text(22, 14, 20, C_TEXT, ap.name);
@@ -1249,7 +1222,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 0: strcpy(name, "View distance"); snprintf(val, n, "%s", nmf[s->view_dist]); break;
     case 1: strcpy(name, "Trees"); snprintf(val, n, "%s", osm[s->trees]); break;
     case 2: strcpy(name, "Clouds"); snprintf(val, n, "%s", ofm[s->clouds]); break;
-    case 3: strcpy(name, "Rain on screen"); snprintf(val, n, "%s", olh[s->rain_fx]); break;
+    case 3: strcpy(name, "Rain"); snprintf(val, n, "%s", olh[s->rain_fx]); break;
     case 4: strcpy(name, "Stars at night"); snprintf(val, n, "%s", onoff[s->stars]); break;
     case 5: strcpy(name, "Runway and town lights"); snprintf(val, n, "%s", onoff[s->lights]); break;
     case 6: strcpy(name, "PS1 wobbly textures"); snprintf(val, n, "%s", onoff[s->wobble]); break;

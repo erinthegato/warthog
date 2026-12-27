@@ -179,10 +179,13 @@ static int find_building(const Airport *a, int kind, AirportBuilding *out)
 static Airport g_ap;
 static int g_have_ap;
 static unsigned g_mask;
+static AirportBuilding g_open[8];   /* the buildings drawn as rooms now */
+static int g_nopen;
 
 void rooms_prepare(double cam_x, double cam_z)
 {
     g_mask = 0;
+    g_nopen = 0;
     g_have_ap = airport_at(cam_x, cam_z, &g_ap);
     if (g_have_ap) {
         double al, ac;
@@ -192,10 +195,25 @@ void rooms_prepare(double cam_x, double cam_z)
         for (int i = 0; i < n; i++) {
             if (!rooms_kind(b[i].kind)) continue;
             double da = fabs(al - b[i].along) - b[i].len / 2, dc = fabs(ac - b[i].across) - b[i].wide / 2;
-            if (fmax(da, dc) < 45) g_mask |= 1u << b[i].kind;
+            if (fmax(da, dc) < 45) {
+                g_mask |= 1u << b[i].kind;
+                if (g_nopen < 8) g_open[g_nopen++] = b[i];
+            }
         }
     }
     scene_open_buildings(g_have_ap ? g_ap.cell : -1, g_mask);
+}
+
+int rooms_any_open(void) { return g_nopen > 0; }
+
+int rooms_roof_over(double x, double z)
+{
+    if (!g_nopen) return 0;
+    double al, ac;
+    airport_local(&g_ap, x, z, &al, &ac);
+    for (int i = 0; i < g_nopen; i++)
+        if (fabs(al - g_open[i].along) < g_open[i].len / 2 && fabs(ac - g_open[i].across) < g_open[i].wide / 2) return 1;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ in the way */
