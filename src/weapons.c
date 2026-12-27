@@ -18,6 +18,7 @@
 #include "tgp.h"
 #include "migs.h"
 #include "replay.h"
+#include "damage.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -62,7 +63,7 @@ static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, S
 
 typedef struct { int on, n, tracer, wing; double x, y, z; float v[3], life; } Slug;   /* wing: fired by your wingman */
 typedef struct { int on, wpn, target, strike; double x, y, z; float v[3], t; double ax, az; } Proj;   /* strike: dropped by the strike flight at (ax, az) */
-enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_SMOKE_O, PK_FLARE };
+enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_SMOKE_O, PK_FLARE, PK_SMOKE_K };
 typedef struct { int on, kind; double x, y, z; float vy, size, grow, life, max; } Part;
 
 static struct {
@@ -1062,6 +1063,7 @@ static struct {
     float damage;
     int flares, hits, launches;
     int eng_dead[2];
+    float fire_t[2];          /* how long a hit engine keeps burning */
     float flare_t, smoke_t, beep_t, radar_seen;
     int warn;
 } TH;
@@ -1080,6 +1082,8 @@ void weapons_repair(void)
     TH.flares = FLARES_FULL;
     TH.hits = TH.launches = 0;
     TH.eng_dead[0] = TH.eng_dead[1] = 0;
+    TH.fire_t[0] = TH.fire_t[1] = 0;
+    damage_clear();
     G.ac.eng_broken[0] = G.ac.eng_broken[1] = 0;
     threats_clear();
 }
@@ -1089,6 +1093,7 @@ void weapons_refill_flares(void) { TH.flares = FLARES_FULL; }
 int weapons_flares(void) { return TH.flares; }
 int weapons_threat(void) { return TH.warn; }
 int weapons_hits_taken(void) { return TH.hits; }
+int weapons_engine_fire(int e) { return e >= 0 && e < 2 && TH.fire_t[e] > 0; }
 int weapons_launches(void) { return TH.launches; }
 
 /* can a shooter at p see the jet? (the ground between them blocks it) */
@@ -1135,7 +1140,7 @@ void weapons_helo_hit(int i, float d, const char *by)
     }
 }
 
-static void jet_hit(float d, const char *what)
+static void jet_hit(float d, const char *what, const double *at, int burst)
 {
     Aircraft *a = &G.ac;
     if (a->crashed || d <= 0) return;
@@ -1144,15 +1149,18 @@ static void jet_hit(float d, const char *what)
     TH.damage += d;
     TH.hits++;
     replay_event(RE_HIT, 0, a->x, a->y, a->z);
+    damage_hit(a, d, at, burst);   /* holes in the skin, maybe a crack in the glass */
     for (int k = 0; k < 4; k++) part_add(PK_SPARK, a->x + srand1() * 3, a->y + srand1() * 2, a->z + srand1() * 3, 1.2f, 1, 0.25f, 0);
     audio_play(SND_GUN_HIT, 0.5f, 1.4f);
     if (before < 40 && TH.damage >= 40) {
         TH.eng_dead[0] = 1;
-        toast(RGB(255, 110, 90), "Left engine hit! It has shut down");
+        TH.fire_t[0] = 25;
+        toast(RGB(255, 110, 90), "Left engine hit and on fire! It has shut down");
         audio_play(SND_V_ENGINE_OUT, 1, 1);
     } else if (before < 80 && TH.damage >= 80) {
         TH.eng_dead[1] = 1;
-        toast(RGB(255, 110, 90), "Right engine hit! Glide to a landing");
+        TH.fire_t[1] = 25;
+        toast(RGB(255, 110, 90), "Right engine hit and on fire! Glide to a landing");
         audio_play(SND_V_ENGINE_OUT, 1, 1);
     } else if ((int)(before / 10) != (int)(TH.damage / 10)) {
         toast(RGB(255, 170, 90), "Hit by %s! Damage %d%%", what, (int)fminf(TH.damage, 100));
@@ -1166,6 +1174,9 @@ static void jet_hit(float d, const char *what)
         ac_shot_down(a, why);
     }
 }
+
+/* the robot test: hit the jet */
+void weapons_test_jet_hit(float d, const double *at, int burst) { jet_hit(d, "a test round", at, burst); }
 
 /* an AA gun fires a round toward where its target will be, with some spread */
 static void aaa_round(const Target *t)
@@ -1238,7 +1249,10 @@ static void missile_burst(EMis *m, int near_jet, float dist)
     play_at(SND_EXPLODE, m->x, m->y, m->z, 0.7f, 8000);
     if (near_jet) {
         float f = 1 - dist / 26;
-        if (f > 0 && m->aim < 0) jet_hit((m->ir ? 34 : 50) * (0.45f + 0.55f * f), m->mig ? "a MiG's missile" : m->ir ? "a heat-seeking missile" : "a SAM");
+        if (f > 0 && m->aim < 0) {
+            double at[3] = {m->x, m->y, m->z};
+            jet_hit((m->ir ? 34 : 50) * (0.45f + 0.55f * f), m->mig ? "a MiG's missile" : m->ir ? "a heat-seeking missile" : "a SAM", at, 1);
+        }
         else if (f > 0) weapons_helo_hit(m->aim, (m->ir ? 75 : 100) * (0.45f + 0.55f * f), m->ir ? "a heat-seeker" : "a SAM");
     }
     m->on = 0;
@@ -1356,7 +1370,8 @@ static void update_eslugs(float dt)
         float t;
         if (!a->crashed && seg_hits(p0, p1, a->x, a->y, a->z, JET_HIT_R, &t)) {
             e->on = 0;
-            jet_hit(e->mig ? 4.0f : 2.5f, e->mig ? "a MiG's cannon" : "an AA gun");
+            double at[3] = {p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, p0[2] + (p1[2] - p0[2]) * t};
+            jet_hit(e->mig ? 4.0f : 2.5f, e->mig ? "a MiG's cannon" : "an AA gun", at, 0);
             continue;
         }
         int hit = 0;
@@ -1446,7 +1461,8 @@ static void update_threats(float dt)
         a->eng_broken[e] = TH.eng_dead[e];
         if (TH.eng_dead[e] && a->eng_state[e] != SYS_OFF) a->eng_state[e] = SYS_OFF;
     }
-    /* smoke from a damaged jet */
+    /* smoke from a damaged jet: a thin grey trail from the holes, black smoke from a hit engine, and
+     * flames out of its back for a while after the hit */
     if (TH.damage >= 25 && !a->crashed) {
         TH.smoke_t -= dt;
         if (TH.smoke_t <= 0) {
@@ -1454,8 +1470,28 @@ static void update_threats(float dt)
             double x, y, z;
             float p[3] = {(TH.eng_dead[0] ? -1.4f : 1.4f), 1.6f, -5.5f};
             jet_point(p, &x, &y, &z);
-            part_add(PK_SMOKE, x, y, z, 1.0f, 3.0f, 3.5f, 1);
-            if (TH.eng_dead[0] && frand() < 0.5f) part_add(PK_FIRE, x, y, z, 0.8f, 0.5f, 0.3f, 0);
+            part_add(TH.eng_dead[0] || TH.eng_dead[1] ? PK_SMOKE_K : PK_SMOKE, x, y, z, 1.0f, 3.0f, 3.5f, 1);
+            if (TH.eng_dead[0] && TH.eng_dead[1]) {
+                float q[3] = {1.4f, 1.6f, -5.5f};
+                jet_point(q, &x, &y, &z);
+                part_add(PK_SMOKE_K, x, y, z, 1.0f, 3.0f, 3.5f, 1);
+            }
+        }
+    }
+    for (int e = 0; e < 2; e++) {
+        if (TH.fire_t[e] <= 0) continue;
+        if (a->crashed) { TH.fire_t[e] = 0; continue; }
+        TH.fire_t[e] -= dt;
+        if (TH.fire_t[e] <= 0) {
+            toast(RGB(255, 200, 120), e ? "The right engine fire has gone out" : "The left engine fire has gone out");
+            continue;
+        }
+        /* the flames themselves are drawn on the jet (damage.c); here only a few sparks fly off */
+        if (cam_dist(a->x, a->y, a->z) < 1500 && frand() < dt * 6) {
+            double x, y, z;
+            float p[3] = {e ? 1.45f : -1.45f, 1.6f + srand1() * 0.3f, -4.5f - frand()};
+            jet_point(p, &x, &y, &z);
+            part_add(PK_SPARK, x, y, z, 0.35f, 0, 0.3f, 0);
         }
     }
     if (TH.warn == 2) {
@@ -2097,7 +2133,7 @@ static void update_parts(float dt)
         if (p->life <= 0) { p->on = 0; continue; }
         p->y += p->vy * dt;
         p->size += p->grow * dt;
-        if (p->kind == PK_SMOKE || p->kind == PK_DUST) p->vy *= 1 - dt * 0.3f;
+        if (p->kind == PK_SMOKE || p->kind == PK_SMOKE_K || p->kind == PK_DUST) p->vy *= 1 - dt * 0.3f;
         if (p->kind == PK_FLARE) {
             p->vy -= 9 * dt;
             if (frand() < dt * 12) part_add(PK_TRAIL, p->x, p->y, p->z, 0.6f, 1.6f, 1.2f, 0);
@@ -2585,6 +2621,7 @@ void weapons_draw(void)
         switch (p->kind) {
         case PK_DUST: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(150 * shade), (int)(128 * shade), (int)(92 * shade)); break;
         case PK_SMOKE: { int c = (int)((50 + 50 * (1 - f)) * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
+        case PK_SMOKE_K: { int c = (int)((22 + 28 * (1 - f)) * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
         case PK_TRAIL: { int c = (int)(205 * shade); batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, c, c, c); break; }
         case PK_SMOKE_G: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(70 * shade), (int)(215 * shade), (int)(80 * shade)); break;
         case PK_SMOKE_R: batch_sprite(&g_half, p->x, p->y, p->z, p->size, spin, (int)(230 * shade), (int)(70 * shade), (int)(55 * shade)); break;

@@ -32,6 +32,7 @@
 #include "../src/fob.h"
 #include "../src/replay.h"
 #include "../src/rain.h"
+#include "../src/damage.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -3627,6 +3628,90 @@ static void enemy_test(const Airport *ap)
     migs_reset();
 }
 
+/* ---- visible damage: holes in the skin where the rounds hit, cracks in the glass, smoke and engine fire ---- */
+static void damage_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    double x, z;
+    airport_point(ap, -4000, -5000, &x, &z);
+    int enemy0 = G.set.enemy;
+    G.set.enemy = 1;
+    migs_reset();
+    fly_at(x, z, 900, ap->x, ap->z, 140);
+    float hdg = a->heading;
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 140; a->ap_hdg = hdg;
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    G.mode = M_FLY;
+    weapons_repair();
+    CHECK(damage_holes() == 0 && damage_cracks() == 0, "a repaired jet has no holes or cracks");
+    /* six cannon rounds into the top of the left wing, from above */
+    for (int k = 0; k < 6; k++) {
+        double at[3];
+        ac_to_world(a, -3 - k, 1.6f, 0.6f, &at[0], &at[1], &at[2]);
+        weapons_test_jet_hit(4, at, 0);
+    }
+    CHECK(damage_holes() == 6, "six rounds make six holes (%d)", damage_holes());
+    CHECK(weapons_damage() > 20 && weapons_damage() < 30, "six cannon rounds: about 24%% damage (%.0f)", weapons_damage());
+    /* a missile going off close: a spray of holes, and the left engine catches fire */
+    {
+        double at[3];
+        ac_to_world(a, -6, 3, -8, &at[0], &at[1], &at[2]);
+        weapons_test_jet_hit(18, at, 1);
+    }
+    CHECK(damage_holes() >= 11, "the missile's fragments make more holes (%d)", damage_holes());
+    CHECK(weapons_engine_fire(0) && !weapons_engine_fire(1), "the left engine should be on fire");
+    /* the glass: some rounds crack it (one in four or so from in front), never more than four cracks */
+    {
+        weapons_repair();
+        for (int k = 0; k < 400; k++) {
+            double at[3];
+            ac_to_world(a, 0, 1.5f, 6, &at[0], &at[1], &at[2]);
+            damage_hit(a, 4, at, 0);
+        }
+        CHECK(damage_cracks() == 4 && damage_holes() == 32, "lots of hits: four cracks at most, and the oldest holes give way to new ones (%d cracks, %d holes)", damage_cracks(), damage_holes());
+        weapons_repair();
+        for (int k = 0; k < 6; k++) {
+            double at[3];
+            ac_to_world(a, -3 - k, 1.6f, 0.6f, &at[0], &at[1], &at[2]);
+            weapons_test_jet_hit(4, at, 0);
+        }
+        double at[3];
+        ac_to_world(a, -6, 3, -8, &at[0], &at[1], &at[2]);
+        weapons_test_jet_hit(18, at, 1);
+        damage_test_crack(a);
+        damage_test_crack(a);
+    }
+    double t0 = G.env.time;
+    G.env.time = env_day(&G.env) * 86400.0 + 11.0 * 3600.0;
+    run(1.5f);
+    clear_toasts();
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    run(0.5f); frame();
+    snap("152_damage_chase");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    frame();
+    snap("153_damage_cracked_glass");
+    /* close round the left side, from behind and above: the holes and the burning engine */
+    {
+        float oy = G.orbit_yaw, op = G.orbit_pitch, od = G.orbit_dist;
+        G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+        G.orbit_yaw = a->heading - 2.4f; G.orbit_pitch = 0.45f; G.orbit_dist = 17;
+        frame();
+        snap("154_damage_wing_holes");
+        G.orbit_yaw = oy; G.orbit_pitch = op; G.orbit_dist = od;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    }
+    G.env.time = t0;
+    /* the fire burns out after a while; the smoke goes on */
+    run(26);
+    CHECK(!weapons_engine_fire(0), "the engine fire should go out after a while");
+    CHECK(damage_holes() >= 11, "the holes stay until the jet is repaired");
+    weapons_repair();
+    CHECK(damage_holes() == 0 && damage_cracks() == 0 && !weapons_engine_fire(0), "repairs patch the holes and the glass");
+    G.set.enemy = enemy0;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -4223,6 +4308,7 @@ int main(int argc, char **argv)
     strip_test(&ap);
     replay_test(&ap);
     enemy_test(&ap);
+    damage_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);
