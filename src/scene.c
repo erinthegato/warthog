@@ -242,6 +242,9 @@ static void build_chunk(Chunk *c, int level, int32_t ix, int32_t iz)
     c->level = level; c->ix = ix; c->iz = iz; c->used = 1;
 }
 
+static int g_njobs;            /* chunks listed for the cores (see run_jobs) */
+static void run_jobs(void);
+
 static Chunk *get_chunk(int level, int32_t ix, int32_t iz)
 {
     if (!g_chunks) g_chunks = calloc(CACHE, sizeof(Chunk));
@@ -253,6 +256,8 @@ static Chunk *get_chunk(int level, int32_t ix, int32_t iz)
         if (c->used && c->level == level && c->ix == ix && c->iz == iz) { c->stamp = g_stamp; return c; }
         if (!victim || !c->used || (victim->used && c->stamp < victim->stamp)) victim = c;
     }
+    /* a chunk still waiting in this frame's list must not be replaced: send the list first */
+    if (g_njobs && victim->used && victim->stamp == g_stamp) run_jobs();
     build_chunk(victim, level, ix, iz);
     victim->stamp = g_stamp;
     return victim;
@@ -305,18 +310,19 @@ static int box_hidden(double x0, double y0, double z0, double x1, double y1, dou
     return out[0] || out[1] || out[2] || out[3] || out[4];
 }
 
-static R3DVert g_tv[CV * CV];
 static double g_ox, g_oz;   /* one origin for all terrain this frame, so shared corners match exactly */
-static uint16_t g_land[CR * CR * 6], g_sea[CR * CR * 6];
 
-/* edges: bit 0 = west, 1 = east, 2 = south, 3 = north borders a coarser ring */
-static void draw_chunk(Chunk *c, int edges, float time_real)
+/* edges: bit 0 = west, 1 = east, 2 = south, 3 = north borders a coarser ring.
+   rec: recorded on whichever core runs it (see r3d_rec_begin), or NULL to draw it right away */
+static void draw_chunk(Chunk *c, int edges, float time_real, R3DRec *rec)
 {
     int L = c->level;
     double cs = cell_size(L);
     double ox = c->ix * BASE * (1 << L), oz = c->iz * BASE * (1 << L);
     if (box_hidden(ox, c->hmin - 1, oz, ox + CR * cs, c->hmax + 1, oz + CR * cs)) return;
     int textured = L <= 2;
+    R3DVert g_tv[CV * CV];          /* on the stack: several cores may be doing chunks at once */
+    uint16_t g_land[CR * CR * 6], g_sea[CR * CR * 6];
     float tscale = (float)(cs / 64.0);       /* ground texture repeats every 64 m */
     float wscale = (float)(cs / 48.0);
     float wave = time_real * 0.02f;
@@ -358,16 +364,25 @@ static void draw_chunk(Chunk *c, int edges, float time_real)
                 if (sea) ns += 3; else nl += 3;
             }
         }
+    const R3DTex *gt = textured ? TEX[T_GROUND] : NULL, *wt = textured ? TEX[T_WATER] : NULL;
+    int fl = textured ? R3D_TEX : 0;
+    if (rec) {
+        r3d_rec_model_identity(rec, g_ox, 0, g_oz);
+        if (nl) r3d_rec_draw(rec, g_tv, CV * CV, g_land, nl / 3, gt, fl);
+        if (ns) r3d_rec_draw(rec, g_tv, CV * CV, g_sea, ns / 3, wt, fl);
+        return;
+    }
     r3d_set_model_identity(g_ox, 0, g_oz);
-    if (nl) r3d_draw(g_tv, CV * CV, g_land, nl / 3, textured ? TEX[T_GROUND] : NULL, textured ? R3D_TEX : 0);
-    if (ns) r3d_draw(g_tv, CV * CV, g_sea, ns / 3, textured ? TEX[T_WATER] : NULL, textured ? R3D_TEX : 0);
+    if (nl) r3d_draw(g_tv, CV * CV, g_land, nl / 3, gt, fl);
+    if (ns) r3d_draw(g_tv, CV * CV, g_sea, ns / 3, wt, fl);
 }
 
-static void draw_trees_of(Chunk *c, float range)
+static void draw_trees_of(Chunk *c, float range, R3DRec *rec)
 {
     const R3DCam *cam = r3d_camera();
     double ox = c->ix * BASE, oz = c->iz * BASE;
-    r3d_set_model_identity(ox, 0, oz);
+    if (rec) r3d_rec_model_identity(rec, ox, 0, oz);
+    else r3d_set_model_identity(ox, 0, oz);
     float up[3] = {0, 1, 0};
     uint8_t col[3];
     scene_shade(up, 128, 128, 128, col);
@@ -386,8 +401,36 @@ static void draw_trees_of(Chunk *c, float range)
             vtx(t->x + rx * w, t->y + h, t->z + rz * w, 1, 0, col),
             vtx(t->x - rx * w, t->y + h, t->z - rz * w, 0, 0, col),
         };
-        r3d_quad(&q[0], &q[1], &q[2], &q[3], TEX[t->kind == 0 ? T_TREE_PINE : T_TREE_ROUND], R3D_TEX | R3D_TWO_SIDED);
+        const R3DTex *tt = TEX[t->kind == 0 ? T_TREE_PINE : T_TREE_ROUND];
+        if (rec) r3d_rec_quad(rec, &q[0], &q[1], &q[2], &q[3], tt, R3D_TEX | R3D_TWO_SIDED);
+        else r3d_quad(&q[0], &q[1], &q[2], &q[3], tt, R3D_TEX | R3D_TWO_SIDED);
     }
+}
+
+/* With the graphics chip drawing, the chunks are worked out on all cores at once: this core lists them
+   (and builds new ones), the cores record them, then this core sends them in the usual order. */
+typedef struct { Chunk *c; int edges, trees; R3DRec rec; } ChunkJob;
+#define MAX_JOBS 640
+static ChunkJob g_jobs[MAX_JOBS];
+static float g_job_time, g_job_range;
+
+static void chunk_job(int i, void *user)
+{
+    (void)user;
+    ChunkJob *j = &g_jobs[i];
+    r3d_rec_begin(&j->rec);
+    draw_chunk(j->c, j->edges, g_job_time, &j->rec);
+    if (j->trees) draw_trees_of(j->c, g_job_range, &j->rec);
+    r3d_rec_end(&j->rec);
+}
+
+static void run_jobs(void)
+{
+    if (!g_njobs) return;
+    r3d_rec_reset();
+    plat_parallel(g_njobs, chunk_job, NULL);
+    for (int i = 0; i < g_njobs; i++) r3d_rec_send(&g_jobs[i].rec);
+    g_njobs = 0;
 }
 
 static int g_levels = 5;
@@ -411,6 +454,10 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
     g_ox = floor(cam->x / 4096) * 4096;
     g_oz = floor(cam->z / 4096) * 4096;
     float tree_range = opt->trees == 0 ? 0 : opt->trees == 1 ? 900 : 1600;
+    int jobs = r3d_rec_ok() || (r3d_rec_reset(), r3d_rec_ok());
+    g_njobs = 0;
+    g_job_time = time_real;
+    g_job_range = tree_range;
     /* draw from the finest ring outward so the near ground fills the depth first */
     for (int L = 0; L < g_levels; L++) {
         double s = BASE * (1 << L);
@@ -432,10 +479,18 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
                 }
                 Chunk *c = get_chunk(L, i, j);
                 if (!c) continue;
-                draw_chunk(c, edges, time_real);
-                if (L == 0 && tree_range > 0) draw_trees_of(c, tree_range);
+                int trees = L == 0 && tree_range > 0;
+                if (jobs) {
+                    if (g_njobs >= MAX_JOBS) run_jobs();
+                    ChunkJob *jb = &g_jobs[g_njobs++];
+                    jb->c = c; jb->edges = edges; jb->trees = trees;
+                    continue;
+                }
+                draw_chunk(c, edges, time_real, NULL);
+                if (trees) draw_trees_of(c, tree_range, NULL);
             }
     }
+    run_jobs();
 }
 
 /* ------------------------------------------------------------------ airports */

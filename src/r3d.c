@@ -21,7 +21,10 @@ static float g_f;                 /* pixels per unit at distance 1 */
 static float g_kx, g_ky;          /* side planes of the view (set with the camera) */
 static float g_fog_start = 1e9f, g_fog_end = 2e9f;
 static int g_fog_r, g_fog_g, g_fog_b;
-static float g_M[9], g_T[3];       /* model -> camera: camera = T + x*M[0..2] + y*M[3..5] + z*M[6..8] */
+/* model -> camera: camera = T + x*M[0..2] + y*M[3..5] + z*M[6..8] */
+typedef struct { float M[9], T[3]; } Xf;
+static Xf g_xf;
+typedef struct Lane Lane;   /* a core recording its own triangles (see "recording" below) */
 
 /* ---------- triangles waiting to be drawn ---------- */
 enum { A_IZ, A_U, A_V, A_R, A_G, A_B, A_F, NA };
@@ -182,18 +185,23 @@ void r3d_set_fog(int r, int g, int b, float start, float end)
     g_fog_end = end > start + 1 ? end : start + 1;
 }
 
-void r3d_set_model(double px, double py, double pz, const float rot[9], float scale)
+static void make_xf(Xf *x, double px, double py, double pz, const float rot[9], float scale)
 {
     float t[3] = {(float)(px - g_cam.x), (float)(py - g_cam.y), (float)(pz - g_cam.z)};
-    g_T[0] = v3_dot(g_cam.right, t);
-    g_T[1] = v3_dot(g_cam.up, t);
-    g_T[2] = v3_dot(g_cam.fwd, t);
+    x->T[0] = v3_dot(g_cam.right, t);
+    x->T[1] = v3_dot(g_cam.up, t);
+    x->T[2] = v3_dot(g_cam.fwd, t);
     for (int i = 0; i < 3; i++) {
         const float *a = rot + 3 * i;
-        g_M[3 * i + 0] = v3_dot(g_cam.right, a) * scale;
-        g_M[3 * i + 1] = v3_dot(g_cam.up, a) * scale;
-        g_M[3 * i + 2] = v3_dot(g_cam.fwd, a) * scale;
+        x->M[3 * i + 0] = v3_dot(g_cam.right, a) * scale;
+        x->M[3 * i + 1] = v3_dot(g_cam.up, a) * scale;
+        x->M[3 * i + 2] = v3_dot(g_cam.fwd, a) * scale;
     }
+}
+
+void r3d_set_model(double px, double py, double pz, const float rot[9], float scale)
+{
+    make_xf(&g_xf, px, py, pz, rot, scale);
 }
 
 void r3d_set_model_identity(double px, double py, double pz)
@@ -202,12 +210,13 @@ void r3d_set_model_identity(double px, double py, double pz)
     r3d_set_model(px, py, pz, I, 1);
 }
 
-static inline void to_cam(float x, float y, float z, float *o)
+static inline void to_cam_x(const Xf *m, float x, float y, float z, float *o)
 {
-    o[0] = g_T[0] + x * g_M[0] + y * g_M[3] + z * g_M[6];
-    o[1] = g_T[1] + x * g_M[1] + y * g_M[4] + z * g_M[7];
-    o[2] = g_T[2] + x * g_M[2] + y * g_M[5] + z * g_M[8];
+    o[0] = m->T[0] + x * m->M[0] + y * m->M[3] + z * m->M[6];
+    o[1] = m->T[1] + x * m->M[1] + y * m->M[4] + z * m->M[7];
+    o[2] = m->T[2] + x * m->M[2] + y * m->M[5] + z * m->M[8];
 }
+static inline void to_cam(float x, float y, float z, float *o) { to_cam_x(&g_xf, x, y, z, o); }
 
 int r3d_project_model(float x, float y, float z, float *sx, float *sy, float *depth)
 {
@@ -279,6 +288,10 @@ static void gpu_corners(R3DGVert *o, const CV *const v[3], const float *sx, cons
                         float fu, float fv, float zk, int persp, int flags)
 {
     uint8_t a = (flags & R3D_HALF) ? 128 : 255;
+    /* filled in here first and copied over whole: the chip's memory is uncached, where
+       one big copy is much quicker than many small writes */
+    R3DGVert *out = o, tmp[3];
+    o = tmp;
     for (int i = 0; i < 3; i++) {
         float w = persp ? v[i]->p[2] : 1.0f;
         o[i].x = (sx[i] * (2.0f / R3D_W) - 1.0f) * w;
@@ -296,9 +309,17 @@ static void gpu_corners(R3DGVert *o, const CV *const v[3], const float *sx, cons
         o[i].fr = (uint8_t)g_fog_r; o[i].fg = (uint8_t)g_fog_g; o[i].fb = (uint8_t)g_fog_b;
         o[i].ff = (uint8_t)(f <= 0 ? 0 : f >= 255 ? 255 : f);
     }
+    memcpy(out, tmp, sizeof tmp);
 }
 
-static void gpu_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
+static R3DGVert *lane_tri(Lane *ln, const R3DTex *tex, int state);
+static inline R3DGVert *out_tri(Lane *ln, const R3DTex *tex, int state)
+{
+    return ln ? lane_tri(ln, tex, state) : r3dg_tri(tex, state);
+}
+static inline void count_drawn(Lane *ln);
+
+static void gpu_tri(Lane *ln, const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
 {
     const CV *const v[3] = {v0, v1, v2};
     int textured = tex && (flags & R3D_TEX);
@@ -328,28 +349,29 @@ static void gpu_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex,
     /* depth is 1/distance scaled into 0..1 (near = big), the same value the CPU renderer compares */
     float zk = g_cam.znear * 0.95f;
     const R3DTex *t = textured ? tex : NULL;
-    r3d_stat_drawn++;
+    count_drawn(ln);
     if (flags & R3D_DECAL) {
         /* a ground marking wins against the ground just under it (2.5% nearer for the test), but
            stores its true depth, like the CPU renderer: drawn once for colour, once for depth */
-        R3DGVert *o = r3dg_tri(t, state & ~G_ZWRITE);
+        R3DGVert *o = out_tri(ln, t, state & ~G_ZWRITE);
         if (o) gpu_corners(o, v, sx, sy, iz, fu, fv, zk * 1.025f, persp, flags);
         if (zw && o) {
-            R3DGVert *d = r3dg_tri(t, state | G_DEPTH_ONLY);
+            R3DGVert *d = out_tri(ln, t, state | G_DEPTH_ONLY);
             if (d) gpu_corners(d, v, sx, sy, iz, fu, fv, zk, persp, flags);
         }
         return;
     }
-    R3DGVert *o = r3dg_tri(t, state);
+    R3DGVert *o = out_tri(ln, t, state);
     if (o) gpu_corners(o, v, sx, sy, iz, fu, fv, zk, persp, flags);
 }
 #endif
 
-static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
+static void setup_tri(Lane *ln, const CV *v0, const CV *v1, const CV *v2, const R3DTex *tex, int flags)
 {
 #ifdef R3D_GPU
-    if (r3d_gpu) { gpu_tri(v0, v1, v2, tex, flags); return; }
+    if (r3d_gpu) { gpu_tri(ln, v0, v1, v2, tex, flags); return; }
 #endif
+    (void)ln;
     if (g_ncmd >= MAX_CMDS) r3d_flush();   /* the batch is full: send it off and start the next */
     if (!g_cmds || g_ncmd >= MAX_CMDS) return;
     const CV *v[3] = {v0, v1, v2};
@@ -416,9 +438,10 @@ static void setup_tri(const CV *v0, const CV *v1, const CV *v2, const R3DTex *te
     c->flags = flags | (persp ? F_PERSP : 0) | (flat ? F_FLAT : 0) | (fog ? F_FOG : 0);
 }
 
-static void add_tri(const CV *a, const CV *b, const CV *c, const R3DTex *tex, int flags)
+static inline void count_tri(Lane *ln);
+static void add_tri(Lane *ln, const CV *a, const CV *b, const CV *c, const R3DTex *tex, int flags)
 {
-    r3d_stat_tris++;
+    count_tri(ln);
     /* skip the back side */
     if (!(flags & R3D_TWO_SIDED)) {
         float e1[3] = {b->p[0] - a->p[0], b->p[1] - a->p[1], b->p[2] - a->p[2]};
@@ -430,7 +453,7 @@ static void add_tri(const CV *a, const CV *b, const CV *c, const R3DTex *tex, in
     /* which planes is each corner outside? */
     int out_all = a->out & b->out & c->out, out_any = a->out | b->out | c->out;
     if (out_all) return;                    /* wholly outside one plane */
-    if (!out_any) { setup_tri(a, b, c, tex, flags); return; }
+    if (!out_any) { setup_tri(ln, a, b, c, tex, flags); return; }
     CV buf1[12], buf2[12];
     buf1[0] = *a; buf1[1] = *b; buf1[2] = *c;
     int n = 3;
@@ -440,15 +463,15 @@ static void add_tri(const CV *a, const CV *b, const CV *c, const R3DTex *tex, in
         n = clip_poly(in, n, out, pl);
         CV *t = in; in = out; out = t;
     }
-    for (int i = 1; i + 1 < n; i++) setup_tri(&in[0], &in[i], &in[i + 1], tex, flags);
+    for (int i = 1; i + 1 < n; i++) setup_tri(ln, &in[0], &in[i], &in[i + 1], tex, flags);
 }
 
 #define MAX_DRAW_VERTS 8192
 static CV g_cv[MAX_DRAW_VERTS];
 
-static inline void make_cv(const R3DVert *v, CV *o, int flags)
+static inline void make_cv_x(const Xf *m, const R3DVert *v, CV *o, int flags)
 {
-    to_cam(v->x, v->y, v->z, o->p);
+    to_cam_x(m, v->x, v->y, v->z, o->p);
     o->a[0] = v->u; o->a[1] = v->v;
     o->a[2] = v->r; o->a[3] = v->g; o->a[4] = v->b;
     if (r3d_opt.nvg > 0) nvg_rgb(&o->a[2], &o->a[3], &o->a[4]);
@@ -460,6 +483,7 @@ static inline void make_cv(const R3DVert *v, CV *o, int flags)
     }
     o->out = out_code(o);
 }
+static inline void make_cv(const R3DVert *v, CV *o, int flags) { make_cv_x(&g_xf, v, o, flags); }
 
 void r3d_draw(const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags)
 {
@@ -468,7 +492,7 @@ void r3d_draw(const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3D
     for (int t = 0; t < ntri; t++) {
         int a = idx[3 * t], b = idx[3 * t + 1], c = idx[3 * t + 2];
         if (a >= nv || b >= nv || c >= nv) continue;
-        add_tri(&g_cv[a], &g_cv[b], &g_cv[c], tex, flags);
+        add_tri(NULL, &g_cv[a], &g_cv[b], &g_cv[c], tex, flags);
     }
 }
 
@@ -476,16 +500,174 @@ void r3d_tri(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DTex 
 {
     CV ca, cb, cc;
     make_cv(a, &ca, flags); make_cv(b, &cb, flags); make_cv(c, &cc, flags);
-    add_tri(&ca, &cb, &cc, tex, flags);
+    add_tri(NULL, &ca, &cb, &cc, tex, flags);
 }
 
 void r3d_quad(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags)
 {
     CV ca, cb, cc, cd;
     make_cv(a, &ca, flags); make_cv(b, &cb, flags); make_cv(c, &cc, flags); make_cv(d, &cd, flags);
-    add_tri(&ca, &cb, &cc, tex, flags);
-    add_tri(&ca, &cc, &cd, tex, flags);
+    add_tri(NULL, &ca, &cb, &cc, tex, flags);
+    add_tri(NULL, &ca, &cc, &cd, tex, flags);
 }
+
+/* ---------- recording: several cores work out triangles at once (graphics chip only) ----------
+ * In GPU mode the slow part of a frame is the CPU turning corners into screen triangles. Pieces of the
+ * scene that do not depend on each other (the ground's chunks) are worked out on all cores at once:
+ * each core "records" its triangles into its own lane of a shared pool, and afterwards this core sends
+ * the recordings to the chip in the same order as before, so the picture is exactly the same. */
+#ifdef R3D_GPU
+#define NLANES 4                         /* at least as many as cores */
+#define REC_BLOCK (3 * 683)              /* corners a lane takes from the pool at a time */
+#define REC_VERTS (98304 + NLANES * REC_BLOCK)
+#define REC_SEGS 8192
+#define REC_CV 1024
+typedef struct { const R3DTex *tex; int state, first, count; } RecSeg;
+struct Lane {
+    int busy;
+    int nseg, seg0;                      /* segments so far; where the current recording's start */
+    int blk, left;                       /* the lane's block in the pool, and corners left in it */
+    int tris, drawn;                     /* counted for the current recording */
+    RecSeg seg[REC_SEGS];
+    CV cv[REC_CV];
+};
+static Lane *g_lanes;
+static R3DGVert *g_pool;
+static int g_pool_used;
+
+static inline void count_tri(Lane *ln) { if (ln) ln->tris++; else r3d_stat_tris++; }
+static inline void count_drawn(Lane *ln) { if (ln) ln->drawn++; else r3d_stat_drawn++; }
+
+static R3DGVert *lane_tri(Lane *ln, const R3DTex *tex, int state)
+{
+    if (ln->left < 3) {
+        int b = __atomic_fetch_add(&g_pool_used, REC_BLOCK, __ATOMIC_RELAXED);
+        if (b + REC_BLOCK > REC_VERTS) { ln->left = 0; return NULL; }   /* full: dropped, like the chip's own limit */
+        ln->blk = b;
+        ln->left = REC_BLOCK;
+    }
+    int at = ln->blk + REC_BLOCK - ln->left;
+    RecSeg *sg = ln->nseg > ln->seg0 ? &ln->seg[ln->nseg - 1] : NULL;
+    if (!sg || sg->tex != tex || sg->state != state || sg->first + sg->count != at) {
+        if (ln->nseg >= REC_SEGS) return NULL;
+        sg = &ln->seg[ln->nseg++];
+        sg->tex = tex; sg->state = state; sg->first = at; sg->count = 0;
+    }
+    sg->count += 3;
+    ln->left -= 3;
+    return &g_pool[at];
+}
+
+int r3d_rec_ok(void)
+{
+    return r3d_gpu && g_lanes && g_pool;
+}
+
+int r3d_uses_gpu(void) { return r3d_gpu; }
+
+void r3d_rec_reset(void)
+{
+    if (!r3d_gpu) return;
+    if (!g_lanes) g_lanes = calloc(NLANES, sizeof(Lane));
+    if (!g_pool) g_pool = malloc(sizeof(R3DGVert) * REC_VERTS);
+    if (!g_lanes || !g_pool) return;
+    g_pool_used = 0;
+    for (int i = 0; i < NLANES; i++) { g_lanes[i].nseg = 0; g_lanes[i].left = 0; }
+}
+
+void r3d_rec_begin(R3DRec *r)
+{
+    for (;;) {
+        for (int i = 0; i < NLANES; i++) {
+            int free_ = 0;
+            if (__atomic_compare_exchange_n(&g_lanes[i].busy, &free_, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                Lane *ln = &g_lanes[i];
+                r->lane = i;
+                r->seg0 = ln->seg0 = ln->nseg;
+                r->nseg = r->tris = r->drawn = 0;
+                ln->tris = ln->drawn = 0;
+                return;
+            }
+        }
+    }
+}
+
+void r3d_rec_model(R3DRec *r, double px, double py, double pz, const float rot[9], float scale)
+{
+    make_xf((Xf *)r->xf, px, py, pz, rot, scale);
+}
+
+void r3d_rec_model_identity(R3DRec *r, double px, double py, double pz)
+{
+    static const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    make_xf((Xf *)r->xf, px, py, pz, I, 1);
+}
+
+void r3d_rec_draw(R3DRec *r, const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags)
+{
+    Lane *ln = &g_lanes[r->lane];
+    const Xf *m = (const Xf *)r->xf;
+    if (nv > REC_CV) nv = REC_CV;
+    for (int i = 0; i < nv; i++) make_cv_x(m, &v[i], &ln->cv[i], flags);
+    for (int t = 0; t < ntri; t++) {
+        int a = idx[3 * t], b = idx[3 * t + 1], c = idx[3 * t + 2];
+        if (a >= nv || b >= nv || c >= nv) continue;
+        add_tri(ln, &ln->cv[a], &ln->cv[b], &ln->cv[c], tex, flags);
+    }
+}
+
+void r3d_rec_quad(R3DRec *r, const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags)
+{
+    Lane *ln = &g_lanes[r->lane];
+    const Xf *m = (const Xf *)r->xf;
+    CV ca, cb, cc, cd;
+    make_cv_x(m, a, &ca, flags); make_cv_x(m, b, &cb, flags); make_cv_x(m, c, &cc, flags); make_cv_x(m, d, &cd, flags);
+    add_tri(ln, &ca, &cb, &cc, tex, flags);
+    add_tri(ln, &ca, &cc, &cd, tex, flags);
+}
+
+void r3d_rec_end(R3DRec *r)
+{
+    Lane *ln = &g_lanes[r->lane];
+    r->nseg = ln->nseg - r->seg0;
+    r->tris = ln->tris;
+    r->drawn = ln->drawn;
+    __atomic_store_n(&ln->busy, 0, __ATOMIC_RELEASE);
+}
+
+void r3d_rec_send(const R3DRec *r)
+{
+    const Lane *ln = &g_lanes[r->lane];
+    for (int i = 0; i < r->nseg; i++) {
+        const RecSeg *sg = &ln->seg[r->seg0 + i];
+        const R3DGVert *src = &g_pool[sg->first];
+        if (sg->state & G_DEPTH_ONLY) {
+            /* the held-back halves of ground markings keep their own rules (see r3dg_tri) */
+            for (int k = 0; k + 2 < sg->count; k += 3) {
+                R3DGVert *d = r3dg_tri(sg->tex, sg->state);
+                if (d) memcpy(d, src + k, 3 * sizeof(R3DGVert));
+            }
+            continue;
+        }
+        R3DGVert *d = r3dg_tris(sg->tex, sg->state, sg->count);
+        if (d) memcpy(d, src, (size_t)sg->count * sizeof(R3DGVert));
+    }
+    r3d_stat_tris += r->tris;
+    r3d_stat_drawn += r->drawn;
+}
+#else
+static inline void count_tri(Lane *ln) { (void)ln; r3d_stat_tris++; }
+int r3d_rec_ok(void) { return 0; }
+int r3d_uses_gpu(void) { return 0; }
+void r3d_rec_reset(void) {}
+void r3d_rec_begin(R3DRec *r) { (void)r; }
+void r3d_rec_model(R3DRec *r, double px, double py, double pz, const float rot[9], float scale) { (void)r; (void)px; (void)py; (void)pz; (void)rot; (void)scale; }
+void r3d_rec_model_identity(R3DRec *r, double px, double py, double pz) { (void)r; (void)px; (void)py; (void)pz; }
+void r3d_rec_draw(R3DRec *r, const R3DVert *v, int nv, const uint16_t *idx, int ntri, const R3DTex *tex, int flags) { (void)r; (void)v; (void)nv; (void)idx; (void)ntri; (void)tex; (void)flags; }
+void r3d_rec_quad(R3DRec *r, const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags) { (void)r; (void)a; (void)b; (void)c; (void)d; (void)tex; (void)flags; }
+void r3d_rec_end(R3DRec *r) { (void)r; }
+void r3d_rec_send(const R3DRec *r) { (void)r; }
+#endif
 
 /* ---------- drawing pixels ---------- */
 static const int DITHER[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
@@ -813,6 +995,33 @@ void cv_line(R3DTex *t, float x0, float y0, float x1, float y1, float width, px1
     cv_tri(t, x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
 }
 
+/* the pixels a ring covers on one row are one run (or two, either side of the hole), so each row
+   works out where its runs start and end and fills them, instead of testing every pixel of the
+   square around the ring. The ends are checked with the same sum as before, so the same pixels are set. */
+static inline int ring_in(int x, float cx, float dy2, float lim)
+{
+    float dx = x + 0.5f - cx;
+    return dx * dx + dy2 <= lim;
+}
+
+/* the first and one-past-last x in [x0, x1) with dx*dx + dy2 <= lim (they form one run) */
+static int ring_span(float cx, float dy2, float lim, int x0, int x1, int *a, int *b)
+{
+    float k = lim - dy2;
+    if (k < 0) return 0;
+    float h = sqrtf(k);
+    int s = (int)floorf(cx - h - 0.5f), e = (int)ceilf(cx + h - 0.5f) + 1;
+    if (s < x0) s = x0;
+    if (e > x1) e = x1;
+    while (s < e && !ring_in(s, cx, dy2, lim)) s++;
+    while (s > x0 && ring_in(s - 1, cx, dy2, lim)) s--;
+    while (e > s && !ring_in(e - 1, cx, dy2, lim)) e--;
+    while (e < x1 && ring_in(e, cx, dy2, lim)) e++;
+    if (s >= e) return 0;
+    *a = s; *b = e;
+    return 1;
+}
+
 void cv_ring(R3DTex *t, float cx, float cy, float r, float width, px16 c)
 {
     float ro = r * r, ri = (r - width) > 0 ? (r - width) * (r - width) : -1;
@@ -822,11 +1031,19 @@ void cv_ring(R3DTex *t, float cx, float cy, float r, float width, px16 c)
     if (y1 > t->h) y1 = t->h;
     if (x1 > t->w) x1 = t->w;
     t->rev++;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            float dx = x + 0.5f - cx, dy = y + 0.5f - cy, d = dx * dx + dy * dy;
-            if (d <= ro && d > ri) t->pix[y * t->w + x] = c;
+    for (int y = y0; y < y1; y++) {
+        float dy = y + 0.5f - cy, dy2 = dy * dy;
+        int a, b;
+        if (!ring_span(cx, dy2, ro, x0, x1, &a, &b)) continue;
+        px16 *row = t->pix + y * t->w;
+        int ha, hb;   /* the hole: pixels with d <= ri are left alone */
+        if (ri >= 0 && ring_span(cx, dy2, ri, a, b, &ha, &hb)) {
+            for (int x = a; x < ha; x++) row[x] = c;
+            for (int x = hb; x < b; x++) row[x] = c;
+        } else {
+            for (int x = a; x < b; x++) row[x] = c;
         }
+    }
 }
 
 void cv_circle(R3DTex *t, float cx, float cy, float r, px16 c) { cv_ring(t, cx, cy, r, r + 1, c); }

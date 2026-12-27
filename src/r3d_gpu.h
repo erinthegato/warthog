@@ -36,6 +36,8 @@ void r3dg_retry(void);         /* forget that it crashed before, so the next sta
 void r3dg_begin(px16 clear, int dither);
 /* room for 3 corners of one triangle (NULL if the frame is full) */
 R3DGVert *r3dg_tri(const R3DTex *tex, int state);
+/* room for n corners (a whole number of triangles) drawn the same way; NULL if the frame is full */
+R3DGVert *r3dg_tris(const R3DTex *tex, int state, int n);
 void r3dg_clear_depth(void);
 void r3dg_finish(void);        /* sends the frame's 3D to the graphics chip */
 int r3dg_has_picture(void);    /* a picture was drawn this frame and is waiting to be shown */
