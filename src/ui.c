@@ -664,7 +664,7 @@ choose:
     switch (it[G.title_cursor].id) {
     case T_CONTINUE: if (!game_load()) toast(C_BAD, "Could not load the save"); break;
     case T_NEW: if (G.has_save) { G.mode = M_CONFIRM_NEW; G.cursor = 1; } else game_new(); break;
-    case T_SETTINGS: settings_from = M_TITLE; G.mode = M_SETTINGS; G.cursor = 0; break;
+    case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }
 }
@@ -749,7 +749,7 @@ static void pause_input(const Input *in)
         else game_start_walk();
         break;
     case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.mode = M_MAP; break;
-    case P_SETTINGS: settings_from = M_PAUSE; G.mode = M_SETTINGS; G.cursor2 = 0; break;
+    case P_SETTINGS: ui_settings_open(M_PAUSE); break;
     case P_HELP: help_from = M_PAUSE; G.mode = M_HELP; break;
     case P_SAVE: game_save(); toast(C_GOOD, "Game saved"); G.mode = G.back_mode; break;
     case P_TITLE: game_enter_title(); break;
@@ -1103,9 +1103,8 @@ static void map_input(const Input *in)
 
 /* ---- settings ---- */
 
-#define NUM_SETTINGS 22
 #define SET_BUTTONS 20
-static int btn_page;   /* Settings > Buttons is open */
+static int btn_page;   /* Settings > Gameplay > Buttons is open */
 static int btn_cursor;
 
 static int btn_changed(void)
@@ -1248,46 +1247,134 @@ static void buttons_input(const Input *in)
     }
 }
 
+/* Settings is split in two pages: Graphics (how the world is drawn) and Gameplay (how the jet flies,
+ * the world, the sound and the buttons). The top page only picks one of them. The settings file
+ * doesn't change: each page lists the same setting numbers as setting_text() above. */
+enum { SP_TOP, SP_GFX, SP_PLAY };
+static int set_page;     /* SP_* */
+static int set_top_cursor;
+static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS};
+#define N_GFX ((int)sizeof PAGE_GFX)
+#define N_PLAY ((int)sizeof PAGE_PLAY)
+#define TOP_ROWS 3       /* Graphics, Gameplay, Back */
+#define TOP_Y 120
+#define TOP_ROW 64
+#define PG_Y 92
+#define PG_ROW 30
+
+void ui_settings_open(int from)
+{
+    settings_from = from;
+    G.mode = M_SETTINGS;
+    set_page = SP_TOP; set_top_cursor = 0; btn_page = 0;
+    G.cursor2 = 0;
+}
+
+/* the settings on the open page, then one more row for "Back" */
+static int page_rows(void) { return (set_page == SP_GFX ? N_GFX : N_PLAY) + 1; }
+static int page_item(int row)
+{
+    const signed char *ids = set_page == SP_GFX ? PAGE_GFX : PAGE_PLAY;
+    int n = set_page == SP_GFX ? N_GFX : N_PLAY;
+    return row < n ? ids[row] : -1;
+}
+
+static void settings_top_draw(void)
+{
+    static const char *names[TOP_ROWS] = {"Graphics", "Gameplay", "Back"};
+    static const char *about[TOP_ROWS] = {
+        "Graphics chip, view distance, trees, clouds, PS1 look, Show FPS",
+        "Flying assist, controls, units, weather, day, sound, buttons",
+        "",
+    };
+    menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
+    if (set_top_cursor < 0 || set_top_cursor >= TOP_ROWS) set_top_cursor = 0;
+    for (int i = 0; i < TOP_ROWS; i++) {
+        float y = TOP_Y + i * TOP_ROW;
+        if (i == set_top_cursor) gfx_rect(SCREEN_W / 2 - 290, y - 4, 580, TOP_ROW - 8, RGBA(80, 160, 230, 110));
+        if (about[i][0]) {
+            gfx_text(SCREEN_W / 2 - 270, y + 2, 20, C_TEXT, names[i]);
+            gfx_text_r(SCREEN_W / 2 + 270, y + 6, 14, C_ACC, ">");
+            gfx_text(SCREEN_W / 2 - 270, y + 28, 12, C_DIM, about[i]);
+        } else gfx_text(SCREEN_W / 2 - 270, y + 14, 20, C_TEXT, names[i]);
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   X: open   O: back");
+}
+
 static void settings_draw(void)
 {
     if (btn_page) { buttons_draw(); return; }
-    menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
-    gfx_text(SCREEN_W / 2 - 280, 52, 13, C_DIM, "The first nine are graphics. Lower ones run smoother.");
-    for (int i = 0; i < NUM_SETTINGS; i++) {
+    if (set_page == SP_TOP) { settings_top_draw(); return; }
+    int rows = page_rows();
+    if (G.cursor2 < 0 || G.cursor2 >= rows) G.cursor2 = 0;
+    menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, set_page == SP_GFX ? "Settings > Graphics" : "Settings > Gameplay");
+    gfx_text(SCREEN_W / 2 - 280, 62, 13, C_DIM, set_page == SP_GFX ? "Lower choices run smoother."
+                                                                 : "How the jet flies, the world, the sound and the buttons.");
+    for (int i = 0; i < rows; i++) {
         char name[48], val[48];
-        setting_text(i, name, val, sizeof val);
-        float y = SET_Y + i * SET_ROW;
-        if (i == G.cursor2) gfx_rect(SCREEN_W / 2 - 290, y - 1, 580, SET_ROW - 1, RGBA(80, 160, 230, 110));
-        gfx_text(SCREEN_W / 2 - 276, y + 2, 16, C_TEXT, name);
+        setting_text(page_item(i), name, val, sizeof val);
+        float y = PG_Y + i * PG_ROW;
+        if (i == G.cursor2) gfx_rect(SCREEN_W / 2 - 290, y - 2, 580, PG_ROW - 2, RGBA(80, 160, 230, 110));
+        gfx_text(SCREEN_W / 2 - 276, y + 4, 16, C_TEXT, name);
         if (val[0]) {
             char v2[64];
-            snprintf(v2, sizeof v2, "<  %s  >", val);
+            snprintf(v2, sizeof v2, page_item(i) == SET_BUTTONS ? "%s  >" : "<  %s  >", val);
             /* a long value gets smaller letters, so it never runs into the setting's name */
             float vs = 16, room = 552 - gfx_text_width(16, name) - 20, vw = gfx_text_width(vs, v2);
             if (vw > room) vs = vs * room / vw;
-            gfx_text_r(SCREEN_W / 2 + 276, y + 2 + (16 - vs) / 2, vs, C_ACC, v2);
+            gfx_text_r(SCREEN_W / 2 + 276, y + 4 + (16 - vs) / 2, vs, C_ACC, v2);
         }
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   left/right: change   O: back");
 }
 
+/* saves and puts the weather in, whenever you step back out of a page */
+static void settings_apply(void)
+{
+    settings_save();
+    G.env.mode = G.set.weather;
+}
+
+static void settings_top_input(const Input *in)
+{
+    if (set_top_cursor < 0 || set_top_cursor >= TOP_ROWS) set_top_cursor = 0;
+    set_top_cursor = move_cursor(in, set_top_cursor, TOP_ROWS);
+    int pick = -1;
+    if (in->tapped) for (int i = 0; i < TOP_ROWS; i++) if (in->ty >= TOP_Y + i * TOP_ROW - 4 && in->ty < TOP_Y + (i + 1) * TOP_ROW - 4) { set_top_cursor = i; pick = i; }
+    if (in->pressed & (BTN_CROSS | BTN_RIGHT)) pick = set_top_cursor;
+    if (in->pressed & BTN_CIRCLE) pick = TOP_ROWS - 1;
+    if (pick < 0) return;
+    audio_play(SND_CLICK_BUTTON, 0.5f, pick == TOP_ROWS - 1 ? 0.9f : 1.1f);
+    if (pick == 0) { set_page = SP_GFX; G.cursor2 = 0; }
+    else if (pick == 1) { set_page = SP_PLAY; G.cursor2 = 0; }
+    else { settings_apply(); G.mode = settings_from; }
+}
+
 static void settings_input(const Input *in)
 {
     if (btn_page) { buttons_input(in); return; }
-    G.cursor2 = move_cursor(in, G.cursor2, NUM_SETTINGS);
-    if (in->pressed & BTN_LEFT) setting_change(G.cursor2, -1);
-    if ((in->pressed & BTN_RIGHT) || ((in->pressed & BTN_CROSS) && G.cursor2 < NUM_SETTINGS - 1)) setting_change(G.cursor2, 1);
-    if (in->tapped) for (int i = 0; i < NUM_SETTINGS; i++) if (in->ty >= SET_Y + i * SET_ROW && in->ty < SET_Y + (i + 1) * SET_ROW) {
-        if (i == NUM_SETTINGS - 1) goto back;
-        if (G.cursor2 == i) setting_change(i, in->tx < SCREEN_W / 2 ? -1 : 1);
+    if (set_page == SP_TOP) { settings_top_input(in); return; }
+    int rows = page_rows();
+    if (G.cursor2 < 0 || G.cursor2 >= rows) G.cursor2 = 0;
+    G.cursor2 = move_cursor(in, G.cursor2, rows);
+    int item = page_item(G.cursor2);
+    if (in->pressed & BTN_LEFT) { if (item >= 0) setting_change(item, -1); }
+    if ((in->pressed & BTN_RIGHT) || ((in->pressed & BTN_CROSS) && item >= 0)) { if (item >= 0) setting_change(item, 1); }
+    if (in->tapped) for (int i = 0; i < rows; i++) if (in->ty >= PG_Y + i * PG_ROW - 2 && in->ty < PG_Y + (i + 1) * PG_ROW - 2) {
+        if (i == rows - 1) goto back;
+        if (G.cursor2 == i || page_item(i) == SET_BUTTONS) setting_change(page_item(i), in->tx < SCREEN_W / 2 ? -1 : 1);
         G.cursor2 = i;
     }
-    if ((in->pressed & BTN_CIRCLE) || ((in->pressed & BTN_CROSS) && G.cursor2 == NUM_SETTINGS - 1)) goto back;
+    if ((in->pressed & BTN_CIRCLE) || ((in->pressed & BTN_CROSS) && item < 0)) goto back;
     return;
 back:
-    settings_save();
-    G.env.mode = G.set.weather;
-    G.mode = settings_from;
+    /* back to the Graphics / Gameplay choice, with the page you came from picked */
+    settings_apply();
+    set_top_cursor = set_page == SP_GFX ? 0 : 1;
+    set_page = SP_TOP;
+    G.cursor2 = 0;
+    audio_play(SND_CLICK_BUTTON, 0.5f, 0.9f);
 }
 
 /* ---- help ---- */
@@ -1301,7 +1388,7 @@ static void help_draw(void)
         "D-pad up/down: more / less power    D-pad left/right: flaps up / down",
         "X (hold): brakes, speed brakes in the air (+ L/R: one wheel)   Circle: gear   Square: canopy   Triangle: autopilot",
         "With the autopilot on: D-pad sets height and heading, L / R set speed",
-        "SELECT or CAM: camera   START: pause   NVG: night vision   Settings > Buttons: swap buttons",
+        "SELECT or CAM: camera   START: pause   NVG: night vision   Settings > Gameplay > Buttons: swap",
         "STARTING THE ENGINES  (touch the switches on the left console, behind the throttles)",
         "1. FUEL L and FUEL R on.  2. APU on, wait for APU READY.  3. Press START L.",
         "4. When it spins up, set throttle L to IDLE (left console, or D-pad up).  5. Same for the right.",

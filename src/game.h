@@ -208,7 +208,7 @@ void settings_save(void);
 FILE *save_open(const char *path);
 int save_close(FILE *f, const char *path);
 FILE *load_open(const char *path);
-/* the pad as the game sees it while you play: the buttons swapped as set in Settings > Buttons */
+/* the pad as the game sees it while you play: the buttons swapped as set in Settings > Gameplay > Buttons */
 Input input_remap(const Input *in);
 void game_new(void);
 void game_recover(void);
@@ -237,6 +237,7 @@ void fmt_alt(char *buf, int n, float m);
 void fmt_vs(char *buf, int n, float ms);
 void fmt_money(char *buf, int n, int money);
 int ui_hud_touch(float x, float y);   /* one of HB_* or 0 */
+void ui_settings_open(int from);   /* opens Settings at its top page (Graphics / Gameplay), O goes back to mode from */
 int ui_in_title_menus(void);          /* the title screen or a menu opened from it */
 enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_NVG, HB_ARM, HB_WING, HB_EJECT };
 

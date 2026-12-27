@@ -373,9 +373,11 @@ static void damage_files(int rounds)
         write_all(names[k], bad, n);
         chapter = names[k];
         game_init();                 /* reads the settings */
-        G.mode = M_SETTINGS; G.back_mode = M_TITLE; G.cursor2 = 0;
+        G.back_mode = M_TITLE; ui_settings_open(M_TITLE);
         soft_draw = 1;
-        for (int i = 0; i < 25; i++) { press(BTN_DOWN); }
+        press(BTN_CROSS); for (int i = 0; i < 13; i++) { press(BTN_DOWN); }
+        press(BTN_CIRCLE); press(BTN_DOWN); press(BTN_CROSS); for (int i = 0; i < 12; i++) { press(BTN_DOWN); }
+        press(BTN_CIRCLE); press(BTN_CIRCLE);
         if (game_load()) { G.mode = M_FLY; run(0.5f); G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0; run(0.2f); press(BTN_DOWN); press(BTN_DOWN); press(BTN_CROSS); run(0.2f); press(BTN_CIRCLE); run(1); }
         else { campaign_load(); G.back_mode = M_FLY; G.mode = M_BRIEF; run(0.2f); }
         escape();
