@@ -70,6 +70,13 @@ const char *plat_asset_dir(void);
 /* sound: the mixer runs on its own thread, these keep it from reading half-changed values */
 void plat_audio_lock(void);
 void plat_audio_unlock(void);
+/* memory, in bytes (-1 = can't tell here): free system memory, free graphics memory (CDRAM),
+   free physically joined memory, and the game's own heap (in use, its biggest so far, its size) */
+typedef struct { long long free_user, free_cdram, free_phycont, heap_used, heap_peak, heap_size; } PlatMem;
+void plat_memory(PlatMem *m);
+/* crash dumps the Vita has written (the .psp2dmp files in ux0:data): how many, and the newest one's name
+   and date in newest (may be NULL) */
+int plat_crash_dumps(char *newest, int n);
 
 /* ---- shape helpers (gfx.c), built from gfx_tri ---- */
 void gfx_rect(float x, float y, float w, float h, u32 c);

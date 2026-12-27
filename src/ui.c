@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "testlog.h"
 #include "game.h"
 #include "weapons.h"
 #include "eject.h"
@@ -1375,12 +1376,13 @@ static void buttons_input(const Input *in)
  * doesn't change: each page lists the same setting numbers as setting_text() above. */
 enum { SP_TOP, SP_GFX, SP_PLAY };
 static int set_page;     /* SP_* */
+static int log_page;     /* Settings > Test log is open */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
 static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS, 21};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
-#define TOP_ROWS 3       /* Graphics, Gameplay, Back */
+#define TOP_ROWS 4       /* Graphics, Gameplay, Test log, Back */
 #define TOP_Y 120
 #define TOP_ROW 64
 #define PG_Y 92
@@ -1390,7 +1392,7 @@ void ui_settings_open(int from)
 {
     settings_from = from;
     G.mode = M_SETTINGS;
-    set_page = SP_TOP; set_top_cursor = 0; btn_page = 0;
+    set_page = SP_TOP; set_top_cursor = 0; btn_page = 0; log_page = 0;
     G.cursor2 = 0;
 }
 
@@ -1405,10 +1407,11 @@ static int page_item(int row)
 
 static void settings_top_draw(void)
 {
-    static const char *names[TOP_ROWS] = {"Graphics", "Gameplay", "Back"};
+    static const char *names[TOP_ROWS] = {"Graphics", "Gameplay", "Test log", "Back"};
     static const char *about[TOP_ROWS] = {
         "Graphics chip, view distance, trees, clouds, PS1 look, Show FPS",
         "Flying assist, controls, units, weather, day, sound, buttons",
+        "Speed, memory and crashes on this Vita, ready to photograph",
         "",
     };
     menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
@@ -1425,8 +1428,36 @@ static void settings_top_draw(void)
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   X: open   O: back");
 }
 
+/* Settings > Test log: the same words as ux0:data/Warthog/test_log.txt, small enough to fit one photo */
+static void testlog_page_draw(void)
+{
+    static char lines[TESTLOG_LINES][TESTLOG_COLS];
+    int n = testlog_lines(lines, TESTLOG_LINES);
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(6, 10, 16, 245));
+    float size = 12, row = 13.4f;
+    if (n * row > SCREEN_H - 40) { row = (SCREEN_H - 40) / (float)n; size = row - 1.2f; }
+    for (int i = 0; i < n; i++) {
+        u32 c = i == 0 ? C_ACC : strstr(lines[i], "CRASHED") ? C_BAD : C_TEXT;
+        /* table rows: the first column at the left, the numbers right-aligned in their columns */
+        static const float colx[] = {12, 320, 390, 480, 580, 690, 800};
+        char cell[TESTLOG_COLS];
+        const char *s = lines[i];
+        for (int col = 0; col < 7; col++) {
+            const char *tab = strchr(s, '\t');
+            int len = tab ? (int)(tab - s) : (int)strlen(s);
+            memcpy(cell, s, len); cell[len] = 0;
+            if (col == 0) gfx_text(colx[0], 6 + i * row, size, c, cell);
+            else gfx_text_r(colx[col], 6 + i * row, size, c, cell);
+            if (!tab) break;
+            s = tab + 1;
+        }
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 22, 13, C_DIM, "Also in ux0:data/Warthog/test_log.txt   X: write the file now   O: back");
+}
+
 static void settings_draw(void)
 {
+    if (log_page) { testlog_page_draw(); return; }
     if (btn_page) { buttons_draw(); return; }
     if (set_page == SP_TOP) { settings_top_draw(); return; }
     int rows = page_rows();
@@ -1471,11 +1502,17 @@ static void settings_top_input(const Input *in)
     audio_play(SND_CLICK_BUTTON, 0.5f, pick == TOP_ROWS - 1 ? 0.9f : 1.1f);
     if (pick == 0) { set_page = SP_GFX; G.cursor2 = 0; }
     else if (pick == 1) { set_page = SP_PLAY; G.cursor2 = 0; }
+    else if (pick == 2) { log_page = 1; testlog_write(); }
     else { settings_apply(); G.mode = settings_from; }
 }
 
 static void settings_input(const Input *in)
 {
+    if (log_page) {
+        if (in->pressed & BTN_CROSS) { testlog_write(); toast(C_GOOD, "Test log written"); audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f); }
+        if (in->pressed & BTN_CIRCLE || in->tapped) { log_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 0.9f); }
+        return;
+    }
     if (btn_page) { buttons_input(in); return; }
     if (set_page == SP_TOP) { settings_top_input(in); return; }
     int rows = page_rows();

@@ -54,6 +54,7 @@ add_executable(${PROJECT_NAME}
   src/tanker.c
   src/fob.c
   src/replay.c
+  src/testlog.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)

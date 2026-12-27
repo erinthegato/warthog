@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 199309L
+#define _POSIX_C_SOURCE 200809L
 /* test_main.c - plays the game automatically on a computer and saves screenshots.
  * Build and run with:  make -C tests && ./tests/warthog_test out_dir
  * It starts the A-10 by touching the cockpit switches, takes off, flies a circuit and lands. */
@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "../src/testlog.h"
 #include "../src/game.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
@@ -3852,6 +3853,40 @@ int main(int argc, char **argv)
     CHECK(G.mode == M_SETTINGS, "O on the Gameplay page should go back to the top page");
     press(BTN_CIRCLE);
     CHECK(G.mode != M_SETTINGS, "O on the top page should leave Settings (mode %d)", G.mode);
+    /* Settings > Test log: the page to photograph, and the file beside the saves */
+    {
+        ui_settings_open(M_PAUSE);
+        press(BTN_DOWN); press(BTN_DOWN); press(BTN_CROSS); run(0.2f); snap("35f_test_log");
+        char lines[TESTLOG_LINES][TESTLOG_COLS];
+        int n = testlog_lines(lines, TESTLOG_LINES);
+        CHECK(n > 10 && strstr(lines[0], "test log"), "the test log should have its lines (%d)", n);
+        CHECK(testlog_frames() > 1000 && testlog_start_seconds() > 0, "the test log should count frames (%d) and the start (%.2f s)", testlog_frames(), testlog_start_seconds());
+        int has_cockpit = 0, has_outside = 0;
+        for (int i = 0; i < n; i++) { if (strstr(lines[i], "cockpit view")) has_cockpit = 1; if (strstr(lines[i], "outside view")) has_outside = 1; }
+        CHECK(has_cockpit && has_outside, "frames in the cockpit and outside should be counted apart (%d %d)", has_cockpit, has_outside);
+        char p[300]; snprintf(p, sizeof p, "%stest_log.txt", plat_data_dir());
+        FILE *f = fopen(p, "r"); char first[200] = "";
+        if (f) { if (!fgets(first, sizeof first, f)) first[0] = 0; fclose(f); }
+        CHECK(strstr(first, "test log") != NULL, "test_log.txt should be written ('%s')", first);
+        press(BTN_CIRCLE);
+        CHECK(G.mode == M_SETTINGS, "O on the test log should go back to the Settings top page");
+        press(BTN_CIRCLE);
+        /* the next start tells about a crash: a new crash dump appeared since the last run */
+        testlog_write();
+        setenv("WARTHOG_FAKE_DUMPS", "2", 1);
+        testlog_init();
+        n = testlog_lines(lines, TESTLOG_LINES);
+        int crashed = 0;
+        for (int i = 0; i < n; i++) if (strstr(lines[i], "CRASHED")) crashed = 1;
+        CHECK(crashed, "a new crash dump should show as a crash of the last run");
+        printf("  test log: %s\n  %s\n", lines[1], lines[2]);
+        unsetenv("WARTHOG_FAKE_DUMPS");
+        testlog_init();
+        n = testlog_lines(lines, TESTLOG_LINES);
+        crashed = 0;
+        for (int i = 0; i < n; i++) if (strstr(lines[i], "CRASHED")) crashed = 1;
+        CHECK(!crashed, "with no new crash dumps the last run should not show as a crash");
+    }
     G.mode = M_HELP; run(0.2f); snap("36_help");
     game_start_walk();   /* back at the foot of the ladder */
     run(2.5f);

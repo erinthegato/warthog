@@ -219,6 +219,26 @@ void plat_make_data_dir(void) { char c[300]; snprintf(c, sizeof c, "mkdir -p %s"
 #endif
 const char *plat_asset_dir(void) { return ASSET_DIR; }
 /* the test calls audio_mix itself on the same thread, so no locking is needed */
+/* the test machine: the heap as glibc counts it, system memory unknown */
+#include <malloc.h>
+void plat_memory(PlatMem *m)
+{
+    m->free_user = m->free_cdram = m->free_phycont = -1;
+    m->heap_used = m->heap_size = -1;
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    struct mallinfo2 mi = mallinfo2();
+    m->heap_used = (long long)mi.uordblks; m->heap_size = (long long)mi.arena;
+#endif
+    static long long peak;
+    if (m->heap_used > peak) peak = m->heap_used;
+    m->heap_peak = peak;
+}
+int plat_crash_dumps(char *newest, int n)
+{
+    const char *f = getenv("WARTHOG_FAKE_DUMPS");   /* the test pretends the Vita wrote some */
+    if (newest && n > 0) snprintf(newest, n, "%s", f ? "psp2core-test-eboot.bin.psp2dmp" : "");
+    return f ? atoi(f) : 0;
+}
 void plat_audio_lock(void) {}
 void plat_audio_unlock(void) {}
 
