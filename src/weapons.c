@@ -545,6 +545,11 @@ static int fly_path(int kind, const double *p0, const float *v0, double *hit, fl
     float dt = kind == 1 ? 0.05f : 0.02f, tmax = kind == 1 ? 60 : kind == 2 ? 7 : 3.5f;
     float t = 0, motor = kind == 2 ? 1.2f : 0;
     double last[3] = {p[0], p[1], p[2]};
+    /* The ground can't climb faster than STEEPEST metres per metre (the land tops out near 0.3), so
+     * while the path is still well above the last ground height checked, the check is skipped.
+     * Same answer, far fewer ground lookups: the bomb line used to look 300 times every frame. */
+    const double STEEPEST = 1.5;
+    double chk_x = p[0], chk_z = p[2], chk_g = ground_at(p[0], p[2]);
     for (int step = 0; t < tmax; step++) {
         float sp = len3(v);
         float drag = kind == 0 ? GUN_DRAG : kind == 1 ? BOMB_DRAG : 0.00006f;
@@ -554,7 +559,10 @@ static int fly_path(int kind, const double *p0, const float *v0, double *hit, fl
         p[0] += v[0] * dt; p[1] += v[1] * dt; p[2] += v[2] * dt;
         t += dt;
         if (step % 4 == 3 || t >= tmax) {
-            if (p[1] < ground_at(p[0], p[2])) {
+            double hx = p[0] - chk_x, hz = p[2] - chk_z;
+            int maybe = p[1] < chk_g + STEEPEST * sqrt(hx * hx + hz * hz);
+            if (maybe) { chk_x = p[0]; chk_z = p[2]; chk_g = ground_at(p[0], p[2]); }
+            if (maybe && p[1] < chk_g) {
                 /* between last and p: narrow it down */
                 double a[3] = {last[0], last[1], last[2]}, b[3] = {p[0], p[1], p[2]};
                 for (int k = 0; k < 6; k++) {

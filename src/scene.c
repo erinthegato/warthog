@@ -478,6 +478,13 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
                     if (j == j0) edges |= 4;
                     if (j == j0 + 7) edges |= 8;
                 }
+                /* past the end of the fog every corner would be plain fog colour, the same as the sky
+                   below the horizon behind it: in rain and fog most of the far rings are skipped */
+                {
+                    double dx = fmax(0.0, fmax(i * s - cam->x, cam->x - (i + 1) * s));
+                    double dz = fmax(0.0, fmax(j * s - cam->z, cam->z - (j + 1) * s));
+                    if (dx * dx + dz * dz > (double)SL.fog_end * SL.fog_end * 1.03) continue;
+                }
                 Chunk *c = get_chunk(L, i, j);
                 if (!c) continue;
                 int trees = L == 0 && tree_range > 0;
@@ -789,6 +796,7 @@ static void draw_airports(const SceneOptions *opt)
         const Airport *a = &list[i];
         float d = (float)world_dist(cam->x, cam->z, a->x, a->z);
         float ext = (float)(a->len * 0.5 + 400);
+        if (d - ext > SL.fog_end * 1.02f) continue;   /* lost in the fog */
         if (box_hidden(a->x - ext, a->elev - 5, a->z - ext, a->x + ext, a->elev + 50, a->z + ext)) continue;
         draw_airport(a, d, opt);
     }

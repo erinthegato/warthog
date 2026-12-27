@@ -86,6 +86,9 @@ static void snap(const char *name)
     soft_bad = 0; soft_draw = 1; frame(); soft_draw = 0;
     if (soft_bad) printf("  %s: %ld broken triangles\n", name, soft_bad);
     CHECK(soft_bad == 0, "%s has broken triangles", name);
+    /* speed guard: the busiest pictures (rain, fog, rooms, replay, crash) send about 22,000
+       triangles and the real Vita holds 60 fps there; stay well under 32,000 */
+    CHECK(r3d_stat_tris < 32000, "%s sends too many triangles for 60 fps on the Vita (%d)", name, r3d_stat_tris);
     snprintf(p, sizeof p, "%s/%s.ppm", outdir, name);
     soft_save_ppm(p);
 }
