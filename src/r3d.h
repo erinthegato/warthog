@@ -91,6 +91,8 @@ void r3d_tri(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DTex 
 void r3d_quad(const R3DVert *a, const R3DVert *b, const R3DVert *c, const R3DVert *d, const R3DTex *tex, int flags);
 /* draw everything collected so far (it is also called by r3d_finish) */
 void r3d_flush(void);
+/* wait for the triangles the other cores are still drawing, before giving them other work */
+void r3d_sync(void);
 /* draw the rest and clear the depth, so the next things (the cockpit) are always in front */
 void r3d_clear_depth(void);
 px16 *r3d_finish(void);       /* draw the rest; returns the picture */

@@ -3925,6 +3925,7 @@ int main(int argc, char **argv)
     {
         ui_settings_open(M_PAUSE);
         press(BTN_DOWN); press(BTN_DOWN); press(BTN_CROSS); run(0.2f); snap("35f_test_log");
+        CHECK(audio_ready(), "the sounds should have finished loading");
         char lines[TESTLOG_LINES][TESTLOG_COLS];
         int n = testlog_lines(lines, TESTLOG_LINES);
         CHECK(n > 10 && strstr(lines[0], "test log"), "the test log should have its lines (%d)", n);

@@ -47,6 +47,8 @@ enum {
 
 /* loads every sound; returns how many loaded (missing files are skipped quietly) */
 int audio_init(void);
+/* 1 once every sound effect is decoded (they load on their own thread at start-up) */
+int audio_ready(void);
 /* how loud a looping sound should be right now (0 = silent) and its speed (1 = normal) */
 void audio_loop(int id, float vol, float pitch);
 /* plays a sound once */
