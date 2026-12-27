@@ -11,7 +11,7 @@
 #define PI_F 3.14159265f
 
 enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_ENG, I_GEARP, I_RPLATE, I_START, I_LCON, I_TAD, I_FUEL,
-       I_EGAUGE, I_UFC, I_CDU, I_SWP, I_STBY, I_COUNT };
+       I_EGAUGE, I_UFC, I_CDU, I_SWP, I_STBY, I_CANOPY, I_COUNT };
 /* these never change, so they are drawn once */
 #define I_FIRST_STATIC I_UFC
 enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL };
@@ -286,44 +286,50 @@ static void draw_gearp(R3DTex *t, const Aircraft *a)
     if (a->park_brake) cv_text_c(t, 106, 54, 1, C(250, 80, 60), "SET");
 }
 
-/* right plate under the right display (128 x 64): the auto start and autopilot buttons */
+/* right plate under the right display (128 x 64): the autopilot button */
 static void draw_rplate(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
     cv_clear(t, C(44, 46, 48));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), dim = C(150, 150, 150);
-    cv_text_c(t, 18, 3, 1, w, "AUTO");
-    cv_text_c(t, 18, 12, 1, w, "START");
-    cv_text_c(t, 18, 54, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
-    cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
-    cv_text_c(t, 110, 3, 1, w, "AUTO");
-    cv_text_c(t, 110, 12, 1, w, "PILOT");
-    cv_text_c(t, 110, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
+    (void)in;
+    cv_text_c(t, 64, 3, 1, w, "AUTOPILOT");
+    cv_text_c(t, 64, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
 }
 
-/* the engine start strip under the instruments: six labelled slots */
-static void draw_start(R3DTex *t, const Aircraft *a)
+/* the engine start panel on the left console, behind the throttles, seen from above with
+ * forward up the texture (128 x 256): fuel pumps, then the APU and auto start, then the two
+ * engine start buttons, left engine on the left */
+static void draw_start(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
     cv_clear(t, C(40, 43, 46));
-    px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114);
-    /* short enough to fit a slot: "START L" next to "START R" ran together */
-    static const char *L[6] = {"FUEL L", "FUEL R", "APU", "STRT L", "STRT R", "CANOPY"};
-    for (int i = 0; i < 6; i++) {
-        int cx = (int)((i + 0.5f) * 256 / 6);
-        cv_text_c(t, cx, 2, 1, w, L[i]);
-        const char *st = NULL;
-        px16 c = dim;
-        if (i < 2) { st = a->pump[i] ? "ON" : "OFF"; c = a->pump[i] ? g : dim; }
-        else if (i == 2) {
-            st = a->apu_state == SYS_RUN ? "READY" : a->apu_state == SYS_STARTING ? "SPIN" : "OFF";
-            c = a->apu_state == SYS_RUN ? g : a->apu_state == SYS_STARTING ? am : dim;
-        } else if (i < 5) {
-            int e = i - 3;
-            st = a->eng_state[e] == SYS_RUN ? "RUN" : a->eng_state[e] == SYS_STARTING ? "SPIN" : "OFF";
-            c = a->eng_state[e] == SYS_RUN ? g : a->eng_state[e] == SYS_STARTING ? am : dim;
-        } else { st = a->canopy_open ? "OPEN" : "SHUT"; c = a->canopy_open ? am : dim; }
-        cv_text(t, cx + 12, 22, 1, c, st);
-        if (i) cv_rect(t, (int)(i * 256 / 6), 2, 1, 28, C(70, 74, 78));
+    px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114), line = C(70, 74, 78);
+    cv_rect(t, 0, 0, 128, 1, line);
+    cv_rect(t, 0, 82, 128, 1, line);
+    cv_rect(t, 0, 164, 128, 1, line);
+    cv_rect(t, 64, 2, 1, 252, line);
+    for (int e = 0; e < 2; e++) {
+        int cx = e ? 96 : 32;
+        cv_text_c(t, cx, 4, 1, w, e ? "FUEL R" : "FUEL L");
+        cv_text_c(t, cx, 68, 1, a->pump[e] ? g : dim, a->pump[e] ? "ON" : "OFF");
+        cv_text_c(t, cx, 168, 1, w, e ? "START R" : "START L");
+        const char *st = a->eng_state[e] == SYS_RUN ? "RUN" : a->eng_state[e] == SYS_STARTING ? "SPIN" : "OFF";
+        px16 c = a->eng_state[e] == SYS_RUN ? g : a->eng_state[e] == SYS_STARTING ? am : dim;
+        cv_text_c(t, cx, 240, 1, c, st);
     }
+    cv_text_c(t, 32, 86, 1, w, "APU");
+    cv_text_c(t, 32, 150, 1, a->apu_state == SYS_RUN ? g : a->apu_state == SYS_STARTING ? am : dim,
+              a->apu_state == SYS_RUN ? "READY" : a->apu_state == SYS_STARTING ? "SPIN" : "OFF");
+    cv_text_c(t, 96, 86, 1, w, "AUTO");
+    cv_text_c(t, 96, 95, 1, w, "START");
+    cv_text_c(t, 96, 150, 1, in->autostart ? g : dim, in->autostart ? "ON" : "OFF");
+}
+
+/* the canopy switch plate under the right display (64 x 32) */
+static void draw_canopy(R3DTex *t, const Aircraft *a)
+{
+    cv_clear(t, C(40, 43, 46));
+    cv_text_c(t, 32, 2, 1, C(225, 225, 225), "CANOPY");
+    cv_text_c(t, 32, 22, 1, a->canopy_open ? C(250, 175, 40) : C(110, 110, 114), a->canopy_open ? "OPEN" : "SHUT");
 }
 
 /* left console, seen from above (forward is up the texture): flaps, throttles, cutoffs */
@@ -452,12 +458,12 @@ static void build_parts(void)
     mesh_box(&m_plunger, 0, 0, -0.04f, 0.004f, 0.004f, 0.04f, metal);
     mesh_box(&m_plunger, 0, 0, -0.085f, 0.016f, 0.016f, 0.01f, black);
     mesh_init(&m_lever_thr, NULL, 0);
-    mesh_box(&m_lever_thr, 0, 0.09f, 0, 0.005f, 0.09f, 0.006f, metal);
-    mesh_box(&m_lever_thr, 0, 0.19f, 0.005f, 0.02f, 0.022f, 0.032f, black);
-    mesh_box(&m_lever_thr, 0, 0.215f, 0.02f, 0.012f, 0.006f, 0.008f, RGB(70, 70, 74));   /* thumb switch */
+    mesh_box(&m_lever_thr, 0, 0.05f, 0, 0.004f, 0.05f, 0.005f, metal);
+    mesh_box(&m_lever_thr, 0, 0.11f, 0.004f, 0.013f, 0.015f, 0.021f, black);
+    mesh_box(&m_lever_thr, 0, 0.127f, 0.013f, 0.008f, 0.004f, 0.005f, RGB(70, 70, 74));   /* thumb switch */
     mesh_init(&m_lever_flap, NULL, 0);
-    mesh_box(&m_lever_flap, 0, 0.07f, 0, 0.004f, 0.07f, 0.005f, metal);
-    mesh_box(&m_lever_flap, 0, 0.145f, 0, 0.018f, 0.008f, 0.02f, RGB(230, 230, 230));
+    mesh_box(&m_lever_flap, 0, 0.035f, 0, 0.003f, 0.035f, 0.004f, metal);
+    mesh_box(&m_lever_flap, 0, 0.074f, 0, 0.011f, 0.005f, 0.012f, RGB(230, 230, 230));
     mesh_init(&m_lever_park, NULL, 0);
     mesh_box(&m_lever_park, 0, 0.05f, 0, 0.004f, 0.05f, 0.005f, metal);
     mesh_box(&m_lever_park, 0, 0.105f, 0, 0.012f, 0.012f, 0.012f, RGB(200, 40, 30));
@@ -482,8 +488,8 @@ static void build_parts(void)
     mesh_box(&m_stick, 0, 0.3f, 0.034f, 0.006f, 0.012f, 0.006f, RGB(60, 60, 64));  /* trigger */
     Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
-    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {8, 5}, {6, 7}, {6, 6}, {6, 6},
-                             {7, 6}, {6, 5}, {6, 6}, {6, 7}, {5, 5}};
+    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {7, 8}, {6, 7}, {6, 6}, {6, 6},
+                             {7, 6}, {6, 5}, {6, 6}, {6, 7}, {5, 5}, {6, 5}};
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new(sizes[i][0], sizes[i][1]);
     draw_static();
     g_parts_built = 1;
@@ -588,7 +594,7 @@ static void fpt(const Cockpit *ck, int fr, float x, float y, float z, float *o)
     o[2] = (float)f->z + f->rot[2] * x + f->rot[5] * y + f->rot[8] * z;
 }
 
-/* the A-10's single seat cockpit: a front panel with the flight instruments, a start strip,
+/* the A-10's single seat cockpit: a front panel with the flight instruments, a canopy switch,
  * gear and brake on the left, auto start and autopilot on the right, throttles and flaps on
  * the left console, a centre stick and the HUD frame on the glareshield */
 static void build(Cockpit *ck, int type)
@@ -709,26 +715,30 @@ static void build(Cockpit *ck, int type)
     face(ck, FR_PANEL, I_GEARP, -0.2525f, -0.065f, 0.205f, 0.075f);
     add_ctl(ck, K_GEAR, ACT_GEAR, FR_PANEL, -0.32f, -0.079f, 0, 0);
     add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, -0.185f, -0.074f, 0, 0);
-    /* right of the heading dial: the engine gauges, then auto start and autopilot */
+    /* right of the heading dial: the engine gauges, then the autopilot */
     face(ck, FR_PANEL, I_EGAUGE, 0.1225f, -0.067f, 0.125f, 0.074f);
     face(ck, FR_PANEL, I_RPLATE, 0.275f, -0.065f, 0.17f, 0.075f);
-    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_PANEL, 0.21f, -0.072f, 0, 0);
-    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.345f, -0.072f, 0, 0);
-    /* the start strip */
-    face(ck, FR_PANEL, I_START, 0, -0.148f, 0.66f, 0.083f);
-    {
-        int act[6] = {ACT_PUMP_L, ACT_PUMP_R, ACT_APU, ACT_START_L, ACT_START_R, ACT_CANOPY};
-        int kind[6] = {K_SWITCH, K_SWITCH, K_SWITCH, K_BUTTON, K_BUTTON, K_SWITCH};
-        for (int i = 0; i < 6; i++) add_ctl(ck, kind[i], act[i], FR_PANEL, -0.33f + (i + 0.5f) * 0.11f - 0.012f, -0.166f, 0, 0);
-    }
-    /* left console: labels on top, two throttles, the flap lever, two cutoff switches */
+    add_ctl(ck, K_BUTTON, ACT_AP, FR_PANEL, 0.275f, -0.072f, 0, 0);
+    /* the canopy switch, low on the right (the engine switches are on the left console) */
+    face(ck, FR_PANEL, I_CANOPY, 0.275f, -0.148f, 0.09f, 0.045f);
+    add_ctl(ck, K_SWITCH, ACT_CANOPY, FR_PANEL, 0.275f, -0.158f, 0, 0);
+    /* left console: labels on top, two throttles, the flap lever, two cutoff switches, then
+     * behind them (with a gap so the throttles have room) the engine start panel: fuel pumps,
+     * APU, auto start and the two start buttons, then a switch panel to the back */
     face(ck, FR_OVERHEAD, I_LCON, 0, 0, 0.12f, 0.24f);
-    face(ck, FR_OVERHEAD, I_SWP, 0, -0.41f, 0.13f, 0.4f);
+    face(ck, FR_OVERHEAD, I_START, 0, -0.28f, 0.12f, 0.24f);
+    face(ck, FR_OVERHEAD, I_SWP, 0, -0.55f, 0.13f, 0.28f);
+    add_ctl(ck, K_SWITCH, ACT_PUMP_L, FR_OVERHEAD, -0.03f, -0.197f, 0, 0);
+    add_ctl(ck, K_SWITCH, ACT_PUMP_R, FR_OVERHEAD, 0.03f, -0.197f, 0, 1);
+    add_ctl(ck, K_SWITCH, ACT_APU, FR_OVERHEAD, -0.03f, -0.277f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_ENGINE, FR_OVERHEAD, 0.03f, -0.277f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_START_L, FR_OVERHEAD, -0.03f, -0.357f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_START_R, FR_OVERHEAD, 0.03f, -0.357f, 0, 1);
     /* right console: switch panels all along */
     face(ck, FR_ROVER, I_SWP, 0, 0.0f, 0.13f, 0.24f);
     face(ck, FR_ROVER, I_SWP, 0, -0.41f, 0.13f, 0.4f);
-    for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.024f : -0.024f, 0, 0.02f, e);
-    add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.06f, 0, 0.085f, 100);
+    for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.02f : -0.02f, 0, 0.02f, e);
+    add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.05f, 0, 0.085f, 100);
     add_ctl(ck, K_SWITCH, ACT_CUT_L, FR_OVERHEAD, -0.03f, -0.07f, 0, 0);
     add_ctl(ck, K_SWITCH, ACT_CUT_R, FR_OVERHEAD, 0.03f, -0.07f, 0, 1);
     /* the stick, between the knees */
@@ -805,7 +815,8 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     draw_eng(g_tex[I_ENG], a);
     draw_gearp(g_tex[I_GEARP], a);
     draw_rplate(g_tex[I_RPLATE], a, in);
-    draw_start(g_tex[I_START], a);
+    draw_start(g_tex[I_START], a, in);
+    draw_canopy(g_tex[I_CANOPY], a);
     draw_lcon(g_tex[I_LCON], a);
     draw_tad(g_tex[I_TAD], a, in, dt);
     draw_fuel(g_tex[I_FUEL], a);
