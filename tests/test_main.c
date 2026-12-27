@@ -3732,6 +3732,119 @@ static void damage_test(const Airport *ap)
     G.set.enemy = enemy0;
 }
 
+/* the second map, Gull Coast: the main menu's Map row, the land (sea, beaches, mountains), a war on it,
+ * and its save remembering the map */
+static void map_test(void)
+{
+    Aircraft *a = &G.ac;
+    game_enter_title();
+    run(0.3f);
+    char lab[64];
+    snprintf(lab, sizeof lab, "Map:  <  %s  >", world_map_name(MAP_PLAINS));
+    int mr = ui_title_row(lab);
+    CHECK(mr >= 0 && G.set.map == MAP_PLAINS, "the main menu should have a Map row showing Talon Plains (%d)", mr);
+    G.title_cursor = mr;
+    press(BTN_RIGHT);
+    CHECK(G.set.map == MAP_COAST && world_map() == MAP_COAST, "right on the Map row should pick Gull Coast (%d %d)", G.set.map, world_map());
+    snprintf(lab, sizeof lab, "Map:  <  %s  >", world_map_name(MAP_COAST));
+    CHECK(ui_title_row(lab) == mr, "the Map row should now say Gull Coast");
+    run(1.5f);
+    snap("155_menu_map_coast");
+
+    game_new();
+    Airport ap;
+    world_start_airport(&ap);
+    CHECK(world_map() == MAP_COAST && !strcmp(ap.name, "Gull Point Air Base"), "a new campaign should start at Gull Point (%s)", ap.name);
+    CHECK(ap.elev >= 0 && ap.elev < 160, "Gull Point sits low on the coastal plain (%.0f m)", ap.elev);
+    /* no water on or near the base, the sea a few km to the west, mountains far to the east */
+    int wet = 0;
+    for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) wet += world_is_water(ap.x + i * 600, ap.z + j * 900);
+    CHECK(wet == 0, "no water in the base's few km (%d)", wet);
+    int sea = 0;
+    for (int k = 4; k <= 20; k++) sea += world_is_water(ap.x - k * 1000, ap.z);
+    CHECK(sea >= 8, "the sea should be a few km west of the base (%d of 17 points wet)", sea);
+    double peak = 0, beach = 0;
+    for (int i = 0; i < 40; i++) for (int j = -20; j <= 20; j++) {
+        double h = world_height(ap.x + 30000 + i * 500, ap.z + j * 1000);
+        if (h > peak) peak = h;
+    }
+    for (double x = ap.x; x > ap.x - 20000; x -= 20) {   /* west from the base: the last dry ground before the sea is a low beach */
+        if (world_is_water(x, ap.z)) break;
+        beach = world_height(x, ap.z);
+    }
+    CHECK(peak > 2500 && peak < 4000, "the mountains in the east should rise above 2500 m, with snow on top (%.0f)", peak);
+    CHECK(beach >= 0 && beach < 4, "the shore should be a low beach (%.1f m)", beach);
+    CHECK(world_continent(ap.x, ap.z) > 0 && world_continent(ap.x - 25000, ap.z) < 0, "land at the base, sea far west");
+    /* the war: the front faces over land, and every target is on dry ground */
+    int dry = 0;
+    for (int d = 15; d <= 90; d += 5) dry += !world_is_water(ap.x + sinf(CAMP.axis) * d * 1000, ap.z + cosf(CAMP.axis) * d * 1000);
+    CHECK(dry >= 14, "the front should lie over land, not out to sea (%d of 16, axis %.0f deg)", dry, CAMP.axis * 57.3f);
+    int ok = 1;
+    for (int i = 0; i < CAMP_OFFERS; i++) if (world_is_water(CAMP.offer[i].x, CAMP.offer[i].z)) ok = 0;
+    CHECK(ok, "every mission on Gull Coast should be over land");
+    /* the save remembers the map */
+    game_save();
+    CHECK(game_save_map() == MAP_COAST, "the save should be on Gull Coast (%d)", game_save_map());
+    world_set_map(MAP_PLAINS);
+    CHECK(game_load() && world_map() == MAP_COAST, "loading the save should bring Gull Coast back (%d)", world_map());
+    {
+        static unsigned char save[65536];
+        long ns = file_get("save.bin", save, sizeof save);
+        file_put("save.bin", save, ns - 8);   /* as an older version wrote it, with no map */
+        CHECK(game_save_map() == MAP_PLAINS, "a save from before the second map is on Talon Plains (%d)", game_save_map());
+        file_put("save.bin", save, ns);
+    }
+
+    /* pictures: the base by the sea, and the mountains */
+    G.env.time = env_day(&G.env) * 86400.0 + 11.0 * 3600.0;
+    G.env.mode = WX_CLEAR;
+    double x, z;
+    for (x = ap.x; x > ap.x - 20000 && !world_is_water(x, ap.z); x -= 100) {}
+    x += 3500; z = ap.z;                       /* a few km inland from the beach, heading out to sea */
+    fly_at(x, z, 350, x - 20000, z - 4000, 130);
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    G.cam = CAM_CHASE; G.mode = M_FLY;
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 130; a->ap_hdg = a->heading;
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    G.orbit_yaw = world_bearing(x, z, x - 20000, z - 4000) + 3.14159f + 0.3f; G.orbit_pitch = 0.12f; G.orbit_dist = 40;
+    run(1.0f);
+    snap("156_coast_shore");
+    G.orbit_dist = 0; G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    /* toward the highest peak in the east, level with its snowy top */
+    double px = ap.x + 40000, pz = ap.z, ph = 0;
+    for (int i = 0; i < 60; i++) for (int j = -30; j <= 30; j++) {
+        double h = world_height(ap.x + 25000 + i * 500, ap.z + j * 500);
+        if (h > ph) { ph = h; px = ap.x + 25000 + i * 500; pz = ap.z + j * 500; }
+    }
+    double cx = px - 6500, cz = pz - 2500;
+    fly_at(cx, cz, 0, px, pz, 140);
+    a->y = ph + 150;
+    if (a->y < world_height(cx, cz) + 300) a->y = world_height(cx, cz) + 300;
+    a->ap_alt = (float)a->y; a->ap_hdg = a->heading; a->ap_spd = 140;
+    G.chase_hdg = a->heading;
+    run(1.0f);
+    snap("157_coast_mountains");
+    G.cam = CAM_COCKPIT;
+    run(0.3f);
+    snap("157b_coast_mountains_cockpit");
+    /* climb clear and fly over the high peaks for half a minute: the jet and the drawing cope */
+    a->y = 4600; a->ap_alt = (float)a->y;   /* well above the highest peaks */
+    G.cam = CAM_CHASE;
+    run(30.0f);
+    CHECK(!a->crashed, "the jet should fly over the mountains without trouble (%s)", a->crash_reason);
+    G.back_mode = M_FLY; G.mode = M_MAP; G.map_cx = ap.x + 15000; G.map_cz = ap.z; G.map_zoom = 1; run(0.2f); map_fill(); snap("158_coast_map");
+    G.mode = M_FLY;
+
+    /* back to Talon Plains for anything after, and in the saved settings so the next run starts there too */
+    G.set.map = MAP_PLAINS;
+    settings_save();
+    game_new();
+    world_start_airport(&ap);
+    CHECK(world_map() == MAP_PLAINS && !strcmp(ap.name, "Fort Talon Air Base"), "a new campaign on Talon Plains starts at Fort Talon again (%s)", ap.name);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -3783,12 +3896,12 @@ int main(int argc, char **argv)
         CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
               "the main menu should list Training, Free flight, Settings and Controls");
         CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
-        tap(SCREEN_W / 2, 172 + tr * 48 + 24);
+        tap(SCREEN_W / 2, 156 + tr * 43 + 21);
         CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
         snap("01b_training_from_menu");
         press(BTN_CIRCLE);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
-        tap(SCREEN_W / 2, 172 + fr * 48 + 24);
+        tap(SCREEN_W / 2, 156 + fr * 43 + 21);
         run(2);
         CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
         CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
@@ -4351,6 +4464,7 @@ int main(int argc, char **argv)
     CHECK(G.mode == M_FLY && !a->crashed && a->eng_state[0] == SYS_RUN, "recover after a crash with a hot jet");
     snap("51_recovered");
     save_files_test();
+    map_test();
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);

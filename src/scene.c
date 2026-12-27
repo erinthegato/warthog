@@ -267,13 +267,15 @@ static Chunk *get_chunk(int level, int32_t ix, int32_t iz)
 /* height of the ground the way the finest terrain draws it: flat triangles between 32 m points */
 static float grid_h(int32_t gx, int32_t gz)
 {
-    static struct { int32_t x, z; float h; int ok; } cache[512];
+    /* ok holds the land's generation, so a new seed, map or forward strip never reads old heights */
+    static struct { int32_t x, z; float h; unsigned ok; } cache[512];
     uint32_t k = hash32((uint32_t)gx * 2654435761u ^ (uint32_t)gz) & 511u;
-    if (cache[k].ok && cache[k].x == gx && cache[k].z == gz) return cache[k].h;
+    unsigned gen = world_gen();
+    if (cache[k].ok == gen && cache[k].x == gx && cache[k].z == gz) return cache[k].h;
     float h = (float)world_height(gx * cell_size(0), gz * cell_size(0));
     if (h < 0) h = 0;
     if (world_cache_frozen()) return h;   /* other cores are reading it */
-    cache[k].x = gx; cache[k].z = gz; cache[k].h = h; cache[k].ok = 1;
+    cache[k].x = gx; cache[k].z = gz; cache[k].h = h; cache[k].ok = gen;
     return h;
 }
 

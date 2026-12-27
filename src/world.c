@@ -10,6 +10,8 @@
 #define PI 3.14159265358979323846
 
 static uint32_t g_seed = 1234567u;
+static int g_map = MAP_PLAINS;
+static unsigned g_gen = 1;
 
 typedef struct { int64_t cell; int filled; Airport ap; } CacheSlot;
 static CacheSlot g_cache[512];
@@ -22,22 +24,87 @@ void world_set_seed(uint32_t seed)
     g_seed = seed;
     g_extra_on = 0;
     memset(g_cache, 0, sizeof g_cache);
+    g_gen++;
+}
+
+void world_set_map(int map)
+{
+    if (map < 0 || map >= WORLD_MAPS) map = MAP_PLAINS;
+    g_map = map;
+    g_extra_on = 0;
+    memset(g_cache, 0, sizeof g_cache);
+    g_gen++;
+}
+
+int world_map(void) { return g_map; }
+unsigned world_gen(void) { return g_gen; }
+
+const char *world_map_name(int map) { return map == MAP_COAST ? "Gull Coast" : "Talon Plains"; }
+const char *world_map_about(int map)
+{
+    return map == MAP_COAST ? "Sea and beaches to the west, high snowy mountains to the east"
+                            : "Farmland and rolling hills as far as you can see";
 }
 
 uint32_t world_seed(void) { return g_seed; }
 
-double world_continent(double x, double z)
-{
-    (void)x; (void)z;
-    return 1;   /* milestone 1: all land, no ocean */
-}
-
-/* gentle farmland with rolling hills, no sea and no mountains */
-static double height_raw(double x, double z)
+/* Talon Plains: gentle farmland with rolling hills, no sea and no mountains */
+static double plains_height(double x, double z)
 {
     double hills = 40 + 220 * (0.5 + 0.5 * fbm2(x / 3500.0, z / 3500.0, g_seed ^ 0x11u, 4));
     double rise = 180 * smoothstep(-0.2, 0.8, vnoise2(x / 30000.0, z / 30000.0, g_seed ^ 0x22u));
     return hills + rise;
+}
+
+/* Gull Coast: where the shore runs (x in metres) at a given z. It wanders, but stays 3 to 9 km west of
+ * the main base's runway (x = 12.5 km), so the base sits on the coastal plain with the sea in sight */
+static double coast_x(double z)
+{
+    return 12500 - 6500 + 5000 * fbm(z / 55000.0, g_seed ^ 0x30u, 2) + 2600 * fbm(z / 16000.0, g_seed ^ 0x31u, 3) + 700 * fbm(z / 3500.0, g_seed ^ 0x32u, 2);
+}
+
+/* how far inland the mountains start, wandering too */
+static double coast_mountains(double z) { return 24000 + 7000 * fbm(z / 21000.0, g_seed ^ 0x35u, 2); }
+
+/* Gull Coast: the sea in the west with a few rocky islands, beaches, a low green coastal plain,
+ * foothills, then high mountains with snow on the peaks and deep valleys between them */
+static double coast_height(double x, double z)
+{
+    double d = x - coast_x(z);           /* metres inland (below 0: out to sea) */
+    if (d < 0) {
+        double sea = -3 - 60 * smoothstep(0, 4000, -d) - 60 * smoothstep(4000, 25000, -d);
+        if (-d > 3000) {                  /* islands, well out from the shore */
+            double isl = fbm2(x / 2600.0, z / 2600.0, g_seed ^ 0x33u, 3);
+            if (isl > 0.56) sea += (isl - 0.56) * 2200 * smoothstep(3000, 6000, -d);
+        }
+        return sea;
+    }
+    double h = 1 + 6 * smoothstep(0, 350, d);                 /* the beach */
+    double roll = 0.5 + 0.5 * fbm2(x / 3000.0, z / 3000.0, g_seed ^ 0x11u, 4);
+    h += 25 * smoothstep(250, 5000, d) + 80 * roll * smoothstep(300, 4000, d);   /* the coastal plain */
+    double m0 = coast_mountains(z);
+    double foot = smoothstep(m0 - 12000, m0, d);
+    if (foot > 0) {
+        h += 380 * foot * (0.55 + 0.45 * fbm2(x / 4500.0, z / 4500.0, g_seed ^ 0x36u, 3));
+        double high = smoothstep(m0 - 2000, m0 + 14000, d);
+        if (high > 0) {
+            double r = ridge2(x / 9000.0, z / 9000.0, g_seed ^ 0x44u, 5);   /* 0..1, sharp ridges */
+            h += high * (300 + 2900 * pow(r, 1.35));
+        }
+    }
+    return h;
+}
+
+static double height_raw(double x, double z)
+{
+    return g_map == MAP_COAST ? coast_height(x, z) : plains_height(x, z);
+}
+
+double world_continent(double x, double z)
+{
+    if (g_map == MAP_COAST) return x - coast_x(z);   /* above 0 = land, below 0 = sea */
+    (void)x; (void)z;
+    return 1;
 }
 
 int64_t world_cell_id(int32_t cx, int32_t cz) { return (int64_t)(((uint64_t)(uint32_t)cx << 32) | (uint32_t)cz); }
@@ -216,8 +283,13 @@ static int airport_compute(int32_t cx, int32_t cz, Airport *a)
     (void)lo; (void)hi;
     a->elev = floor(sum / n);
     a->island = 0;
-    snprintf(a->name, sizeof a->name, "Fort Talon Air Base");
-    snprintf(a->code, sizeof a->code, "KFTB");
+    if (g_map == MAP_COAST) {
+        snprintf(a->name, sizeof a->name, "Gull Point Air Base");
+        snprintf(a->code, sizeof a->code, "KGPB");
+    } else {
+        snprintf(a->name, sizeof a->name, "Fort Talon Air Base");
+        snprintf(a->code, sizeof a->code, "KFTB");
+    }
     a->valid = 1;
     return 1;
 }
@@ -245,6 +317,7 @@ int world_set_extra_airport(const Airport *in)
 {
     memset(g_cache, 0, sizeof g_cache);
     g_extra_on = 0;
+    g_gen++;
     if (!in) return 0;
     Airport a = *in;
     world_cell_of(a.x, a.z, &a.cx, &a.cz);

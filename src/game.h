@@ -42,6 +42,7 @@ typedef struct {
     int crew;             /* 0/1: the ground crew rearm, refuel and fix the jet while you watch (0: at once) */
     int enemy;            /* 0 Easy, 1 Normal, 2 Hard: how well the enemy fights */
     int voices;           /* 0/1: radio chatter voices under the radio messages */
+    int map;              /* MAP_*: where a new campaign, training and free flight happen */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
@@ -206,6 +207,8 @@ void game_make_board(const Airport *ap);
 int job_check(const Job *j, int type, char *why, int why_len);  /* 1 = this plane can do it */
 void game_save(void);
 int game_load(void);
+int game_save_map(void);       /* the saved war's map (MAP_*), or -1 with no save */
+void game_title_map(int map);  /* the main menu's Map row: choose the map and fly the title over it */
 void settings_save(void);
 /* safe saving (game.c): write to name.tmp with save_open, then save_close swaps it in for the old file;
  * load_open finds the file (or a whole .tmp left by a save cut short) */

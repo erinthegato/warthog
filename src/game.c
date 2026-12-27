@@ -192,7 +192,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1);
 #undef FIX
 }
 
@@ -221,6 +221,7 @@ typedef struct {
     unsigned unlocked;
     Job job;
     int64_t home_cell;
+    int map;              /* MAP_*: the war's land (added in v0.57; older saves are Talon Plains) */
 } SaveData;
 
 void game_save(void)
@@ -236,7 +237,7 @@ void game_save(void)
     memset(&d, 0, sizeof d);
     d.magic = SAVE_MAGIC; d.version = SAVE_VERSION; d.seed = G.seed; d.ac = G.ac;
     d.env_time = G.env.time; d.money = G.money; d.points = G.points; d.deliveries = G.deliveries;
-    d.unlocked = G.unlocked; d.job = G.job; d.home_cell = G.home_cell;
+    d.unlocked = G.unlocked; d.job = G.job; d.home_cell = G.home_cell; d.map = world_map();
     fwrite(&d, sizeof d, 1, f);
     if (!save_close(f, p)) { toast(RGB(255, 120, 100), "Could not save the game"); return; }
     campaign_save();
@@ -284,15 +285,20 @@ static int read_save(SaveData *d)
     memset(d, 0, sizeof *d);
     size_t n = fread(d, 1, sizeof *d, f);
     fclose(f);
-    if (n == sizeof *d && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) return save_ok(d);
+    if (d->magic != SAVE_MAGIC || d->version != SAVE_VERSION) return 0;
+    if (n == sizeof *d) return save_ok(d) && d->map >= 0 && d->map < WORLD_MAPS;
+    /* a save from before the second map: the same without the map at the end */
+    size_t no_map = (offsetof(SaveData, map) + 7) & ~(size_t)7;
+    if (n == no_map) { d->map = MAP_PLAINS; return save_ok(d); }
     /* a save from before v0.25, when the jet had no crossfeed, drop tank feed, bingo or cockpit
-     * light settings: the same, with a shorter Aircraft in the middle */
+     * light settings: the same, with a shorter Aircraft in the middle (and no map) */
     size_t old_ac = (AC_SAVE_OLD_END + 7) & ~(size_t)7;
-    size_t head = offsetof(SaveData, ac), tail = sizeof *d - offsetof(SaveData, env_time);
-    if (n == head + old_ac + tail && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) {
+    size_t head = offsetof(SaveData, ac), tail = no_map - offsetof(SaveData, env_time);
+    if (n == head + old_ac + tail) {
         unsigned char *b = (unsigned char *)d;
         memmove(b + offsetof(SaveData, env_time), b + head + old_ac, tail);
         memset(b + head + AC_SAVE_OLD_END, 0, sizeof(Aircraft) - AC_SAVE_OLD_END);
+        d->map = MAP_PLAINS;
         ac_systems_defaults(&d->ac);
         return save_ok(d);
     }
@@ -320,6 +326,7 @@ int game_load(void)
     if (!r) return 0;
     G.practice = PR_NONE;
     G.seed = d.seed;
+    world_set_map(d.map);
     world_set_seed(G.seed);
     G.ac = d.ac;
     env_init(&G.env, d.env_time);
@@ -418,6 +425,7 @@ void game_new(void)
 {
     G.practice = PR_NONE;
     G.seed = 0x5EED0000u ^ (uint32_t)(G.time_real * 1000.0f) ^ hash32((uint32_t)(G.time_real * 7919.0f));
+    world_set_map(G.set.map);
     world_set_seed(G.seed);
     Airport ap;
     world_start_airport(&ap);
@@ -450,11 +458,12 @@ void game_new(void)
 
 void game_practice(int kind)
 {
-    /* the campaign's world if there is one, so the bases are where you know them */
+    /* the campaign's world if it is on the chosen map, so the bases are where you know them */
     SaveData d;
-    uint32_t seed = read_save(&d) ? d.seed : 0x5EED2027u;
+    uint32_t seed = read_save(&d) && d.map == G.set.map ? d.seed : 0x5EED2027u;
     G.practice = kind;
     G.seed = seed;
+    world_set_map(G.set.map);
     world_set_seed(G.seed);
     Airport ap;
     world_start_airport(&ap);
@@ -1906,6 +1915,7 @@ static void cabin_update(const Input *in, float dt)
 
 static void title_demo_setup(void)
 {
+    world_set_map(G.set.map);   /* the title flies over the map that's chosen */
     world_set_seed(0xF1A9u);
     Airport ap;
     world_start_airport(&ap);
@@ -2186,6 +2196,19 @@ void game_init(void)
     G.mode = M_TITLE;
     G.title_cursor = 0;
     G.map_zoom = 1;
+    title_demo_setup();
+}
+
+int game_save_map(void)
+{
+    SaveData d;
+    return read_save(&d) ? d.map : -1;
+}
+
+void game_title_map(int map)
+{
+    G.set.map = (map % WORLD_MAPS + WORLD_MAPS) % WORLD_MAPS;
+    settings_save();
     title_demo_setup();
 }
 
