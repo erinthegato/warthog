@@ -120,6 +120,8 @@ void campaign_update(float dt);    /* every frame while flying */
 void campaign_hud(int cockpit);    /* the radio, the prompt and the marker on the HUD */
 void campaign_say(const char *who, const char *text);   /* a call on the radio box (the radio menu uses it) */
 const char *campaign_last_caller(void);   /* who on the mission spoke last, or NULL */
+int campaign_talking(void);   /* the newest radio message is being spoken now */
+int campaign_voice(const char *who, float *pitch);   /* the radio voice (SND_VOICE_*) and its pitch for a speaker */
 int campaign_say_again(void);             /* they repeat their last call; 0 if there is none */
 const char *campaign_prompt(void);        /* what to do next on this sortie, or NULL */
 int campaign_at_base(void);        /* parked at the campaign base (the briefing is open here) */

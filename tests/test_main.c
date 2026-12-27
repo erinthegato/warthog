@@ -985,6 +985,8 @@ static void campaign_test(const Airport *ap)
         run(0.2f);
         CHECK(CAMP.fr_lost == 1 && strstr(CAMP.radio[0].text, "Cease fire"), "hitting a friendly should bring a cease fire call (%d, %s)", CAMP.fr_lost, CAMP.radio[0].text);
         CHECK(audio_play_count(SND_RADIO_ON) > 0 && audio_loop_level(SND_RADIO) > 0.1f, "a radio call opens the squelch and hisses while it's spoken (%.2f)", audio_loop_level(SND_RADIO));
+        CHECK(audio_loop_level(SND_VOICE_URGENT) > 0.1f && audio_loop_level(SND_VOICE_CALM) < 0.01f && audio_loop_level(SND_VOICE_DEEP) < 0.01f,
+              "the JTAC's call should carry his quick radio voice (%.2f)", audio_loop_level(SND_VOICE_URGENT));
         listen("radio_call", 1.0f);
         n = weapons_targets(&t);
         for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 0) weapons_hit_target(i, 9999);
@@ -993,6 +995,24 @@ static void campaign_test(const Airport *ap)
     CHECK(CAMP.state == CS_DONE, "destroying every enemy should finish the CAS (state %d)", CAMP.state);
     snap("86_cleared_rtb");
     CHECK(audio_play_count(SND_RADIO_OFF) > 0, "the squelch should close after a radio call");
+    /* each speaker has a radio voice of their own, and Settings > Radio voices turns them off */
+    {
+        float p1, p2;
+        CHECK(campaign_voice("Magic (AWACS)", &p1) == SND_VOICE_DEEP && campaign_voice("Fort Talon Tower", &p2) == SND_VOICE_CALM
+              && campaign_voice("Hammer (JTAC)", &p2) == SND_VOICE_URGENT, "Magic, the tower and the JTAC should each have their own voice");
+        int v1 = campaign_voice("Viper 3", &p1), v2 = campaign_voice("Viper 3", &p2);
+        CHECK(v1 == v2 && p1 == p2 && p1 >= 0.9f && p1 <= 1.16f, "anyone else should sound the same every time (%d %.2f)", v1, p1);
+        G.set.voices = 0;
+        campaign_say("Magic (AWACS)", "Warthog 1, Magic, picture clean.");
+        run(0.4f);
+        CHECK(audio_loop_level(SND_RADIO) > 0.1f && audio_loop_level(SND_VOICE_DEEP) < 0.01f, "with Radio voices off only the hiss plays (%.2f)", audio_loop_level(SND_VOICE_DEEP));
+        G.set.voices = 1;
+        run(0.1f);
+        CHECK(audio_loop_level(SND_VOICE_DEEP) > 0.1f, "Magic should speak in his low voice (%.2f)", audio_loop_level(SND_VOICE_DEEP));
+        listen("radio_voice_magic", 1.5f);
+        run(5.0f);
+        CHECK(audio_loop_level(SND_VOICE_DEEP) < 0.01f, "the voice should stop when the message has been spoken");
+    }
 
     /* the map shows the front line */
     G.back_mode = M_FLY; G.mode = M_MAP; G.map_cx = CAMP.m.x; G.map_cz = CAMP.m.z; G.map_zoom = 1; run(0.2f); map_fill(); snap("87_map_front");
@@ -4152,10 +4172,13 @@ int main(int argc, char **argv)
         press(BTN_LEFT); press(BTN_LEFT);
         CHECK(G.set.enemy == 0 && game_enemy(1, 2, 3) == 1, "two steps left should make the enemies Easy (%d)", G.set.enemy);
         press(BTN_RIGHT);
+        G.cursor2 = 10; press(BTN_RIGHT);
+        CHECK(G.set.voices == 0, "the row after the volumes should turn the radio voices off (%d)", G.set.voices);
+        press(BTN_LEFT);
         CHECK(memcmp(&G.set, &before, sizeof before) == 0, "the settings should be as they were after going there and back");
     }
     /* Settings > Gameplay > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
-    G.cursor2 = 10; press(BTN_CROSS);
+    G.cursor2 = 11; press(BTN_CROSS);
     press(BTN_RIGHT);
     CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
     {

@@ -80,6 +80,37 @@ static void radio(const char *who, const char *fmt, ...)
 
 void campaign_say(const char *who, const char *text) { radio_line(who, text, 0); }
 
+/* a message takes about a second for every 16 letters to say, after the squelch opens */
+int campaign_talking(void)
+{
+    float age = 14.0f - C.radio[0].t;
+    float len = fminf(5.0f, fmaxf(1.2f, (float)strlen(C.radio[0].text) / 16.0f));
+    return C.radio[0].t > 0 && age >= 0.12f && age < len;
+}
+
+/* each speaker always has the same radio voice: the tower is steady, the JTAC and the helicopters
+ * are quick with the battle behind them, Magic is low and smooth. Anyone else gets one picked from
+ * their name, so they sound the same every time too. */
+int campaign_voice(const char *who, float *pitch)
+{
+    static const struct { const char *name; int voice; float pitch; } V[] = {
+        {"Warthog 1", SND_VOICE_DEEP, 1.12f}, {"Magic", SND_VOICE_DEEP, 1.0f},
+        {"Hammer", SND_VOICE_URGENT, 1.0f}, {"Lift", SND_VOICE_URGENT, 0.9f},
+        {"Jolly", SND_VOICE_URGENT, 0.95f}, {"Saber", SND_VOICE_URGENT, 1.1f},
+        {"Warthog 2", SND_VOICE_CALM, 1.15f}, {"Hawg", SND_VOICE_CALM, 1.08f},
+        {"Shell", SND_VOICE_CALM, 0.88f}, {"Anvil", SND_VOICE_CALM, 0.94f},
+    };
+    if (!who) who = "";
+    for (unsigned i = 0; i < sizeof V / sizeof V[0]; i++)
+        if (strncmp(who, V[i].name, strlen(V[i].name)) == 0) { *pitch = V[i].pitch; return V[i].voice; }
+    size_t n = strlen(who);
+    if (n >= 5 && strcmp(who + n - 5, "Tower") == 0) { *pitch = 1.0f; return SND_VOICE_CALM; }
+    unsigned h = 2166136261u;
+    for (const char *c = who; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    *pitch = 0.9f + (float)(h % 26) / 100.0f;
+    return SND_VOICE_CALM + (int)((h >> 8) % 3);
+}
+
 const char *campaign_last_caller(void) { return C.state != CS_NONE && last_call.text[0] ? last_call.who : NULL; }
 
 int campaign_say_again(void)
@@ -1565,6 +1596,15 @@ void campaign_hud(int cockpit)
         char hd[40];
         snprintf(hd, sizeof hd, "RADIO  %s", C.radio[i].who);
         gfx_text(x + 10, ly, 11, RGBA(120, 210, 255, al), hd);
+        if (k == 0 && i == 0 && campaign_talking()) {
+            /* a little level meter beside the name while they're talking */
+            float bx = x + 18 + gfx_text_width(11, hd), t = G.time_real;
+            for (int b = 0; b < 4; b++) {
+                float lv = 0.35f + 0.65f * fabsf(sinf(t * (9.0f + b * 3.7f) + b * 1.3f));
+                float bh = 2 + 8 * lv;
+                gfx_rect(bx + b * 4, ly + 11 - bh, 3, bh, RGBA(120, 210, 255, 230));
+            }
+        }
         wrap_text(x + 10, ly + head, ts, w - 20, RGBA(235, 242, 250, al), C.radio[i].text, 3, 1);
         ly += head + nl[k] * (ts + 3) + 5;
     }

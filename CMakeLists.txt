@@ -144,6 +144,9 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/tone.ogg snd/tone.ogg
   FILE snd/rotor.ogg snd/rotor.ogg
   FILE snd/pump.ogg snd/pump.ogg
+  FILE snd/voice_calm.ogg snd/voice_calm.ogg
+  FILE snd/voice_urgent.ogg snd/voice_urgent.ogg
+  FILE snd/voice_deep.ogg snd/voice_deep.ogg
   FILE snd/eject.ogg snd/eject.ogg
   FILE snd/chute.ogg snd/chute.ogg
 )

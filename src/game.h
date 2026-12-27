@@ -41,6 +41,7 @@ typedef struct {
     unsigned char btn_job[8];
     int crew;             /* 0/1: the ground crew rearm, refuel and fix the jet while you watch (0: at once) */
     int enemy;            /* 0 Easy, 1 Normal, 2 Hard: how well the enemy fights */
+    int voices;           /* 0/1: radio chatter voices under the radio messages */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
