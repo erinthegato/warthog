@@ -71,6 +71,7 @@ static void settings_default(Settings *s)
     s->assist = 0;
     s->crew = 1;
     s->enemy = 1;
+    s->voices = 1;
     s->gpu = 1;
     for (int j = 0; j < NUM_JOBS; j++) s->btn_job[j] = JOB_DEFAULT[j];
 }
@@ -191,7 +192,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1);
 #undef FIX
 }
 
@@ -2041,10 +2042,14 @@ static void sounds_update(float dt)
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
         {
-            float age = 14.0f - CAMP.radio[0].t;
-            float talk_len = fminf(5.0f, fmaxf(1.2f, (float)strlen(CAMP.radio[0].text) / 16.0f));
-            int talk = world && m != M_CRASH && CAMP.radio[0].t > 0 && age >= 0.12f && age < talk_len;
-            if (talk) { want[SND_RADIO] = 0.25f; pitch[SND_RADIO] = 1.0f; }
+            int talk = world && m != M_CRASH && campaign_talking();
+            if (talk) {
+                want[SND_RADIO] = 0.25f; pitch[SND_RADIO] = 1.0f;
+                /* the speaker's voice under the words: made-up radio chatter, not real speech */
+                float vp;
+                int v = campaign_voice(CAMP.radio[0].who, &vp);
+                if (G.set.voices) { want[v] = 0.7f; pitch[v] = vp; }
+            }
             if (prev_talk && !talk && world) audio_play(SND_RADIO_OFF, 0.5f, 1.0f);
             prev_talk = talk;
         }

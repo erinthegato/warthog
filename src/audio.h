@@ -26,6 +26,9 @@ enum {
     SND_GROWL,          /* the AIM-9 seeker searching */
     SND_TONE,           /* the AIM-9 seeker locked on */
     SND_PUMP,           /* the fuel truck's pump while fuel flows */
+    SND_VOICE_CALM,     /* radio chatter under a message: a steady voice (made-up syllables, not words) */
+    SND_VOICE_URGENT,   /* a quick voice with battle noise behind it */
+    SND_VOICE_DEEP,     /* a low, smooth voice */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
