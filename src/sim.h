@@ -60,7 +60,7 @@ typedef struct {
     float canopy;            /* animation 0 shut .. 1 open */
     int assist;              /* 1 = easy flying: the plane won't let you stall */
     int lights;              /* LT_* */
-    int crashed;
+    int crashed;             /* 0, or CRASH_DEAD, CRASH_SLIDE or CRASH_LANDED */
     char crash_reason[48];
     /* autopilot */
     int ap_on;
@@ -96,6 +96,11 @@ typedef struct {
     int cockpit_lt;          /* the instrument and flood lights, 0 off .. 3 bright */
 } Aircraft;
 #define AC_SAVE_OLD_END offsetof(Aircraft, xfeed)
+
+/* what a->crashed holds once something has gone wrong */
+#define CRASH_DEAD 1     /* wrecked: the jet is gone */
+#define CRASH_SLIDE 2    /* a belly landing: sliding along on its belly, sparks flying */
+#define CRASH_LANDED 3   /* the belly landing is over: the jet won't fly again, but you can climb out */
 
 /* park the plane on the ground at x, z facing heading hdg, engines running */
 void ac_init(Aircraft *a, int type, double x, double z, float hdg);

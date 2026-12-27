@@ -33,13 +33,14 @@
 
 static const char *NAMES[SND_COUNT] = {
     "engine", "engine_ext", "apu", "wind", "rain", "cabin", "airfield", "stall", "gun", "car",
-    "rush", "gear_air", "hydraulic", "radio",
+    "rush", "gear_air", "hydraulic", "radio", "scrape", "rotor",
     "thunder", "gear", "touchdown", "crash", "footstep",
     "click_toggle", "click_button", "click_knob",
     "flaps", "canopy", "eng_start", "eng_stop", "ap_off",
     "caution", "v_stall", "v_pull_up", "v_low_fuel", "v_engine_out",
     "gun_hit", "rocket", "missile", "release", "explosion",
     "speed_brake", "gear_lock", "radio_on", "radio_off",
+    "eject", "chute",
 };
 
 typedef struct {

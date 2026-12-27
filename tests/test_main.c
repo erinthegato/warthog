@@ -19,6 +19,7 @@
 #include "../src/r3d_gpu.h"
 #endif
 #include "../src/weapons.h"
+#include "../src/eject.h"
 #include "../src/tgp.h"
 #include "../src/campaign.h"
 #include "../src/scene.h"
@@ -122,6 +123,7 @@ static float listen(const char *name, float secs)
 }
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static float wrap_angle_t(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
 static float wrapf(float a) { while (a > M_PI) a -= 2 * M_PI; while (a < -M_PI) a += 2 * M_PI; return a; }
 
 /* the robot pilot: holds a pitch angle and keeps the wings on a wanted bank (stick, like a player) */
@@ -1616,6 +1618,142 @@ static void threat_test(const Airport *ap)
     CHECK(a->eng_state[0] == SYS_RUN || a->eng_state[0] == SYS_OFF, "engines in a sane state");
 }
 
+/* ---- v0.33: belly landings with the gear up, and the ejection seat ---- */
+static void leave_debrief(void)
+{
+    for (int i = 0; i < 6 && G.mode != M_FLY; i++) { press(BTN_CROSS); run(0.3f); }
+}
+
+static void eject_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    /* gear up, gently onto the runway: it slides to a stop on its belly and you walk away */
+    {
+        double x, z;
+        airport_point(ap, -ap->len / 2 + 300, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap->hdg);
+        a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 1;
+        a->y = world_height(x, z) + PLANES[PLANE_A10].fus_h * 0.5f + 0.3f;
+        rot_from_hpb(a->rot, ap->hdg, 0.04f, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 62;
+        a->vel[1] = -0.8f;
+        a->throttle = 0.25f;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        G.mode = M_FLY;
+    }
+    int saw_slide = 0, snapped = 0;
+    for (int i = 0; i < 60 * 40 && G.mode == M_FLY; i++) {
+        frame();
+        if (a->crashed == CRASH_SLIDE) {
+            saw_slide = 1;
+            if (!snapped && ac_speed(a) < 45) {
+                snapped = 1;
+                snap("96_belly_slide_cockpit");
+                G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+                run(0.6f);
+                snap("97_belly_slide_outside");
+                listen("scrape", 1);
+            }
+        }
+        if (a->crashed && a->crashed != CRASH_SLIDE) break;
+    }
+    run(0.5f);
+    CHECK(saw_slide, "touching down with the gear up should start a belly slide (crashed %d: %s)", a->crashed, a->crash_reason);
+    CHECK(a->crashed == CRASH_LANDED, "a gentle belly landing should end with the jet stopped and you fine (crashed %d: %s)", a->crashed, a->crash_reason);
+    CHECK(G.mode == M_CRASH, "after the slide the crash landing screen shows (mode %d)", G.mode);
+    snap("98_crash_landing_screen");
+    press(BTN_SQUARE); run(0.5f);
+    CHECK(G.mode == M_WALK, "Square on the crash landing screen should let you climb out (mode %d)", G.mode);
+    run(1.0f);
+    G.look_yaw = 0; G.walk_yaw = wrap_angle_t(world_bearing(G.walk_x, G.walk_z, a->x, a->z)); run(0.2f);
+    snap("99_belly_wreck_walk");
+    game_recover(); run(0.5f);
+    leave_debrief();
+    CHECK(G.mode == M_FLY && !a->crashed, "a new jet at the base after the crash landing (mode %d)", G.mode);
+
+    /* a hard one: gear up, far too fast */
+    {
+        double x, z;
+        airport_point(ap, -ap->len / 2 + 300, 0, &x, &z);
+        ac_init(a, PLANE_A10, x, z, ap->hdg);
+        a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0;
+        a->y = world_height(x, z) + PLANES[PLANE_A10].fus_h * 0.5f - 0.05f;
+        rot_from_hpb(a->rot, ap->hdg, 0, 0);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 150;
+        a->vel[1] = -1.0f;
+    }
+    for (int i = 0; i < 60 * 10 && !a->crashed; i++) frame();
+    CHECK(a->crashed == CRASH_DEAD, "a belly landing far too fast should be a crash (crashed %d)", a->crashed);
+    run(0.5f);
+    press(BTN_CROSS); run(0.5f);
+    leave_debrief();
+
+    /* eject: pull the handle twice; the seat fires, the chute opens, you come down and the helicopter picks you up */
+    {
+        double x, z;
+        airport_point(ap, -9000, 2500, &x, &z);
+        fly_at(x, z, 450, ap->x, ap->z, 140);
+        a->ap_on = 0;
+        G.mode = M_FLY; G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        run(0.3f);
+    }
+    CHECK(!game_eject_button(), "no EJECT button while the jet is fine");
+    a->eng_state[0] = a->eng_state[1] = SYS_OFF; a->engine_on = 0;   /* both engines out */
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    run(0.4f);
+    CHECK(game_eject_button(), "both engines out shows the EJECT button");
+    snap("99b_eject_button");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.2f);
+    G.look_yaw = 0; G.look_pitch = -0.95f; run(0.05f);
+    snap("99c_eject_handle");
+    G.look_pitch = 0;
+    game_action(ACT_EJECT, 0); run(0.2f);
+    CHECK(G.mode == M_FLY && !eject_active(), "one pull only arms the handle (mode %d)", G.mode);
+    tap(640 + 38, 60 + 19);
+    CHECK(G.mode == M_EJECT && eject_in_air(), "the second pull (a tap on EJECT) fires the seat (mode %d)", G.mode);
+    double y0 = 0, px, py, pz;
+    eject_pos(&px, &y0, &pz);
+    run(0.45f);
+    snap("100_eject_seat");
+    listen("eject", 1);
+    eject_pos(&px, &py, &pz);
+    CHECK(py > y0 + 5, "the seat should shoot you up out of the jet (%.1f m)", py - y0);
+    run(3.0f);
+    snap("101_eject_chute");
+    in.lx = 1; run(1.5f); in.lx = 0;
+    G.orbit_pitch = -0.3f; run(0.5f);
+    snap("102_eject_chute_below");
+    int jet_lost = 0;
+    for (int i = 0; i < 60 * 200 && G.mode == M_EJECT; i++) { frame(); if (a->crashed) jet_lost = 1; }
+    CHECK(G.mode == M_WALK && eject_down(), "under the chute you should come down safe and walk (mode %d, crashed %d: %s)", G.mode, a->crashed, a->crash_reason);
+    double hx, hy, hz;
+    int hs = eject_helo(&hx, &hy, &hz);
+    CHECK(hs == 1, "the rescue helicopter should be on its way (%d)", hs);
+    for (int i = 0; i < 60 * 120 && !a->crashed; i++) frame();
+    CHECK(jet_lost || a->crashed, "the jet flies on alone and crashes (crashed %d)", a->crashed);
+    CHECK(a->crashed == CRASH_DEAD, "the jet is lost (crashed %d: %s)", a->crashed, a->crash_reason);
+    for (int i = 0; i < 60 * 150 && eject_helo(&hx, &hy, &hz) != 2; i++) frame();
+    CHECK(eject_helo(&hx, &hy, &hz) == 2, "the helicopter should land by you");
+    G.walk_yaw = wrap_angle_t(world_bearing(G.walk_x, G.walk_z, hx, hz)); G.look_pitch = 0.05f;
+    run(0.3f);
+    snap("103_rescue_helo");
+    listen("rotor", 1);
+    {
+        /* walk over to it */
+        for (int i = 0; i < 60 * 30 && G.walk_target != WT_HELO; i++) {
+            G.walk_yaw = wrap_angle_t(world_bearing(G.walk_x, G.walk_z, hx, hz));
+            in.ly = -1; frame();
+        }
+        in.ly = 0; run(0.1f);
+    }
+    CHECK(G.walk_target == WT_HELO, "walking to the helicopter should offer to climb aboard (target %d '%s')", G.walk_target, G.walk_prompt);
+    press(BTN_CROSS); run(0.5f);
+    leave_debrief();
+    CHECK(G.mode == M_FLY && !a->crashed && !eject_active(), "climbing aboard flies you home to a new jet (mode %d)", G.mode);
+    CHECK(a->eng_state[0] == SYS_RUN, "the new jet is running");
+}
+
 /* ---- damaged or half-written save files must never crash the game (bug sweep, v0.31) ---- */
 static long file_get(const char *name, unsigned char *buf, long max)
 {
@@ -1775,6 +1913,14 @@ int main(int argc, char **argv)
     G.time_real = 1.25f;
     game_new();
     run(1);
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
+        /* a quick run of just the ejection and crash landing checks */
+        Airport sap;
+        world_start_airport(&sap);
+        eject_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     snap("02_cockpit_cold");
     log_ac("start");
     CHECK(G.mode == M_FLY && a->on_ground, "should start parked in the jet");
@@ -2108,6 +2254,7 @@ int main(int argc, char **argv)
     csar_test(&ap);
     spotter_test(&ap);
     flight_model_test(&ap);
+    eject_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

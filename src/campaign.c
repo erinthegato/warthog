@@ -924,7 +924,7 @@ void campaign_update(float dt)
     }
     const char *wm = weapons_wing_msg();
     if (wm) radio("Warthog 2", "%s", wm);
-    if (a->crashed && C.state != CS_FAILED) {
+    if (a->crashed && a->crashed != CRASH_SLIDE && C.state != CS_FAILED) {
         C.crashed = 1;
         C.state = CS_FAILED;
         snprintf(C.why, sizeof C.why, "%s", a->crash_reason[0] ? a->crash_reason : "The jet was lost");

@@ -2152,6 +2152,44 @@ static void batch_streak(Batch *b, double ax, double ay, double az, double bx, d
     batch_quad(b, c0, c1, c2, c3, r, g, bl);
 }
 
+/* effects for the rest of the game (the belly landing's sparks, a crashed jet burning) */
+void weapons_fx(int kind, double x, double y, double z, float size)
+{
+    switch (kind) {
+    case FX_SPARK: part_add(PK_SPARK, x, y, z, size, size * 0.5f, 0.15f + frand() * 0.15f, 1 + frand() * 2); break;
+    case FX_DUST: part_add(PK_DUST, x, y, z, size, size * 1.5f, 1.5f + frand(), 1 + frand()); break;
+    case FX_FIRE: part_add(PK_FIRE, x + srand1() * size * 0.3f, y, z + srand1() * size * 0.3f, size, size * 0.8f, 0.7f + frand() * 0.5f, 3 + frand() * 3); break;
+    case FX_SMOKE: part_add(PK_SMOKE, x + srand1() * size * 0.3f, y, z + srand1() * size * 0.3f, size, size * 1.2f, 5 + frand() * 3, 4 + frand() * 3); break;
+    case FX_BLAST:
+        part_add(PK_FLASH, x, y + size * 0.3f, z, size, size * 2, 0.35f, 0);
+        for (int k = 0; k < 9; k++) {
+            part_add(PK_FIRE, x + srand1() * size * 0.4f, y + frand() * size * 0.4f, z + srand1() * size * 0.4f, size * 0.4f, size * 0.7f, 0.8f + frand() * 0.6f, 4 + frand() * 6);
+            part_add(PK_SMOKE, x + srand1() * size * 0.3f, y + size * 0.3f, z + srand1() * size * 0.3f, size * 0.5f, size * 0.5f, 5 + frand() * 3, 5 + frand() * 3);
+        }
+        play_at(SND_EXPLODE, x, y, z, 1.0f, 12000);
+        break;
+    }
+}
+
+void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, float bank, float rotor)
+{
+    if (!meshes_built) build_meshes();
+    Xform body, part;
+    body.x = x; body.y = y; body.z = z;
+    rot_from_hpb(body.rot, hdg, pitch, bank);
+    mesh_draw(&m_helo, &body);
+    if (fmodf(G.time_real, 1.2f) < 0.15f) {
+        double bx = body.x + body.rot[3] * 2.0f * HELO_SCALE - body.rot[6] * 4.4f * HELO_SCALE;
+        double by = body.y + body.rot[4] * 2.0f * HELO_SCALE - body.rot[7] * 4.4f * HELO_SCALE;
+        double bz = body.z + body.rot[5] * 2.0f * HELO_SCALE - body.rot[8] * 4.4f * HELO_SCALE;
+        model_glow(bx, by, bz, 0.9f, 255, 40, 30);
+    }
+    xf_local(&part, &body, 0, 2.97f * HELO_SCALE, 0.3f * HELO_SCALE, 1, rotor);
+    mesh_draw(&m_hrotor, &part);
+    xf_local(&part, &body, 0.14f * HELO_SCALE, 2.45f * HELO_SCALE, -6.1f * HELO_SCALE, 0, rotor * 3);
+    mesh_draw(&m_trotor, &part);
+}
+
 void weapons_draw(void)
 {
     if (!meshes_built) build_meshes();

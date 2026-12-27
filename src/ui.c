@@ -4,6 +4,7 @@
 #include <string.h>
 #include "game.h"
 #include "weapons.h"
+#include "eject.h"
 #include "campaign.h"
 #include "a10_data.h"
 #include "audio.h"
@@ -83,17 +84,18 @@ static void fmt_bearing(char *buf, int n, double x0, double z0, double x1, doubl
 
 /* the buttons along the top right */
 typedef struct { float x, y, w, h; const char *label; } Button;
-#define NUM_HUD_BTN 8
+#define NUM_HUD_BTN 9
 static const Button HUD_BTN[NUM_HUD_BTN] = {
     {566, 8, 52, 38, "CAM"}, {621, 8, 52, 38, "TIME"}, {676, 8, 52, 38, "WALK"}, {731, 8, 52, 38, "MAP"}, {786, 8, 52, 38, "MENU"},
     {841, 8, 52, 38, "NVG"}, {896, 8, 54, 38, "ARM"},
     {486, 8, 76, 38, "ATTACK"},   /* your wingman: only while one flies with you */
+    {640, 60, 76, 38, "EJECT"},   /* only when the jet is hurt or an engine is out (tap twice) */
 };
 
 int ui_hud_touch(float x, float y)
 {
     for (int i = 0; i < NUM_HUD_BTN; i++)
-        if ((i != HB_WING - 1 || weapons_wing_up()) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
+        if ((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
     return 0;
 }
 
@@ -102,6 +104,14 @@ static void draw_buttons(const int *on, const char *walk_label)
     for (int i = 0; i < NUM_HUD_BTN; i++) {
         const Button *b = &HUD_BTN[i];
         const char *label = i == 2 && walk_label ? walk_label : b->label;
+        if (i == HB_EJECT - 1) {
+            if (!on[i]) continue;
+            int pulse = fmodf(G.time_real, 1.0f) < 0.5f;
+            gfx_rect(b->x, b->y, b->w, b->h, pulse ? RGBA(200, 150, 10, 220) : RGBA(60, 40, 0, 200));
+            gfx_frame(b->x, b->y, b->w, b->h, 2, RGBA(20, 20, 20, 255));
+            gfx_text_c(b->x + b->w / 2, b->y + 11, 15, pulse ? RGB(20, 20, 20) : RGB(255, 210, 60), b->label);
+            continue;
+        }
         if (i == HB_WING - 1) {
             if (!on[i]) continue;
             if (weapons_wing_state() == WG_ATTACK) label = "REJOIN";
@@ -453,7 +463,7 @@ static void hud_fly(void)
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
         gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
     else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
-    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up()};
+    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up(), game_eject_button()};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
@@ -476,8 +486,8 @@ static void hud_walk(void)
     prompt_box(G.walk_prompt);
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
     int t = G.walk_target;
-    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ, 1, 1, 1, 0};
-    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : "PLANE");
+    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO, 1, 1, 1, 0};
+    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : t == WT_HELO ? "BOARD" : "PLANE");
 }
 
 /* driving the base car: the speed, the gear, what the buttons do */
@@ -552,12 +562,14 @@ void ui_hud(void)
     case M_DRIVE: hud_drive(); break;
     case M_BOARD: hud_board(); break;
     case M_CABIN: hud_cabin(); break;
+    case M_EJECT: eject_hud(); break;
     default: break;
     }
+    if (G.mode == M_WALK) eject_hud();
     /* in the cockpit the messages go under the box with the touched control's name (or the camera's) */
     if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0) draw_toasts(SCREEN_H - 40, -32);
     else if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
-    else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN || G.mode == M_DRIVE) draw_toasts(SCREEN_H - 134, -32);
+    else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN || G.mode == M_DRIVE || G.mode == M_EJECT) draw_toasts(SCREEN_H - 134, -32);
 }
 
 /* ------------------------------------------------------------------ menus */
@@ -659,7 +671,7 @@ choose:
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET };
 
 static int pause_items(Item *it)
 {
@@ -676,11 +688,14 @@ static int pause_items(Item *it)
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && G.ac.type == PLANE_A10) ADD(P_LOADOUT, "Load weapons", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
-    if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) ADD(P_WALK, "Back to the cockpit", 1);
+    if ((G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) && !G.ac.crashed && !eject_active()) ADD(P_WALK, "Back to the cockpit", 1);
+    if (eject_down()) ADD(P_PICKUP, "Get picked up now", 1);
+    else if ((G.back_mode == M_WALK || G.back_mode == M_DRIVE) && G.ac.crashed && !eject_active()) ADD(P_NEWJET, "New jet at the base", 1);
+    if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active()) ADD(P_EJECT, "Eject!", 1);
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
-    ADD(P_SAVE, "Save game", !G.ac.crashed);
+    ADD(P_SAVE, "Save game", !G.ac.crashed && !eject_active());
     ADD(P_TITLE, "Save and quit to title", 1);
     #undef ADD
     return n;
@@ -726,6 +741,9 @@ static void pause_input(const Input *in)
     case P_HELP: help_from = M_PAUSE; G.mode = M_HELP; break;
     case P_SAVE: game_save(); toast(C_GOOD, "Game saved"); G.mode = G.back_mode; break;
     case P_TITLE: game_enter_title(); break;
+    case P_EJECT: G.mode = G.back_mode; eject_start(); break;
+    case P_PICKUP: eject_board(); break;
+    case P_NEWJET: game_recover(); break;
     }
 }
 
@@ -1284,6 +1302,8 @@ static void help_draw(void)
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
+        "In trouble: pull the yellow seat handle twice, tap EJECT twice, or pick Eject! in the pause menu.",
+        "Under the chute the left stick steers. A helicopter comes for you. Gear up on landing: a belly slide.",
         "WALKING  (tap WALK when stopped)",
         "Left stick: walk  R: run  Circle: jump  X: use.  Car by the jet drives to the main base: R go, L brake, X out",
         "CREDITS",
@@ -1294,7 +1314,8 @@ static void help_draw(void)
         int head = !strchr(lines[i], ':') && lines[i][0] && lines[i][1] && lines[i][0] >= 'A' && lines[i][0] <= 'Z' && lines[i][1] >= 'A' && lines[i][1] <= 'Z';
         float size = head ? 18 : 15, w = gfx_text_width(size, lines[i]), room = SCREEN_W - 48 - 50;
         if (w > room) size *= room / w; /* shrink a long line so it fits */
-        gfx_text(48, 52 + i * 19.8f, size * 0.92f, head ? C_ACC : C_TEXT, lines[i]);
+        float step = fminf(19.8f, (SCREEN_H - 66.0f) / (sizeof lines / sizeof lines[0]));
+        gfx_text(48, 50 + i * step, size * 0.92f * fminf(1.0f, step / 19.8f + 0.04f), head ? C_ACC : C_TEXT, lines[i]);
     }
     gfx_text_r(SCREEN_W - 48, 24, 15, C_DIM, "O: back");
 }
@@ -1619,6 +1640,14 @@ static void loadout_input(const Input *in)
 
 static void crash_draw(void)
 {
+    if (G.ac.crashed == CRASH_LANDED) {
+        menu_box(SCREEN_W / 2 - 280, 150, 560, 230, "Crash landing");
+        gfx_text_c(SCREEN_W / 2, 206, 22, C_WARN, G.ac.crash_reason);
+        gfx_text_c(SCREEN_W / 2, 248, 17, C_TEXT, "The jet won't fly again, but you're fine.");
+        gfx_text_c(SCREEN_W / 2, 276, 16, C_DIM, "A new jet is waiting at the base, engines running.");
+        gfx_text_c(SCREEN_W / 2, 330, 18, C_ACC, "X: new jet at the base     Square: climb out");
+        return;
+    }
     menu_box(SCREEN_W / 2 - 280, 150, 560, 220, "Crashed!");
     gfx_text_c(SCREEN_W / 2, 210, 22, C_BAD, G.ac.crash_reason);
     char buf[128];
@@ -1662,7 +1691,7 @@ void ui_draw_mode(void)
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
        until you are back. Other menus show them near the bottom so they don't cover the title or the list */
     if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP) return;
-    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD && G.mode != M_DRIVE) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
+    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD && G.mode != M_DRIVE && G.mode != M_EJECT) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
 }
 
 void ui_input(const Input *in)
@@ -1676,7 +1705,10 @@ void ui_input(const Input *in)
     case M_MAP: map_input(in); break;
     case M_SETTINGS: settings_input(in); break;
     case M_HELP: if (in->pressed & (BTN_CIRCLE | BTN_CROSS | BTN_START) || in->tapped) G.mode = help_from; break;
-    case M_CRASH: if (in->pressed & BTN_CROSS || in->tapped) game_recover(); break;
+    case M_CRASH:
+        if ((in->pressed & BTN_SQUARE) && G.ac.crashed == CRASH_LANDED) game_start_walk();
+        else if (in->pressed & BTN_CROSS || in->tapped) game_recover();
+        break;
     case M_LOADOUT: loadout_input(in); break;
     case M_BRIEF: brief_input(in); break;
     case M_DEBRIEF: debrief_input(in); break;

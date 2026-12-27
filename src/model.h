@@ -49,6 +49,8 @@ void model_draw_person(double x, double y, double z, float heading, float walk, 
 /* a glowing dot at a world place (lights), size in metres */
 void model_glow(double x, double y, double z, float size, int r, int g, int b);
 
+/* 1 = the canopy has been blown off (an ejection): it isn't drawn on the jet */
+void model_set_canopy_gone(int gone);
 /* how far the GAU-8's barrels have turned (radians) */
 void model_set_gun_spin(float a);
 

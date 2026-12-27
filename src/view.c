@@ -4,6 +4,7 @@
 #include <string.h>
 #include "game.h"
 #include "weapons.h"
+#include "eject.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -357,9 +358,9 @@ static void cinema_pick(void)
 static int picture_mode(void)
 {
     int m = G.mode;
-    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD || m == M_DRIVE) return m;
+    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD || m == M_DRIVE || m == M_EJECT) return m;
     int b = G.back_mode;
-    if (b == M_WALK || b == M_CABIN || b == M_DRIVE) return b;
+    if (b == M_WALK || b == M_CABIN || b == M_DRIVE || b == M_EJECT) return b;
     return M_FLY;
 }
 
@@ -411,6 +412,24 @@ void view_update(const Input *in, float dt)
         return;
     }
 
+    if (m == M_EJECT) {
+        /* swing round the pilot with the right stick; the camera hangs back as you go up */
+        if (live) {
+            G.orbit_yaw += (fabsf(in->rx) > 0.12f ? in->rx : 0) * 1.8f * dt;
+            G.orbit_pitch = fmaxf(-0.6f, fminf(1.2f, G.orbit_pitch - (fabsf(in->ry) > 0.12f ? in->ry : 0) * 1.2f * dt));
+        }
+        double px, py, pz;
+        eject_pos(&px, &py, &pz);
+        py += 3.0;
+        float dist = eject_cam_dist();
+        float h = G.orbit_yaw, p = G.orbit_pitch;
+        double cx = px + sinf(h) * cosf(p) * dist, cz = pz + cosf(h) * cosf(p) * dist, cy = py + sinf(p) * dist;
+        keep_above_ground(&cx, &cy, &cz);
+        float up[3] = {0, 1, 0};
+        cam_look_at(cx, cy, cz, px, py, pz, up, 1.0f);
+        g_fov = G.view.fov_y;
+        return;
+    }
     if (m == M_CRASH) {
         if (G.orbit_dist <= 0) G.orbit_dist = plane_size(a) * 2 + 20;
         G.orbit_yaw += dt * 0.2f;
@@ -482,7 +501,7 @@ void view_update(const Input *in, float dt)
 
 int view_in_cockpit(void)
 {
-    return G.mode == M_FLY && G.cam != CAM_CINEMA && G.cam_shown == CAM_COCKPIT && !G.ac.crashed;
+    return G.mode == M_FLY && G.cam != CAM_CINEMA && G.cam_shown == CAM_COCKPIT && (!G.ac.crashed || G.ac.crashed == CRASH_SLIDE);
 }
 
 void view_cockpit_input(const Input *in, float dt)
@@ -530,6 +549,7 @@ void view_draw(void)
     r3d_set_camera(c);
     scene_draw(&G.env, &so, G.time_real);
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
+    if (m != M_TITLE) eject_draw();     /* the seat, the chute and the rescue helicopter */
     if (m != M_TITLE && G.car_placed && world_dist(c->x, c->z, G.car_x, G.car_z) < 2500) {
         CarPose cp = {G.car_x, G.car_y, G.car_z, G.car_yaw, G.car_pitch, G.car_roll, G.car_steer,
                       m == M_DRIVE && G.car_cam == 0, m == M_DRIVE && G.car_lights};
@@ -545,7 +565,7 @@ void view_draw(void)
         r3d_clear_depth();
         int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
         model_draw_cabin(a, &xf, pax, G.cab_z);
-    } else if ((m == M_FLY && G.cam_shown == CAM_COCKPIT && !a->crashed) || (m == M_BOARD && G.board_phase >= B_STRAP) ||
+    } else if ((m == M_FLY && G.cam_shown == CAM_COCKPIT && (!a->crashed || a->crashed == CRASH_SLIDE)) || (m == M_BOARD && G.board_phase >= B_STRAP) ||
                (m == M_BOARD && G.board_phase == B_STEPIN && G.board_t > BOARD_PIT_FROM)) {
         /* stepping over the sill you look down into the cockpit from above: the whole jet first,
          * then the cockpit's inside over it, then your own arms and legs */

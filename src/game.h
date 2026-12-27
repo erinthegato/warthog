@@ -72,11 +72,12 @@ enum {
     M_LOADOUT,            /* choosing what hangs on the hardpoints */
     M_BRIEF,              /* the campaign briefing: pick a mission */
     M_DEBRIEF,            /* the campaign debrief after landing */
-    M_DRIVE               /* driving the base car around the airfield */
+    M_DRIVE,              /* driving the base car around the airfield */
+    M_EJECT               /* ejected: in the seat or under the parachute (eject.c) */
 };
 
 /* what X would use while walking (G.walk_target) */
-enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ };
+enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO };
 
 /* the steps of boarding (G.board_phase) */
 enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };
@@ -162,6 +163,7 @@ typedef struct {
     /* boarding */
     float ladder;         /* the boarding ladder: 0 put away .. 1 down */
     int ladder_out;       /* where the ladder is going */
+    int slide_msg;        /* the belly landing toast was shown */
     int board_phase;      /* B_* */
     float board_t;        /* time in this step */
     float board_len;      /* how long the walk to the ladder takes */
@@ -210,6 +212,10 @@ FILE *load_open(const char *path);
 Input input_remap(const Input *in);
 void game_new(void);
 void game_recover(void);
+/* the weather and the time of day move on (eject.c, while you hang under the chute) */
+void game_env_step(float dt, double x, double z);
+/* the EJECT button shows: the jet is hurt or an engine is out, in the air */
+int game_eject_button(void);
 float fuel_price(const Airport *ap);
 int repair_cost(void);
 
@@ -231,6 +237,6 @@ void fmt_vs(char *buf, int n, float ms);
 void fmt_money(char *buf, int n, int money);
 int ui_hud_touch(float x, float y);   /* one of HB_* or 0 */
 int ui_in_title_menus(void);          /* the title screen or a menu opened from it */
-enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_NVG, HB_ARM, HB_WING };
+enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_NVG, HB_ARM, HB_WING, HB_EJECT };
 
 #endif
