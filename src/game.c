@@ -1842,6 +1842,12 @@ static void sounds_update(float dt)
             pitch[SND_WIND] = 0.8f + 0.4f * w;
             want[SND_RAIN] = rain * 0.55f;
             if (a->on_ground && at_airport && a->ias < 30) want[SND_AIRFIELD] = 0.3f;
+            /* the wheel brakes: a low rumbling squeal from the main wheels while they slow the jet */
+            if (a->on_ground && !a->crashed && a->brake_p > 0.1f && a->gs > 2) {
+                float bv = a->brake_p * fminf(a->gs / 30.0f, 1);
+                want[SND_SCRAPE] = fmaxf(want[SND_SCRAPE], bv * (outside ? 0.28f : 0.2f));
+                pitch[SND_SCRAPE] = 1.5f + 0.4f * fminf(a->gs / 40.0f, 1);
+            }
             /* the stall warning tone starts in the buffet, a little before the stall itself */
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }

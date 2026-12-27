@@ -79,6 +79,7 @@ typedef struct {
     float spd_brake;         /* speed brakes, 0 shut .. 1 open (they open while X is held) */
     float susp_p;            /* on the wheels: how far the nose dips or rises on its oleo (rad) */
     float skid;              /* on the wheels: 0..1 how hard the tyres are sliding sideways */
+    float brake_p;           /* wheel brake pressure, 0..1: builds up over a moment while X is held */
     float thrust_n;          /* both engines' push right now (newtons) */
     float prop_spin;
     float gust[3];

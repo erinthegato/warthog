@@ -323,6 +323,7 @@ static void draw_hud(const Aircraft *a)
     gfx_text(b.x0 + 2, b.y1 - 14, 11, HUD_GREEN, buf);
     if (a->gear > 0.01f) gfx_text_r(b.x1 - 2, b.y1 - 14, 11, HUD_GREEN, a->gear > 0.99f ? "GEAR" : "GEAR ..");
     if (a->spd_brake > 0.05f) gfx_text_r(b.x1 - 2, b.y1 - 28, 11, HUD_GREEN, "SPD BRK");
+    if (a->on_ground && a->brake_p > 0.1f) gfx_text_r(b.x1 - 2, b.y1 - (a->spd_brake > 0.05f ? 42 : 28), 11, HUD_GREEN, "BRAKES");
 }
 
 /* sharp labels next to the cockpit's switches and levers */
@@ -411,7 +412,7 @@ static void hud_fly(void)
         const char *gear = !s->retract ? "GEAR FIXED" : a->gear > 0.99f ? "GEAR DOWN" : a->gear < 0.01f ? "GEAR UP" : "GEAR ...";
         gfx_text(rx + 62, 132, 15, a->gear > 0.99f ? C_GOOD : C_WARN, gear);
         if (a->park_brake) gfx_text_r(rx - 10, 62, 16, C_WARN, "PARK BRAKE");
-        else if (G.ctl.brakes && a->on_ground) gfx_text_r(rx - 10, 62, 16, C_WARN, "BRAKES");
+        else if (a->brake_p > 0.1f && a->on_ground) gfx_text_r(rx - 10, 62, 16, C_WARN, "BRAKES");
         else if (a->spd_brake > 0.05f) gfx_text_r(rx - 10, 62, 16, C_WARN, "SPEED BRAKES");
     } else if (cockpit && level < 2 && a->park_brake) {
         gfx_text_r(SCREEN_W - 12, 52, 16, C_WARN, "PARK BRAKE");
@@ -1385,7 +1386,7 @@ static void help_draw(void)
         "FLYING",
         "Left stick: fly (pull back to climb)    Right stick or drag a finger: look around    L / R: rudder",
         "D-pad up/down: more / less power    D-pad left/right: flaps up / down",
-        "X (hold): brakes / speed brakes    Circle: landing gear    Square: canopy    Triangle: autopilot",
+        "X (hold): brakes, speed brakes in the air (+ L/R: one wheel)   Circle: gear   Square: canopy   Triangle: autopilot",
         "With the autopilot on: D-pad sets height and heading, L / R set speed",
         "SELECT or CAM: camera   START: pause   NVG: night vision   Settings > Gameplay > Buttons: swap",
         "STARTING THE ENGINES  (touch the switches on the left console, behind the throttles)",
