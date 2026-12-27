@@ -1271,6 +1271,127 @@ static void fm_hold(const Aircraft *t, Controls *c, float alt, float bank)
     c->roll = clampf((bank - t->bank) * 2.5f - t->rate[1] * 0.6f, -1, 1);
 }
 
+/* a jet rolling on the runway at spd m/s, engines at idle */
+static void gh_roll(Aircraft *t, const Airport *ap, float spd)
+{
+    double x, z;
+    airport_point(ap, -ap->len / 2 + 300, 0, &x, &z);
+    ac_init(t, PLANE_A10, x, z, ap->hdg);
+    t->park_brake = 0; t->throttle = 0;
+    t->vel[0] = sinf(ap->hdg) * spd; t->vel[2] = cosf(ap->hdg) * spd;
+}
+
+static float gh_turned(float h1, float h0)
+{
+    float d = h1 - h0;
+    while (d > 3.1416f) d -= 6.2832f;
+    while (d < -3.1416f) d += 6.2832f;
+    return d;
+}
+
+static void ground_handling_test(const Airport *ap)
+{
+    Aircraft t;
+    Controls c;
+    const float dt = 1.0f / 60.0f;
+
+    /* taxiing: full steering at about 8 knots turns tightly, and the jet starts and stops turning smoothly */
+    gh_roll(&t, ap, 4);
+    t.throttle = 0.12f;
+    float h0 = t.heading, rmax = 0, r_first = 0;
+    for (int i = 0; i < 60 * 4; i++) {
+        memset(&c, 0, sizeof c); c.yaw = 1;
+        ac_step(&t, dt, &c, &G.env);
+        if (i == 0) r_first = t.rate[2];
+        if (t.rate[2] > rmax) rmax = t.rate[2];
+    }
+    float radius = ac_speed(&t) / fmaxf(t.rate[2], 1e-3f);
+    printf("    taxi turn at %.0f knots: radius %.0f m, %.0f degrees in 4 s\n", KT(ac_speed(&t)), radius, gh_turned(t.heading, h0) * 57.3f);
+    CHECK(radius > 3 && radius < 25, "full steering while taxiing should turn tightly (radius %.0f m)", radius);
+    CHECK(r_first < rmax * 0.5f, "the jet should take a moment to start turning");
+
+    /* at take-off speed full steering only turns gently, and the tyres hold */
+    gh_roll(&t, ap, 45);
+    h0 = t.heading;
+    float skid = 0, alat = 0;
+    for (int i = 0; i < 60 * 2; i++) {
+        memset(&c, 0, sizeof c); c.yaw = 1;
+        ac_step(&t, dt, &c, &G.env);
+        if (t.skid > skid) skid = t.skid;
+        float a_lat = ac_speed(&t) * t.rate[2] / 9.81f;
+        if (a_lat > alat) alat = a_lat;
+    }
+    printf("    full steering at 87 knots: %.1f degrees in 2 s, %.2f G sideways, skid %.2f\n", gh_turned(t.heading, h0) * 57.3f, alat, skid);
+    CHECK(alat < 0.6f && skid < 0.3f, "steering at speed should stay gentle (%.2f G, skid %.2f)", alat, skid);
+
+    /* differential braking: rolling slowly with no nose-wheel steering, brake the left wheel */
+    gh_roll(&t, ap, 5);
+    t.pitch = 0;
+    h0 = t.heading;
+    for (int i = 0; i < 60 * 2; i++) {
+        memset(&c, 0, sizeof c); c.brakes = 1; c.yaw = -1;
+        ac_step(&t, dt, &c, &G.env);
+    }
+    float piv = gh_turned(t.heading, h0) * 57.3f;
+    printf("    braking while steering left from 10 knots: %.0f degrees left before stopping\n", -piv);
+    CHECK(piv < -8, "braking one wheel should swing the nose that way (%.0f degrees)", piv);
+
+    /* grass: full steering and braking at speed makes the tyres slide */
+    {
+        double gx, gz;
+        airport_point(ap, -ap->len / 2 + 300, 0, &gx, &gz);
+        /* step off the side of the runway until we're on grass */
+        float rx = cosf(ap->hdg), rz = -sinf(ap->hdg);
+        Airport tmp;
+        int found = 0;
+        for (int k = 1; k < 40 && !found; k++) {
+            double px = gx + rx * k * 25, pz = gz + rz * k * 25;
+            if (!airport_at(px, pz, &tmp) && !world_is_water(px, pz)) { gx = px; gz = pz; found = 1; }
+        }
+        if (found) {
+            ac_init(&t, PLANE_A10, gx, gz, ap->hdg);
+            t.park_brake = 0; t.throttle = 0;
+            t.vel[0] = sinf(ap->hdg) * 25; t.vel[2] = cosf(ap->hdg) * 25;
+            float sk = 0;
+            for (int i = 0; i < 60 * 2 && !t.crashed; i++) {
+                memset(&c, 0, sizeof c); c.yaw = 1; c.brakes = 1;
+                ac_step(&t, dt, &c, &G.env);
+                if (t.skid > sk) sk = t.skid;
+            }
+            printf("    grass at 50 knots, hard steering on the brakes: skid %.2f%s\n", sk, t.crashed ? " (crashed)" : "");
+        }
+    }
+
+    /* crosswind: find a windy hour, then roll down the runway hands off; the nose turns into the wind */
+    {
+        double tsave = G.env.time;
+        float best = 0;
+        double best_t = tsave;
+        for (int k = 0; k < 400; k++) {
+            G.env.time = tsave + k * 900.0;
+            float wx, wz;
+            double x, z;
+            airport_point(ap, 0, 0, &x, &z);
+            env_wind(&G.env, x, z, ap->elev, 0, &wx, &wz);
+            float cross = wx * cosf(ap->hdg) - wz * sinf(ap->hdg);
+            if (fabsf(cross) > fabsf(best)) { best = cross; best_t = G.env.time; }
+        }
+        G.env.time = best_t;
+        gh_roll(&t, ap, 35);
+        t.throttle = 0.6f;
+        h0 = t.heading;
+        for (int i = 0; i < 60 * 3; i++) {
+            memset(&c, 0, sizeof c);
+            ac_step(&t, dt, &c, &G.env);
+        }
+        float turn = gh_turned(t.heading, h0);
+        printf("    crosswind %.1f m/s %s: nose turned %.1f degrees hands off\n", fabsf(best) * 0.6f, best > 0 ? "toward the right" : "toward the left", turn * 57.3f);
+        /* wind blowing toward the right means it comes from the left: the nose turns left into it */
+        CHECK(fabsf(best) < 1.5f || turn * best < 0, "the tail should turn the nose into the crosswind (%.1f degrees)", turn * 57.3f);
+        G.env.time = tsave;
+    }
+}
+
 static void flight_model_test(const Airport *ap)
 {
     Aircraft t;
@@ -1402,7 +1523,23 @@ static void flight_model_test(const Airport *ap)
         airport_local(ap, t.x, t.z, &along, &across);
         printf("    landing roll from 126 knots on the brakes: %.0f m, %.1f m off the centre line\n", roll, across);
         CHECK(roll > 300 && roll < 1100, "the landing roll should be about 400-1000 m (%.0f)", roll);
+
+        /* the same roll on a wet runway takes longer */
+        int mode0 = G.env.mode;
+        G.env.mode = WX_RAIN;
+        ac_init(&t, PLANE_A10, x, z, ap->hdg);
+        t.park_brake = 0; t.flaps = 2; t.throttle = 0;
+        t.vel[0] = sinf(ap->hdg) * 65; t.vel[2] = cosf(ap->hdg) * 65;
+        for (int i = 0; i < 60 * 60 && !ac_stopped(&t) && !t.crashed; i++) {
+            memset(&c, 0, sizeof c); c.brakes = 1;
+            ac_step(&t, dt, &c, &G.env);
+        }
+        G.env.mode = mode0;
+        double wet = sqrt((t.x - x) * (t.x - x) + (t.z - z) * (t.z - z));
+        printf("    landing roll in the rain: %.0f m\n", wet);
+        CHECK(wet > roll * 1.15, "braking on a wet runway should take longer (%.0f vs %.0f m)", wet, roll);
     }
+    ground_handling_test(ap);
 }
 
 static void spotter_test(const Airport *ap)

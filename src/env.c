@@ -64,7 +64,7 @@ void env_wind(const Env *e, double x, double z, double alt, double agl, float *w
     double ground = agl / 250.0;                           /* calm near the ground */
     if (ground > 1) ground = 1;
     if (ground < 0) ground = 0;
-    double sp = base * (0.25 + 0.75 * ground);
+    double sp = base * (0.45 + 0.55 * ground);
     double dir = 6.2831853 * vnoise2(e->time / 60000.0, x / 900000.0 + z / 1300000.0, s + 2) * 1.6;
     *wx = (float)(sp * sin(dir));
     *wz = (float)(sp * cos(dir));
