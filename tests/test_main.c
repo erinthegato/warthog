@@ -24,6 +24,7 @@
 #include "../src/tgp.h"
 #include "../src/campaign.h"
 #include "../src/training.h"
+#include "../src/radio.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -2232,6 +2233,139 @@ static int find_pause(const char *what)
     return 0;
 }
 
+/* the radio menu: who it calls, what makes sense when, and the answers */
+static void radio_tap_row(int r) { tap(10 + 150, 62 + 30 + r * 44 + 22); }
+static int radio_said(const char *who, const char *text)
+{
+    for (int i = 0; i < 2; i++)
+        if (CAMP.radio[i].t > 0 && strstr(CAMP.radio[i].who, who) && strstr(CAMP.radio[i].text, text)) return 1;
+    return 0;
+}
+
+static void radio_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    printf("radio menu\n");
+    game_place_at_base(1);
+    clear_toasts();
+    for (int i = 0; i < CAMP_RADIO; i++) CAMP.radio[i].t = 0;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, 0);
+    run(0.3f);
+    /* the RADIO button opens the list of who to call */
+    tap(566 + 35, 52 + 17);
+    CHECK(radio_open() && radio_page() == -1, "RADIO opens the list of stations (open %d page %d)", radio_open(), radio_page());
+    CHECK(radio_station_ok(RS_TOWER) && radio_station_ok(RS_AWACS), "the tower and Magic answer at the base");
+    CHECK(!radio_station_ok(RS_WING) && !radio_station_ok(RS_MISSION), "no wingman and no mission at the base");
+    CHECK(strstr(radio_station_name(RS_TOWER), "Tower") != NULL, "the tower has a name (%s)", radio_station_name(RS_TOWER));
+    snap("115_radio_menu");
+    radio_tap_row(RS_WING);
+    CHECK(radio_page() == -1, "the wingman can't be picked without a wingman");
+    radio_tap_row(RS_TOWER);
+    CHECK(radio_page() == RS_TOWER, "picking the tower shows its calls (page %d)", radio_page());
+    snap("115b_radio_tower");
+    CHECK(radio_call_ok(RS_TOWER, 0, NULL), "start-up can be asked for with the engines off");
+    CHECK(!radio_call_ok(RS_TOWER, 2, NULL) && !radio_call_ok(RS_TOWER, 3, NULL), "take-off and landing calls wait");
+    /* ask for start-up: your call at once, the tower's answer a moment later */
+    radio_tap_row(0);
+    CHECK(!radio_open(), "making a call closes the menu");
+    CHECK(radio_said("Warthog 1", "start-up"), "your start-up call goes out (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+    CHECK(radio_waiting() == 1, "the tower's answer is on its way");
+    run(2.5f);
+    CHECK(radio_said("Tower", "start-up approved"), "the tower approves the start-up (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+    snap("116_radio_answer");
+    /* a tap outside the menu closes it */
+    tap(566 + 35, 52 + 17);
+    CHECK(radio_open(), "RADIO opens the menu again");
+    tap(700, 400);
+    CHECK(!radio_open(), "a tap anywhere else closes it");
+
+    /* with the engines running: taxi and take-off */
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.6f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    CHECK(!radio_call_ok(RS_TOWER, 1, NULL), "no taxi call while sitting on the runway");
+    CHECK(radio_send(RS_TOWER, 2), "ready for take-off on the runway");
+    run(2.5f);
+    CHECK(radio_said("Tower", "cleared for take-off"), "on the runway the tower clears you (%s)", CAMP.radio[0].text);
+    {   /* over to the apron */
+        double px, pz;
+        airport_point(ap, 0, ap->width * 0.5 + 90, &px, &pz);
+        a->x = px; a->z = pz;
+        run(0.1f);
+    }
+    CHECK(radio_send(RS_TOWER, 1), "taxi can be asked for once an engine runs");
+    run(2.5f);
+    CHECK(radio_said("Tower", "taxi to runway"), "the tower names the runway (%s)", CAMP.radio[0].text);
+    CHECK(radio_send(RS_TOWER, 2), "ready for take-off");
+    run(2.5f);
+    CHECK(radio_said("Tower", "line up on runway"), "away from the runway the tower says line up (%s)", CAMP.radio[0].text);
+    CHECK(!radio_call_ok(RS_TOWER, 4, NULL), "no emergency on the ground");
+
+    /* in the air: landing, Magic's picture and the way home */
+    double x, z;
+    airport_point(ap, -14000, 3000, &x, &z);
+    fly_at(x, z, 1500, ap->x, ap->z, 140);
+    G.mode = M_FLY;
+    migs_reset();
+    run(0.2f);
+    CHECK(!a->on_ground && radio_call_ok(RS_TOWER, 3, NULL), "inbound for landing in the air");
+    CHECK(!radio_call_ok(RS_TOWER, 0, NULL), "no start-up call in the air");
+    radio_send(RS_TOWER, 3);
+    run(2.5f);
+    CHECK(radio_said("Tower", "of the field") && radio_said("Tower", "Runway"), "the tower says where you are and the runway (%s)", CAMP.radio[0].text);
+    radio_send(RS_AWACS, 0);
+    run(2.5f);
+    CHECK(radio_said("Magic", "picture clean"), "Magic: no MiGs, picture clean (%s)", CAMP.radio[0].text);
+    {
+        float h = world_bearing(a->x, a->z, ap->x, ap->z);
+        migs_test_place(0, a->x + sinf(h) * 20000, 3600, a->z + cosf(h) * 20000, h + 3.14159f, 1);
+    }
+    radio_send(RS_AWACS, 0);
+    run(2.5f);
+    CHECK(radio_said("Magic", "one bandit") && radio_said("Magic", "closing"), "Magic calls the MiG coming at you (%s)", CAMP.radio[0].text);
+    CHECK(radio_said("Magic", "angels 12"), "and its height in thousands of feet (%s)", CAMP.radio[0].text);
+    migs_reset();
+    radio_send(RS_AWACS, 1);
+    run(2.5f);
+    CHECK(radio_said("Magic", "Fort Talon") && radio_said("Magic", "bearing"), "Magic gives the way home (%s)", CAMP.radio[0].text);
+    CHECK(!radio_call_ok(RS_AWACS, 2, NULL), "no target vector without a mission");
+    /* hit: the emergency call */
+    a->eng_broken[1] = 1;
+    CHECK(radio_call_ok(RS_TOWER, 4, NULL), "a broken engine lets you declare an emergency");
+    radio_send(RS_TOWER, 4);
+    run(2.5f);
+    CHECK(radio_said("Tower", "mayday"), "the tower answers the mayday (%s)", CAMP.radio[0].text);
+    a->eng_broken[1] = 0;
+
+    /* on a mission: the JTAC repeats its last call */
+    campaign_set_offer(0, MIS_CAS);
+    campaign_pick(0);
+    campaign_start();
+    G.mode = M_FLY;
+    run(0.5f);
+    CHECK(radio_station_ok(RS_MISSION) && radio_call_ok(RS_AWACS, 2, NULL), "on a mission the mission station and the target vector open up");
+    CHECK(radio_call_ok(RS_MISSION, 0, NULL), "the JTAC has something to say again (%s)", radio_station_name(RS_MISSION));
+    tap(566 + 35, 52 + 17);
+    radio_tap_row(RS_MISSION);
+    snap("117_radio_mission");
+    radio_tap_row(0);
+    run(2.5f);
+    CHECK(radio_said("Hammer", "I say again"), "the JTAC says it again (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+    radio_send(RS_AWACS, 2);
+    run(2.5f);
+    CHECK(radio_said("Magic", "target area grid"), "Magic gives the way to the target (%s)", CAMP.radio[0].text);
+    campaign_abort();
+    /* crashed: the menu can't open */
+    tap(566 + 35, 52 + 17);
+    CHECK(radio_open(), "the menu opens in flight");
+    a->crashed = CRASH_DEAD;
+    run(0.1f);
+    CHECK(!radio_open(), "a crash closes the radio menu");
+    game_recover();
+    run(0.5f);
+    CHECK(!radio_open() && radio_waiting() == 0, "a new jet starts with the radio menu closed");
+}
+
 static void training_test(void)
 {
     Aircraft *a = &G.ac;
@@ -2435,6 +2569,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         eject_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "radio")) {
+        Airport sap;
+        world_start_airport(&sap);
+        radio_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -2816,6 +2957,7 @@ int main(int argc, char **argv)
     eject_test(&ap);
     mig_test(&ap);
     training_test();
+    radio_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

@@ -102,6 +102,10 @@ void campaign_load(void);      /* after a save is loaded (or a fresh one if ther
 void campaign_save(void);
 void campaign_update(float dt);    /* every frame while flying */
 void campaign_hud(int cockpit);    /* the radio, the prompt and the marker on the HUD */
+void campaign_say(const char *who, const char *text);   /* a call on the radio box (the radio menu uses it) */
+const char *campaign_last_caller(void);   /* who on the mission spoke last, or NULL */
+int campaign_say_again(void);             /* they repeat their last call; 0 if there is none */
+const char *campaign_prompt(void);        /* what to do next on this sortie, or NULL */
 int campaign_at_base(void);        /* parked at the campaign base (the briefing is open here) */
 const char *campaign_type_name(int type);
 /* the briefing lines for an offer (n lines into out, returns how many) */

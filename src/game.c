@@ -10,6 +10,7 @@
 #include "migs.h"
 #include "campaign.h"
 #include "training.h"
+#include "radio.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -393,6 +394,7 @@ void game_new(void)
     eject_reset();
     campaign_new();
     training_stop();
+    radio_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -419,6 +421,7 @@ void game_recover(void)
     place_at_airport(&ap, PLANE_A10, 0.8f);
     eject_reset();
     training_stop();
+    radio_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
@@ -893,6 +896,9 @@ static int hud_button(int b)
     case HB_EJECT:
         eject_pull();
         return 1;
+    case HB_RADIO:
+        radio_toggle();
+        return 1;
     }
     return 0;
 }
@@ -922,7 +928,9 @@ static void fly_input(const Input *in, float dt)
     if (a->crashed) return;
 
     /* touching: the buttons on the screen first, then the cockpit */
+    if (in->tapped && radio_touch(in->tx, in->ty)) return;
     if (in->tapped && hud_button(ui_hud_touch(in->tx, in->ty))) return;
+    if (in->tapped && radio_open()) { radio_toggle(); return; }   /* a tap anywhere else closes the menu */
     view_cockpit_input(in, dt);
     /* armed in the air, X O triangle square fire the weapons instead (L+R together arms) */
     unsigned used = weapons_input(in, dt);
@@ -2009,6 +2017,7 @@ void game_enter_title(void)
 {
     if (G.mode != M_TITLE) game_save();
     training_stop();
+    radio_reset();
     G.mode = M_TITLE;
     G.title_cursor = 0;
     SaveData d;
@@ -2083,6 +2092,7 @@ void game_frame(const Input *in, float dt)
             weapons_update(dt * game_tc());
             campaign_update(dt * game_tc());
             training_update(dt * game_tc());
+            radio_update(dt);
         }
         /* back at base after a sortie (or given a new jet after losing one): the debrief */
         if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {

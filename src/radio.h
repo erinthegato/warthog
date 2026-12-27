@@ -1,0 +1,27 @@
+/* radio.h - the radio menu: you call the tower, your wingman, Magic (the AWACS) and the people on
+ * your mission. Tap RADIO while flying, pick who to call, then what to say. Your call goes out on
+ * the radio box at once and the answer comes a moment later, worked out from where you are. */
+#ifndef RADIO_H
+#define RADIO_H
+
+enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_COUNT };
+#define RADIO_ITEMS 5          /* calls on one station's page at most */
+
+void radio_reset(void);        /* close the menu and forget answers still to come */
+void radio_toggle(void);       /* the RADIO button */
+int radio_open(void);          /* the menu is showing */
+int radio_page(void);          /* -1 the list of stations, or the station (RS_*) whose calls show */
+int radio_touch(float x, float y);   /* a tap while the menu shows: 1 if it was on the menu */
+void radio_update(float dt);   /* answers come in; the menu closes when you can't use it */
+void radio_draw(int cockpit);
+
+/* for the menu and the tests */
+const char *radio_station_name(int st);
+int radio_station_ok(int st);                 /* 0 when nobody is there to call (no wingman, no mission) */
+int radio_calls(int st);                      /* how many calls the station's page has */
+const char *radio_call_name(int st, int i);
+int radio_call_ok(int st, int i, const char **why);   /* 0 (and why) when that call makes no sense now */
+int radio_send(int st, int i);                /* make the call; 0 if it can't be made now */
+int radio_waiting(void);                      /* answers still to come */
+
+#endif

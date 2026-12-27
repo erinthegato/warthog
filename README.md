@@ -14,6 +14,22 @@ step at a time at the top of the screen and move on by themselves when you have 
 
 Passed lessons get a tick. "Stop this lesson" in the pause menu leaves one early.
 
+## Radio
+
+Tap **RADIO** while flying (just under CAM) to open the radio menu. Pick who to call, then what to say.
+Your call goes out on the radio box and the answer comes a moment later.
+
+- **Tower** (the nearest airfield, up to about 80 km away): request start-up, request taxi, ready for take-off,
+  inbound for landing, and declare an emergency when you are hit or lose an engine. The tower gives you the
+  runway into the wind, the wind itself, and where you are from the field.
+- **Warthog 2** (your wingman, on campaign sorties): attack my locked target, rejoin on my wing, say your status
+  (rounds left, damage, kills).
+- **Magic** (the AWACS): request picture (where the MiGs are, how high, and whether they are coming at you),
+  vector to home base, and vector to the target area on a mission.
+- **Mission** (the JTAC, the helicopters or the downed pilot): say again their last call, or ask what's next.
+
+Calls that make no sense right now are greyed out with the reason underneath. Tap outside the menu to close it.
+
 ## In trouble
 
 - **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet
