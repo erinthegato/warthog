@@ -82,6 +82,8 @@ int weapons_find_site(double *x, double *z, double radius);
 int weapons_gun_rounds(void);
 int weapons_count(int wpn);      /* how many of a weapon are left */
 int weapons_selected(void);
+void weapons_next(void);         /* pick the next weapon that has some left */
+int weapons_select(int wpn);     /* pick a weapon; 0 if none is loaded */
 const char *weapons_name(int wpn);
 int weapons_lock(void);          /* locked target number, or -1 */
 /* where the gun and the chosen bomb or rocket would land now (0 = nowhere in reach) */

@@ -426,7 +426,12 @@ int view_in_cockpit(void)
 void view_cockpit_input(const Input *in, float dt)
 {
     int delta = 0, act;
-    if (view_in_cockpit()) act = cockpit_touch(in->tapped, in->touching, in->tx, in->ty, dt, &delta);
+    if (!view_in_cockpit()) cockpit_mfd_zoom(-1);
+    if (cockpit_mfd_zoomed() >= 0) {
+        /* a zoomed side screen takes the taps: its buttons, or a tap off it to close it */
+        cockpit_touch(0, 0, 0, 0, dt, &delta);
+        act = in->tapped ? cockpit_mfd_touch(in->tx, in->ty, &delta) : ACT_NONE;
+    } else if (view_in_cockpit()) act = cockpit_touch(in->tapped, in->touching, in->tx, in->ty, dt, &delta);
     else act = cockpit_touch(0, 0, 0, 0, dt, &delta);
     if (act != ACT_NONE) game_action(act, delta);
 }
@@ -490,6 +495,8 @@ void view_draw(void)
         ci.tc = game_tc();
         ci.daylight = env_light(&G.env, a->x, a->z);
         ci.autostart = G.autostart;
+        ci.master_caution = G.master_caution;
+        ci.armed = weapons_armed();
         cockpit_draw(a, &xf, &ci, g_dt);
         if (stepin) {
             PilotPose pp = G.pilot;

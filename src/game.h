@@ -128,6 +128,7 @@ typedef struct {
     float chat_t;
     char chat[64];
     int low_fuel_warned;
+    int master_caution;   /* the master caution light is on (a new caution light came on in the air) */
     int unlock_flash;
     int walk_target;      /* what X would use while walking */
     char walk_prompt[48];

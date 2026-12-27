@@ -143,20 +143,101 @@ static float line_bank(const Airport *ap)
 /* tap the cockpit control whose label starts with these letters; 0 if it can't be seen */
 static int tap_tag(const char *prefix)
 {
-    CockpitTag t[24];
+    CockpitTag t[40];
     soft_draw = 1; frame(); soft_draw = 0;
-    int n = cockpit_tags(&G.ac, t, 24);
+    int n = cockpit_tags(&G.ac, t, 40);
     for (int i = 0; i < n; i++)
         if (strncmp(t[i].text, prefix, strlen(prefix)) == 0) {
             float x = t[i].x, y = t[i].y;
             soft_draw = 1; tap(x, y); soft_draw = 0;
             return 1;
         }
-    printf("  no control '%s' on screen\n", prefix);
+    printf("  no control '%s' on screen (look %.2f %.2f):", prefix, G.look_yaw, G.look_pitch);
+    for (int i = 0; i < n; i++) printf(" [%s %.0f,%.0f]", t[i].text, t[i].x, t[i].y);
+    printf("\n");
     return 0;
 }
 
 static void look(float yaw, float pitch) { G.look_yaw = yaw; G.look_pitch = pitch; }
+
+/* tap the cockpit control for an action (for the ones with no label, like the side screens) */
+static int tap_action(int act)
+{
+    float x, y;
+    soft_draw = 1; frame(); soft_draw = 0;
+    if (!cockpit_find_action(act, &x, &y)) { printf("  no control for action %d on screen\n", act); return 0; }
+    soft_draw = 1; tap(x, y); soft_draw = 0;
+    return 1;
+}
+
+/* tap button i (0..19) round a zoomed side screen: 0-4 top, 5-9 right, 10-14 bottom, 15-19 left */
+static void tap_osb(int i)
+{
+    float p = 12 + (i % 5) * 9 + 2, x, y;
+    switch (i / 5) { case 0: x = p; y = 2.5f; break; case 1: x = 61.5f; y = p; break; case 2: x = p; y = 61.5f; break; default: x = 2.5f; y = p; }
+    soft_draw = 1; tap(264 + x * 6.75f, 56 + y * 6.75f); soft_draw = 0;
+}
+
+/* the v0.25 cockpit systems, parked with both engines running: side screens, lights, fuel */
+static void test_cockpit_systems(void)
+{
+    Aircraft *a = &G.ac;
+    look(0, 0);
+    CHECK(tap_action(ACT_MFD_L), "left screen on view");
+    CHECK(cockpit_mfd_zoomed() == 0, "tapping the left screen should zoom it (%d)", cockpit_mfd_zoomed());
+    snap("06d_mfd_zoom_tad");
+    tap_osb(6);
+    CHECK(cockpit_mfd_page(0) == PG_TAD, "TAD stays on");
+    tap_osb(1);
+    CHECK(cockpit_mfd_page(0) == PG_WPN, "the WPN button should show the weapons page (%d)", cockpit_mfd_page(0));
+    int sel = weapons_selected();
+    tap_osb(16);
+    CHECK(weapons_selected() != sel || weapons_count(sel) == 0, "NEXT should pick another weapon");
+    snap("06e_mfd_zoom_wpn");
+    tap(60, 300);
+    CHECK(cockpit_mfd_zoomed() < 0, "a tap outside should close the zoomed screen");
+    CHECK(tap_action(ACT_MFD_R), "right screen on view");
+    tap_osb(2);
+    CHECK(cockpit_mfd_page(1) == PG_ENG, "right screen on ENG");
+    tap(900, 500);
+    CHECK(cockpit_mfd_zoomed() < 0, "closed again");
+
+    /* the lights panel on the right console */
+    look(0.6f, -0.5f);
+    int lt = a->lights;
+    CHECK(tap_tag("NAV LT"), "NAV light switch on screen");
+    CHECK((a->lights ^ lt) == LT_NAV, "NAV switch should toggle the nav lights (%d -> %d)", lt, a->lights);
+    CHECK(tap_tag("TAXI LT"), "TAXI light switch on screen");
+    CHECK(a->lights & LT_TAXI, "taxi light on");
+    int clt = a->cockpit_lt;
+    CHECK(tap_tag("CKPT LT"), "cockpit lights knob on screen");
+    CHECK(a->cockpit_lt != clt, "cockpit lights knob should turn (%d)", a->cockpit_lt);
+    snap("06f_lights_panel");
+
+    /* the fuel panel behind the engine start panel: crossfeed lets one pump feed both engines */
+    look(-1.45f, -0.8f);
+    CHECK(tap_tag("XFEED"), "crossfeed switch on screen");
+    CHECK(a->xfeed, "crossfeed on");
+    CHECK(tap_tag("FUEL L"), "left pump switch");
+    CHECK(!a->pump[0], "left pump off");
+    run(1);
+    CHECK(!(cockpit_cautions(a) & (1u << CAU_L_PUMP)), "with crossfeed the left engine still gets pumped fuel");
+    look(-1.45f, -0.8f);
+    CHECK(tap_tag("XFEED"), "crossfeed switch again");
+    run(0.5f);
+    CHECK(cockpit_cautions(a) & (1u << CAU_L_PUMP), "with the left pump off and no crossfeed, L PUMP should light");
+    look(-1.45f, -0.8f);
+    snap("06g_fuel_panel");
+    CHECK(tap_tag("FUEL L"), "left pump back on");
+    CHECK(a->pump[0], "left pump on again");
+    /* drop tank feed off: the tanks keep their fuel */
+    float b = a->bingo;
+    CHECK(tap_tag("BINGO"), "bingo knob on screen");
+    CHECK(fabsf(a->bingo - b) > 50, "bingo knob should move the bingo fuel (%.0f -> %.0f)", b, a->bingo);
+    a->bingo = b;
+    look(0, 0);
+    run(0.3f);
+}
 
 /* hold a height and speed and turn toward a point, until close to it */
 static int fly_to(double x, double z, float alt, float spd, float secs)
@@ -1374,6 +1455,7 @@ int main(int argc, char **argv)
     run(5);
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
     snap("06_cockpit_running");
+    test_cockpit_systems();
     /* looking back over each shoulder: no holes behind the seat */
     look(-2.6f, 0.1f);
     snap("06b_look_back_left");
@@ -1496,6 +1578,19 @@ int main(int argc, char **argv)
         CHECK(!a->crashed && fabsf((float)a->y - a->ap_alt) < 60, "autopilot height off by %.0f m", (float)a->y - a->ap_alt);
         CHECK(fabsf(wrapf(a->ap_hdg - a->heading)) < 0.1f, "autopilot heading off");
         snap("14_autopilot_cockpit");
+        /* bingo fuel reached in the air: the BINGO light and the master caution come on */
+        {
+            float b = a->bingo;
+            CHECK(!G.master_caution, "no master caution in quiet flight");
+            a->bingo = a->fuel + 50;
+            run(0.5f);
+            CHECK(cockpit_cautions(a) & (1u << CAU_BINGO), "BINGO light at bingo fuel");
+            CHECK(G.master_caution, "a new caution in the air should light the master caution");
+            snap("14b_master_caution");
+            CHECK(tap_action(ACT_MCAUTION), "master caution light on view");
+            CHECK(!G.master_caution, "pressing the master caution should reset it");
+            a->bingo = b;
+        }
         press(BTN_TRIANGLE);
     }
 
