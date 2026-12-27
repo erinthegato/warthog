@@ -699,6 +699,7 @@ void campaign_new(void)
 
 void campaign_save(void)
 {
+    if (G.practice) return;   /* Training and Free flight never change the war */
     char p[256];
     plat_make_data_dir();
     path(p, sizeof p);

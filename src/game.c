@@ -218,6 +218,7 @@ typedef struct {
 
 void game_save(void)
 {
+    if (G.practice) return;   /* Training and Free flight leave the campaign as it was */
     if (G.ac.crashed || G.mode == M_TITLE || eject_active()) return;
     char p[256];
     plat_make_data_dir();
@@ -295,6 +296,7 @@ int game_load(void)
     SaveData d;
     int r = read_save(&d);
     if (!r) return 0;
+    G.practice = PR_NONE;
     G.seed = d.seed;
     world_set_seed(G.seed);
     G.ac = d.ac;
@@ -392,6 +394,7 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
 
 void game_new(void)
 {
+    G.practice = PR_NONE;
     G.seed = 0x5EED0000u ^ (uint32_t)(G.time_real * 1000.0f) ^ hash32((uint32_t)(G.time_real * 7919.0f));
     world_set_seed(G.seed);
     Airport ap;
@@ -421,6 +424,56 @@ void game_new(void)
     G.mode = M_FLY;
     toast(RGB(200, 230, 255), "Welcome to %s. The jet is cold: start the engines.", ap.name);
     game_save();
+}
+
+void game_practice(int kind)
+{
+    /* the campaign's world if there is one, so the bases are where you know them */
+    SaveData d;
+    uint32_t seed = read_save(&d) ? d.seed : 0x5EED2027u;
+    G.practice = kind;
+    G.seed = seed;
+    world_set_seed(G.seed);
+    Airport ap;
+    world_start_airport(&ap);
+    place_at_airport(&ap, PLANE_A10, 0.8f);
+    weapons_reset();
+    eject_reset();
+    campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
+    training_stop();
+    radio_reset();
+    crew_reset();
+    tanker_reset();
+    replay_end();
+    G.autostart = 0;
+    env_init(&G.env, 10.0 * 3600.0);
+    G.env.mode = G.set.weather;
+    G.money = 600;
+    G.points = 0;
+    memset(&G.job, 0, sizeof G.job);
+    G.tc_idx = 0;
+    G.board_n = 0;
+    G.cam = CAM_COCKPIT;
+    reset_view();
+    G.mode = M_FLY;
+    if (kind == PR_FREE) {
+        /* in the air off the end of the runway, engines running, heading out */
+        Aircraft *a = &G.ac;
+        double x, z;
+        airport_point(&ap, ap.len / 2 + 2500, 0, &x, &z);
+        a->x = x; a->z = z; a->y = world_height(x, z) + 450;
+        a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0; a->flaps = 0;
+        a->canopy_open = 0; a->canopy = 0; a->ap_on = 0;
+        rot_from_hpb(a->rot, ap.hdg, 0, 0);
+        memset(a->rate, 0, sizeof a->rate);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 140;
+        a->throttle = 0.75f;
+        G.chase_hdg = ap.hdg;
+        toast(RGB(200, 230, 255), "Free flight from %s. Fly anywhere: nothing is saved.", ap.name);
+    } else {
+        G.mode = M_TRAIN;
+        G.cursor2 = 0;
+    }
 }
 
 void game_recover(void)
@@ -2037,6 +2090,7 @@ void game_init(void)
 void game_enter_title(void)
 {
     if (G.mode != M_TITLE) game_save();
+    G.practice = PR_NONE;
     training_stop();
     radio_reset();
     crew_reset();
