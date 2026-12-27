@@ -12,6 +12,7 @@
 #include "training.h"
 #include "radio.h"
 #include "crew.h"
+#include "rooms.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -1104,7 +1105,8 @@ static void car_door(double *x, double *z)
 }
 
 /* is (x, z) inside one of the airfield's buildings (grown by pad metres)? */
-static int in_building(double x, double z, float pad)
+/* car = 1: for the car, which can't go through the people doors or up the porch step */
+static int in_building(double x, double z, float pad, int car)
 {
     Airport ap;
     if (!airport_at(x, z, &ap)) return 0;
@@ -1112,12 +1114,19 @@ static int in_building(double x, double z, float pad)
     int n = airport_buildings(&ap, b, 16);
     double al, ac;
     airport_local(&ap, x, z, &al, &ac);
-    for (int i = 0; i < n; i++)
-        if (fabs(al - b[i].along) < b[i].len / 2 + pad && fabs(ac - b[i].across) < b[i].wide / 2 + pad) return 1;
+    for (int i = 0; i < n; i++) {
+        if (fabs(al - b[i].along) >= b[i].len / 2 + pad || fabs(ac - b[i].across) >= b[i].wide / 2 + pad) continue;
+        /* the rooms you can walk into: only their walls and furniture are in the way */
+        if (rooms_kind(b[i].kind) || b[i].kind == BB_HQ_PORCH) {
+            if (rooms_solid(&ap, &b[i], al, ac, pad, car)) return 1;
+            continue;
+        }
+        return 1;
+    }
     return 0;
 }
 
-int game_in_building(double x, double z) { return in_building(x, z, 0.3f); }
+int game_in_building(double x, double z) { return in_building(x, z, 0.3f, 1); }
 
 /* is (x, z) inside the parked car? */
 static int in_car(double x, double z, float pad)
@@ -1229,17 +1238,14 @@ static void walk_targets(void)
             snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Drive the car");
         }
     }
-    Airport hq;
-    if (airport_at(G.walk_x, G.walk_z, &hq) && airport_has_base(&hq)) {
-        AirportSpot door = airport_spot_hq_door(&hq);
-        double x, z;
-        airport_point(&hq, door.along, door.across, &x, &z);
-        double d = world_dist(G.walk_x, G.walk_z, x, z);
-        if (d < 4.5 && d < best) {
-            best = d;
-            G.walk_target = WT_HQ;
-            snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Ops building - missions");
-        }
+    /* inside the rooms: the briefing, the map table, the cook, the crew chief... */
+    char rp[sizeof G.walk_prompt];
+    double rd;
+    int rt = rooms_target(G.walk_x, G.walk_z, rp, sizeof rp, &rd);
+    if (rt != WT_NONE && rd < best) {
+        best = rd;
+        G.walk_target = rt;
+        snprintf(G.walk_prompt, sizeof G.walk_prompt, "%s", rp);
     }
     return;
     Airport ap;
@@ -1275,7 +1281,7 @@ static void car_get_out(void)
     float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
     for (int side = -1; side <= 1; side += 2) {
         double x = G.car_x + side * cy * 1.6, z = G.car_z - side * sy * 1.6;
-        if (world_is_water(x, z) || in_building(x, z, 0.3f) || inside_plane(x, z, 0.3f)) continue;
+        if (world_is_water(x, z) || in_building(x, z, 0.3f, 0) || inside_plane(x, z, 0.3f)) continue;
         G.walk_x = x; G.walk_z = z;
         break;
     }
@@ -1311,7 +1317,7 @@ static int car_fits(double x, double z, float yaw)
     static const float P[5][2] = {{0, 0}, {-0.9f, 2.15f}, {0.9f, 2.15f}, {-0.9f, -2.15f}, {0.9f, -2.15f}};
     for (int i = 0; i < 5; i++) {
         double px = x + cy * P[i][0] + sy * P[i][1], pz = z - sy * P[i][0] + cy * P[i][1];
-        if (world_is_water(px, pz) || in_building(px, pz, 0.1f) || inside_plane(px, pz, 0.4f)) return 0;
+        if (world_is_water(px, pz) || in_building(px, pz, 0.1f, 1) || inside_plane(px, pz, 0.4f)) return 0;
     }
     return 1;
 }
@@ -1397,6 +1403,7 @@ static void walk_update(const Input *in, float dt)
             else if (G.walk_target == WT_HELO) eject_board();
             else if (G.walk_target == WT_CAR) car_get_in();
             else if (G.walk_target == WT_HQ) hq_open();
+            else if (G.walk_target >= WT_MAPTABLE) rooms_use(G.walk_target);
             else if (eject_down()) toast(RGB(255, 210, 120), "Walk to the helicopter once it lands");
             else toast(RGB(255, 210, 120), "Walk back to your plane to get in");
             return;
@@ -1419,7 +1426,7 @@ static void walk_update(const Input *in, float dt)
     for (int i = 0; i < 3; i++) {
         double nx = G.walk_x + tries[i][0], nz = G.walk_z + tries[i][1];
         if (world_is_water(nx, nz) || inside_plane(nx, nz, 0.3f)) continue;
-        if (in_building(nx, nz, 0.3f) || in_car(nx, nz, 0.25f)) continue;
+        if (in_building(nx, nz, 0.3f, 0) || in_car(nx, nz, 0.25f)) continue;
         /* on the airfield and at the main base you can go anywhere; elsewhere stay near the jet */
         Airport near;
         double ax = G.ac.x, az = G.ac.z;
@@ -1444,6 +1451,7 @@ static void walk_update(const Input *in, float dt)
         case WT_HELO: eject_board(); return;
         case WT_CAR: car_get_in(); break;
         case WT_HQ: hq_open(); break;
+        case WT_MAPTABLE: case WT_MEAL: case WT_NEWS: case WT_CHIEF: case WT_RECORD: rooms_use(G.walk_target); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
         case WT_TERMINAL:
             if (airport_at(G.walk_x, G.walk_z, &ap)) game_make_board(&ap);

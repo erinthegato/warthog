@@ -50,6 +50,7 @@ add_executable(${PROJECT_NAME}
   src/training.c
   src/radio.c
   src/crew.c
+  src/rooms.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)

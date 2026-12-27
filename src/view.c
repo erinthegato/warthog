@@ -6,6 +6,7 @@
 #include "weapons.h"
 #include "eject.h"
 #include "crew.h"
+#include "rooms.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -561,7 +562,9 @@ void view_draw(void)
     r3d_begin(0);
     r3d_set_camera(c);
     if (live) tex_thermal(1);
+    rooms_prepare(m == M_TITLE ? 1e9 : c->x, m == M_TITLE ? 1e9 : c->z);   /* near a room: draw it with its inside */
     scene_draw(&G.env, &so, G.time_real);
+    rooms_draw(G.time_real);
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
     if (m != M_TITLE) eject_draw();     /* the seat, the chute and the rescue helicopter */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */

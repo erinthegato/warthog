@@ -501,8 +501,8 @@ static void hud_walk(void)
     prompt_box(G.walk_prompt);
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
     int t = G.walk_target;
-    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO, 1, 1, 1, 0};
-    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : t == WT_HELO ? "BOARD" : "PLANE");
+    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO || t >= WT_MAPTABLE, 1, 1, 1, 0};
+    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : t == WT_HELO ? "BOARD" : t >= WT_MAPTABLE ? "USE" : "PLANE");
 }
 
 /* driving the base car: the speed, the gear, what the buttons do */
