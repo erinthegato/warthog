@@ -4,7 +4,7 @@
 GAME = ../src/gfx.c ../src/world.c ../src/planes.c ../src/env.c ../src/sim.c ../src/eject.c ../src/migs.c ../src/game.c \
        ../src/view.c ../src/ui.c ../src/audio.c ../src/r3d.c ../src/tex.c ../src/mesh.c ../src/scene.c ../src/model.c \
        ../src/cockpit.c ../src/a10_data.c ../src/weapons.c ../src/tgp.c ../src/campaign.c ../src/training.c ../src/radio.c \
-       ../src/crew.c ../src/rooms.c ../src/rain.c ../src/tanker.c ../src/fob.c ../src/replay.c ../src/testlog.c
+       ../src/crew.c ../src/rooms.c ../src/rain.c ../src/tanker.c ../src/fob.c ../src/replay.c ../src/testlog.c ../src/damage.c
 PC = ../src/pc/plat_pc.c ../src/pc/r3d_gl.c ../src/pc/font.c ../src/pc/hotas.c ../src/pc/pc_settings.c ../src/pc/demo.c
 SRC = $(GAME) $(PC)
 VERSION ?= dev
