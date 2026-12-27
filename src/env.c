@@ -34,6 +34,7 @@ float env_cover(const Env *e, double x, double z)
     case WX_CLOUDY: return 0.62f;
     case WX_RAIN: return 0.84f;
     case WX_STORM: return 0.97f;
+    case WX_FOG: return 0.5f;
     default: break;
     }
     uint32_t s = world_seed() ^ 0xC10Du;
@@ -50,6 +51,7 @@ float env_storm(const Env *e, double x, double z) { return (float)smoothstep(0.9
 float env_fog(const Env *e, double x, double z)
 {
     if (e->mode == WX_CLEAR || e->mode == WX_STORM) return 0;
+    if (e->mode == WX_FOG) return 0.85f;
     float sun = env_sun(e);
     double morning = smoothstep(-0.3, -0.05, sun) * (1.0 - smoothstep(0.15, 0.45, sun));
     double n = smoothstep(0.35, 0.9, vnoise2(x / 70000.0 + e->time / 50000.0, z / 70000.0, world_seed() ^ 0xF06u));
@@ -140,6 +142,8 @@ void env_sky(const Env *e, double x, double z, double alt, u32 *top, u32 *bottom
     u32 grey = col_mul(RGB(130, 136, 148), light, light, light);
     t = col_lerp(t, grey, c * 0.75f);
     b = col_lerp(b, col_mul(RGB(170, 174, 182), light, light, light), c * 0.7f);
+    float fog = env_fog(e, x, z);   /* fog turns the horizon a pale grey */
+    if (fog > 0) b = col_lerp(b, col_mul(RGB(196, 198, 202), light, light, light), fog * 0.65f);
     float hi = (float)(alt / 14000.0);
     if (hi > 1) hi = 1;
     if (hi > 0) t = col_lerp(t, col_mul(RGB(10, 25, 80), light, light, light), hi * 0.7f);
@@ -164,6 +168,6 @@ const char *env_weather_name(const Env *e, double x, double z)
 
 const char *env_mode_name(int mode)
 {
-    static const char *n[] = {"Dynamic", "Always clear", "Always cloudy", "Always rain", "Always storms"};
+    static const char *n[] = {"Dynamic", "Always clear", "Always cloudy", "Always rain", "Always storms", "Always fog"};
     return n[mode < 0 || mode >= WX_COUNT ? 0 : mode];
 }

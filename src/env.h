@@ -4,7 +4,7 @@
 
 #include "platform.h"
 
-enum { WX_DYNAMIC, WX_CLEAR, WX_CLOUDY, WX_RAIN, WX_STORM, WX_COUNT };
+enum { WX_DYNAMIC, WX_CLEAR, WX_CLOUDY, WX_RAIN, WX_STORM, WX_FOG, WX_COUNT };
 
 typedef struct {
     double time;      /* game seconds since day 0 midnight */

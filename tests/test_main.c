@@ -1014,6 +1014,7 @@ static void campaign_test(const Airport *ap)
     /* the other two kinds put down what they should */
     for (int k = 0; k < CAMP_OFFERS; k++) {
         if (CAMP.offer[k].type == MIS_CAS) continue;
+        campaign_set_conditions(k, WHEN_DAY, SKY_CLEAR);
         campaign_pick(k);
         campaign_start();
         const Target *t;
@@ -1443,6 +1444,10 @@ static void flight_model_test(const Airport *ap)
     const float dt = 1.0f / 60.0f;
     const float ALT = 1200;
     printf("  flight model:\n");
+    /* the same wind every run: late morning on the first day, which these checks were tuned for
+     * (campaign missions move the clock on to their time of day before this test runs) */
+    double time0 = G.env.time;
+    G.env.time = 40025.0;
 
     /* top speed, light and with the standard bombs and missiles */
     float top[2];
@@ -1584,6 +1589,7 @@ static void flight_model_test(const Airport *ap)
         CHECK(wet > roll * 1.15, "braking on a wet runway should take longer (%.0f vs %.0f m)", wet, roll);
     }
     ground_handling_test(ap);
+    G.env.time = time0;
 }
 
 static void spotter_test(const Airport *ap)
@@ -2366,6 +2372,138 @@ static void radio_test(const Airport *ap)
     CHECK(!radio_open() && radio_waiting() == 0, "a new jet starts with the radio menu closed");
 }
 
+/* missions at dawn, dusk and night, in rain and fog */
+static int brief_has(int offer, const char *what)
+{
+    char lines[8][96];
+    int n = campaign_brief(&CAMP.offer[offer], lines, 8);
+    for (int i = 0; i < n; i++) if (strstr(lines[i], what)) return 1;
+    return 0;
+}
+
+static double hour_now(void)
+{
+    double d = floor(G.env.time / 86400.0);
+    return (G.env.time - d * 86400.0) / 3600.0;
+}
+
+/* does an AA gun put there shoot at the jet within three seconds? */
+static int aa_fires(double gx, double gz)
+{
+    weapons_clear_group(1);
+    weapons_add_target_ex(TGT_AAA, gx, gz, 0, 0, 1);
+    const Target *t;
+    int n = weapons_targets(&t);
+    Target *g = (Target *)&t[n - 1];
+    g->cool = 0;
+    int fired = 0;
+    for (int i = 0; i < 30 && !fired; i++) { run(0.1f); fired = g->burst > 0; }
+    weapons_clear_group(1);
+    return fired;
+}
+
+static void weather_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    campaign_abort();
+    G.set.weather = WX_DYNAMIC;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    park_at(ap);
+    G.mode = M_FLY;
+    run(0.2f);
+    /* a fresh war: the first mission is in daylight and clear skies */
+    campaign_new();
+    CHECK(CAMP.offer_when[0] == WHEN_DAY && CAMP.offer_sky[0] == SKY_CLEAR, "the first mission of the war is in daylight, clear (%d %d)",
+          CAMP.offer_when[0], CAMP.offer_sky[0]);
+    CHECK(!strcmp(campaign_when_name(WHEN_DUSK), "Dusk") && !strcmp(campaign_sky_name(SKY_FOG), "Fog"), "conditions have names");
+    /* the briefing shows them, with a tip */
+    campaign_set_offer(0, MIS_CAS);
+    campaign_set_offer(1, MIS_CONVOY);
+    campaign_set_offer(2, MIS_STRIKE);
+    campaign_set_conditions(0, WHEN_DUSK, SKY_RAIN);
+    campaign_set_conditions(1, WHEN_DAWN, SKY_FOG);
+    campaign_set_conditions(2, WHEN_NIGHT, SKY_CLEAR);
+    CHECK(brief_has(0, "Rain:") && brief_has(1, "Fog:") && brief_has(2, "Night:"), "each briefing has a tip for its weather");
+    CHECK(brief_has(0, "Suggested loadout"), "the loadout line still fits under the tip");
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0;
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    run(0.2f);
+    snap("118_brief_weather");
+    G.mode = M_FLY;
+
+    /* dusk and rain: the clock jumps to the evening and it rains */
+    double day0 = floor(G.env.time / 86400.0);
+    campaign_pick(0);
+    campaign_start();
+    run(0.2f);
+    CHECK(G.env.mode == WX_RAIN && env_rain(&G.env, a->x, a->z) > 0.3f, "a rain mission rains (mode %d rain %.2f)", G.env.mode, env_rain(&G.env, a->x, a->z));
+    CHECK(fabs(hour_now() - 18.4) < 0.1 && floor(G.env.time / 86400.0) == day0, "a dusk mission takes off at dusk the same day (%.2f h)", hour_now());
+    {
+        double x, z;
+        airport_point(ap, 0, 0, &x, &z);
+        fly_at(x + 1500, z + 1500, 350, x + 30000, z + 9000, 150);
+        for (int i = 0; i < 8 && G.cam_shown != CAM_CHASE; i++) { tap_hud(0); run(0.1f); }
+        run(1.0f);
+        for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+        run(0.05f);
+        snap("119_dusk_rain");
+    }
+    campaign_abort();
+    run(0.2f);
+    CHECK(G.env.mode == WX_DYNAMIC, "after the sortie the sky goes back to the Settings weather (mode %d)", G.env.mode);
+
+    /* dawn and fog: tomorrow morning, and the gunners see the jet later */
+    campaign_pick(1);
+    campaign_start();
+    run(0.2f);
+    CHECK(G.env.mode == WX_FOG && env_fog(&G.env, a->x, a->z) > 0.8f, "a fog mission is foggy (%.2f)", env_fog(&G.env, a->x, a->z));
+    CHECK(fabs(hour_now() - 6.1) < 0.1 && floor(G.env.time / 86400.0) == day0 + 1, "a dawn mission waits for the next morning (%.2f h)", hour_now());
+    {
+        double x, z;
+        airport_point(ap, 0, 0, &x, &z);
+        fly_at(x - 800, z - 1200, 250, x + 20000, z - 20000, 140);
+        run(1.0f);
+        for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+        run(0.05f);
+        snap("120_dawn_fog");
+        /* an AA gun 2.3 km away: it would see the jet in clear air, not in this fog */
+        float h = world_bearing(a->x, a->z, x, z);
+        weapons_clear_group(1);
+        double gx = a->x + sinf(h + 1.5708f) * 2300, gz = a->z + cosf(h + 1.5708f) * 2300;
+        a->y = world_height(gx, gz) + 250;
+        CHECK(!aa_fires(gx, gz), "in thick fog an AA gun 2.3 km away doesn't see the jet");
+        campaign_abort();
+        G.set.weather = WX_CLEAR;
+        run(0.1f);
+        CHECK(aa_fires(gx, gz), "in clear air the same gun opens fire");
+        G.set.weather = WX_DYNAMIC;
+        weapons_clear_group(1);
+        weapons_repair();
+    }
+    for (int i = 0; i < 8 && G.cam_shown != CAM_COCKPIT; i++) { tap_hud(0); run(0.1f); }
+
+    /* night: after dark, and a day mission in the afternoon goes right away */
+    campaign_pick(2);
+    campaign_start();
+    run(0.2f);
+    CHECK(fabs(hour_now() - 22.5) < 0.1 && env_sun(&G.env) < 0, "a night mission takes off in the dark (%.2f h)", hour_now());
+    campaign_abort();
+    G.env.time = floor(G.env.time / 86400.0) * 86400.0 + 13.0 * 3600.0;
+    campaign_set_offer(0, MIS_CAS);
+    campaign_pick(0);
+    campaign_start();
+    CHECK(fabs(hour_now() - 13.0) < 0.01 && G.env.mode == WX_CLEAR, "a day mission in the afternoon goes now, clear (%.2f h)", hour_now());
+    campaign_abort();
+
+    /* the conditions are saved with the war */
+    campaign_set_conditions(1, WHEN_NIGHT, SKY_RAIN);
+    campaign_save();
+    campaign_set_conditions(1, WHEN_DAY, SKY_CLEAR);
+    campaign_load();
+    CHECK(CAMP.offer_when[1] == WHEN_NIGHT && CAMP.offer_sky[1] == SKY_RAIN, "the missions' weather is saved with the war (%d %d)", CAMP.offer_when[1], CAMP.offer_sky[1]);
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+}
+
 static void training_test(void)
 {
     Aircraft *a = &G.ac;
@@ -2576,6 +2714,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         radio_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "weather")) {
+        Airport sap;
+        world_start_airport(&sap);
+        weather_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -2958,6 +3103,7 @@ int main(int argc, char **argv)
     mig_test(&ap);
     training_test();
     radio_test(&ap);
+    weather_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

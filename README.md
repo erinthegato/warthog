@@ -30,6 +30,20 @@ Your call goes out on the radio box and the answer comes a moment later.
 
 Calls that make no sense right now are greyed out with the reason underneath. Tap outside the menu to close it.
 
+## Weather and time of day
+
+Campaign missions now come at dawn, in the day, at dusk or at night, in clear skies, cloud, rain or fog.
+The briefing shows each mission's conditions beside it and adds a tip. When you take the mission the clock
+moves on to that time (a dawn mission waits for the next morning) and the sky turns to that weather until
+you land. The first mission of a new war is always in daylight with clear skies.
+
+- **Night:** tap NVG to see the ground.
+- **Rain:** low cloud, and the runway is wet, so the brakes grip less.
+- **Fog:** the ground fades out past a couple of kilometres. Enemy gunners and missile teams see you later
+  too (the SAM radar doesn't care), so the targeting pod is your friend.
+
+Settings > Weather also has "Always fog" for free flight.
+
 ## In trouble
 
 - **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet

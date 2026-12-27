@@ -2043,7 +2043,7 @@ void game_frame(const Input *in, float dt)
         for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0) G.toast[i].t -= dt;
     if (G.tc_msg_t > 0) G.tc_msg_t -= dt;
     if (G.cam_msg_t > 0) G.cam_msg_t -= dt;
-    G.env.mode = G.mode == M_TITLE ? WX_DYNAMIC : G.set.weather;
+    G.env.mode = G.mode == M_TITLE ? WX_DYNAMIC : campaign_weather(G.set.weather);   /* a sortie flies in its own weather */
     /* while you fly, walk or drive, the buttons do the jobs set in Settings > Buttons; menus keep the usual ones */
     Input pin = input_remap(in);
 

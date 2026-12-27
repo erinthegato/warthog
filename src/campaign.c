@@ -18,7 +18,7 @@ Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 2   /* 2: the front in sectors, the pilot record, the wingman setting (1 still loads) */
+#define CAMP_VERSION 3   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather (1, 2 still load) */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -201,6 +201,63 @@ static void make_offer(Mission *m, int type)
     snprintf(m->grid, sizeof m->grid, "%c%c %02d-%02d", 'K' + (((gx / 10) % 6) + 6) % 6, 'N' + (((gz / 10) % 6) + 6) % 6, ((gx % 100) + 100) % 100, ((gz % 100) + 100) % 100);
 }
 
+/* ---- time of day and weather ---- */
+
+const char *campaign_when_name(int w)
+{
+    static const char *n[WHEN_COUNT] = {"Day", "Dawn", "Dusk", "Night"};
+    return w >= 0 && w < WHEN_COUNT ? n[w] : n[0];
+}
+
+const char *campaign_sky_name(int k)
+{
+    static const char *n[SKY_COUNT] = {"Clear", "Cloudy", "Rain", "Fog"};
+    return k >= 0 && k < SKY_COUNT ? n[k] : n[0];
+}
+
+float campaign_when_hour(int w)
+{
+    static const float h[WHEN_COUNT] = {11.0f, 6.1f, 18.4f, 22.5f};
+    return w >= 0 && w < WHEN_COUNT ? h[w] : h[0];
+}
+
+static void pick_conditions(int i)
+{
+    float r = rnd();
+    int w = r < 0.5f ? WHEN_DAY : r < 0.67f ? WHEN_DAWN : r < 0.84f ? WHEN_DUSK : WHEN_NIGHT;
+    r = rnd();
+    int k = r < 0.45f ? SKY_CLEAR : r < 0.7f ? SKY_CLOUDY : r < 0.85f ? SKY_RAIN : SKY_FOG;
+    if (k == SKY_FOG && w == WHEN_DUSK) k = SKY_CLOUDY;   /* fog lies in the morning and at night */
+    C.offer_when[i] = (unsigned char)w;
+    C.offer_sky[i] = (unsigned char)k;
+}
+
+void campaign_set_conditions(int i, int when, int sky)
+{
+    if (i < 0 || i >= CAMP_OFFERS || when < 0 || when >= WHEN_COUNT || sky < 0 || sky >= SKY_COUNT) return;
+    C.offer_when[i] = (unsigned char)when;
+    C.offer_sky[i] = (unsigned char)sky;
+}
+
+/* the weather the sky shows: the sortie's while one is on, else the Settings one */
+int campaign_weather(int setting)
+{
+    static const int wx[SKY_COUNT] = {WX_CLEAR, WX_CLOUDY, WX_RAIN, WX_FOG};
+    if (C.state == CS_NONE) return setting;
+    return wx[C.m_sky >= 0 && C.m_sky < SKY_COUNT ? C.m_sky : 0];
+}
+
+/* the sortie takes off at its time of day (the next one coming), in its weather */
+static void apply_conditions(void)
+{
+    G.env.mode = campaign_weather(G.set.weather);
+    double day = floor(G.env.time / 86400.0);
+    double now = G.env.time - day * 86400.0, want = campaign_when_hour(C.m_when) * 3600.0;
+    if (C.m_when == WHEN_DAY && now > 8.5 * 3600 && now < 15.5 * 3600) return;   /* already daytime: go now */
+    if (want <= now) day += 1;
+    G.env.time = day * 86400.0 + want;
+}
+
 static void make_offers(void)
 {
     g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u);
@@ -211,11 +268,17 @@ static void make_offers(void)
     make_offer(&C.offer[0], MIS_CAS);
     make_offer(&C.offer[1], a < b ? a : b);
     make_offer(&C.offer[2], a < b ? b : a);
+    for (int i = 0; i < CAMP_OFFERS; i++) pick_conditions(i);
+    if (C.sorties == 0) { C.offer_when[0] = WHEN_DAY; C.offer_sky[0] = SKY_CLEAR; }   /* the first sortie of the war: easy */
 }
 
 void campaign_set_offer(int i, int type)
 {
-    if (i >= 0 && i < CAMP_OFFERS && type >= 0 && type < MIS_TYPES) make_offer(&C.offer[i], type);
+    if (i >= 0 && i < CAMP_OFFERS && type >= 0 && type < MIS_TYPES) {
+        make_offer(&C.offer[i], type);
+        C.offer_when[i] = WHEN_DAY;
+        C.offer_sky[i] = SKY_CLEAR;
+    }
 }
 
 int campaign_brief(const Mission *m, char out[][96], int max)
@@ -286,6 +349,15 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("Rockets and the gun are good for trucks.");
         L("Threat medium. Destroy at least six.");
         break;
+    }
+    {
+        int i = (int)(m - C.offer), w = C.m_when, k = C.m_sky;
+        if (i >= 0 && i < CAMP_OFFERS) { w = C.offer_when[i]; k = C.offer_sky[i]; }
+        if (k == SKY_FOG) L("Fog: their gunners see you late. Use the pod to find them.");
+        else if (w == WHEN_NIGHT) L("Night: tap NVG to see the ground.");
+        else if (k == SKY_RAIN) L("Rain: low cloud and a wet runway. Brake early.");
+        else if (w == WHEN_DUSK) L("Dusk: it gets dark while you fly. NVG helps.");
+        else if (w == WHEN_DAWN) L("Dawn: the sun comes up while you fly.");
     }
     L("Suggested loadout: %s", loadout_name(m->loadout));
     #undef L
@@ -449,6 +521,7 @@ static void clear_sortie(void)
 {
     C.state = CS_NONE;
     last_call.text[0] = 0;
+    G.env.mode = G.set.weather;   /* the sortie's weather is over: back to the setting */
     C.airborne = 0;
     C.step = 0; C.step_t = C.quiet_t = 0;
     C.fr_lost = 0;
@@ -505,6 +578,8 @@ void campaign_save(void)
     fwrite(C.sector, sizeof C.sector, 1, f);
     fwrite(&C.rec, sizeof C.rec, 1, f);
     fwrite(&C.wing_off, sizeof C.wing_off, 1, f);
+    fwrite(C.offer_when, sizeof C.offer_when, 1, f);
+    fwrite(C.offer_sky, sizeof C.offer_sky, 1, f);
     save_close(f, p);
 }
 
@@ -546,7 +621,7 @@ void campaign_load(void)
     unsigned head[2] = {0, 0};
     int ok = 0;
     if (f) {
-        ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] == 1 || head[1] == CAMP_VERSION) &&
+        ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] >= 1 && head[1] <= CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
              fread(&C.front_km, sizeof C.front_km, 1, f) == 1 && fread(&C.sorties, sizeof(int), 3, f) == 3 &&
              fread(&C.score, sizeof C.score, 1, f) == 1 && fread(&C.base_cell, sizeof C.base_cell, 1, f) == 1 &&
@@ -559,6 +634,15 @@ void campaign_load(void)
             memset(&C.rec, 0, sizeof C.rec);
             C.rec.landings = C.sorties;
             C.wing_off = 0;
+        }
+        int conds = 0;
+        if (ok && head[1] >= 3)
+            conds = fread(C.offer_when, sizeof C.offer_when, 1, f) == 1 && fread(C.offer_sky, sizeof C.offer_sky, 1, f) == 1;
+        for (int i = 0; i < CAMP_OFFERS; i++)
+            if (C.offer_when[i] >= WHEN_COUNT || C.offer_sky[i] >= SKY_COUNT) conds = 0;
+        if (ok && !conds) {   /* an older war: daylight and clear skies for the missions already offered */
+            memset(C.offer_when, WHEN_DAY, sizeof C.offer_when);
+            memset(C.offer_sky, SKY_CLEAR, sizeof C.offer_sky);
         }
         fclose(f);
     }
@@ -578,12 +662,15 @@ void campaign_pick(int i)
 {
     if (i < 0 || i >= CAMP_OFFERS) return;
     C.m = C.offer[i];
+    C.m_when = C.offer_when[i];
+    C.m_sky = C.offer_sky[i];
 }
 
 void campaign_start(void)
 {
     clear_sortie();
     C.state = CS_ACTIVE;
+    apply_conditions();
     C.rounds0 = weapons_gun_rounds();
     weapons_kills_reset();
     migs_kills_reset();
