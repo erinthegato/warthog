@@ -7,10 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     container: vitasdk/vitasdk:latest
     steps:
-      - run: |
+      - shell: bash
+        run: |
+          set +e
           L=$VITASDK/arm-vita-eabi/lib
-          mkdir /tmp/v && cd /tmp/v && arm-vita-eabi-ar x $L/libvita2d.a && ls
-          for o in *.o *.obj; do [ -f "$o" ] || continue; echo "== $o"; arm-vita-eabi-nm $o | grep " T " ; done
-          for f in vita2d_end_drawing vita2d_swap_buffers vita2d_start_drawing_advanced vita2d_pool_reset vita2d_pool_memalign vita2d_init_advanced_with_msaa vita2d_wait_rendering_done vita2d_common_dialog_update; do
-            for o in *.o *.obj; do [ -f "$o" ] || continue; arm-vita-eabi-objdump -dr --no-show-raw-insn $o | awk -v F="<$f>:" '$0 ~ F {p=1} /^$/{p=0} p' | grep -E "<$f>:|bl|blx|R_ARM_THM_CALL|R_ARM_CALL|movw|movt" | head -80; done
+          mkdir /tmp/v && cd /tmp/v && arm-vita-eabi-ar x $L/libvita2d.a
+          arm-vita-eabi-nm vita2d.o | grep " T "
+          arm-vita-eabi-objdump -dr --no-show-raw-insn vita2d.o > d.txt
+          for f in vita2d_end_drawing vita2d_swap_buffers vita2d_start_drawing_advanced vita2d_pool_reset vita2d_pool_memalign vita2d_wait_rendering_done; do
+            echo "##### $f"; awk -v F="<$f>:" '$0 ~ F {p=1} /^$/{p=0} p' d.txt | grep -E "<$f>|R_ARM|bl" | head -60
           done
+          echo "##### pool alloc"; grep -n "pool" d.txt | head -40
+          arm-vita-eabi-strings -a vita2d.o | head -40
