@@ -57,6 +57,9 @@ void plat_parallel(int count, void (*fn)(int index, void *user), void *user);
 void plat_parallel_start(int count, void (*fn)(int index, void *user), void *user);
 void plat_parallel_wait(void);
 int plat_cores(void);
+/* run fn(user) on a thread of its own, for slow loading that should not hold up the screen.
+   The test build runs it at once, so the pictures come out the same every time. */
+void plat_thread(void (*fn)(void *), void *user);
 /* a clock in seconds, for measuring how long a frame's work takes */
 double plat_seconds(void);
 /* 0 = skip drawing this frame (the automatic test runs faster that way); the Vita always draws */

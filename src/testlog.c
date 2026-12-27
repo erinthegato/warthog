@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 #include "testlog.h"
+#include "audio.h"
 #include "game.h"
 #include "campaign.h"
 #include "replay.h"
@@ -26,6 +27,7 @@ typedef struct {
 static struct {
     double t0;                   /* plat_seconds at game_init */
     float start_s;               /* how long the game took to show its first frame */
+    float sounds_s;              /* ... and to finish decoding the sound effects (0 = not yet) */
     double played;               /* seconds since the first frame */
     int frames;
     Bin bin[P_COUNT];
@@ -185,6 +187,10 @@ void testlog_frame(float frame_ms, float work_ms)
     } else {
         L.played += frame_ms / 1000.0;
     }
+    if (L.sounds_s == 0 && audio_ready()) {
+        L.sounds_s = (float)(plat_seconds() - L.t0);
+        testlog_event("Sounds loaded %.1f s after start", L.sounds_s);
+    }
     L.frames++;
     int p = place_now();
     Bin *b = &L.bin[p];
@@ -240,7 +246,7 @@ int testlog_lines(char out[][TESTLOG_COLS], int max)
     LINE("Warthog %s test log, run %d, written %s. Played %d min %02d s.", GAME_VERSION, L.run, when,
          (int)(L.played / 60), (int)L.played % 60);
     for (int i = 0; i < 3; i++) if (L.last_run[i][0]) LINE("%s", L.last_run[i]);
-    LINE("Crash dumps on the memory card: %d. 3D drawn by: %s. Start-up: %.1f s.", L.dumps_at_start, r3d_mode(), L.start_s);
+    LINE("Crash dumps on the memory card: %d. 3D drawn by: %s. Start-up: %.1f s, sounds %.1f s.", L.dumps_at_start, r3d_mode(), L.start_s, L.sounds_s);
     PlatMem m;
     plat_memory(&m);
     if (m.free_user >= 0 && m.free_user < L.mem_low.free_user) L.mem_low.free_user = m.free_user;

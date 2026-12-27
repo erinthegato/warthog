@@ -324,9 +324,31 @@ static int audio_thread(SceSize args, void *argp)
     return 0;
 }
 
-static void audio_start(void)
+/* made before game_init: the sounds load on their own thread and lock it as each one is ready */
+static void audio_mutex_make(void)
 {
     audio_mutex_ok = sceKernelCreateLwMutex(&audio_mutex, "wh_audio", 0, 0, NULL) >= 0;
+}
+
+typedef struct { void (*fn)(void *); void *user; } ThreadArg;
+static int thread_entry(SceSize len, void *argp)
+{
+    (void)len;
+    ThreadArg *a = argp;
+    a->fn(a->user);
+    return sceKernelExitDeleteThread(0);
+}
+
+void plat_thread(void (*fn)(void *), void *user)
+{
+    ThreadArg a = {fn, user};
+    /* a little below the game's own priority, so the title keeps drawing while it works */
+    SceUID th = sceKernelCreateThread("wh_loader", thread_entry, 0x10000110, 0x40000, 0, 0, NULL);
+    if (th < 0 || sceKernelStartThread(th, sizeof a, &a) < 0) fn(user);   /* no thread: just do it now */
+}
+
+static void audio_start(void)
+{
     SceUID th = sceKernelCreateThread("wh_audio", audio_thread, 0x10000100, 0x40000, 0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
@@ -366,6 +388,7 @@ int main(void)
     par_init();
     r3d_opt.threads = plat_cores();
     plat_make_data_dir();
+    audio_mutex_make();
     game_init();   /* loads the settings too */
     /* draw the 3D with the graphics chip if it can; otherwise the CPU does it as before */
     if (G.set.gpu) r3dg_init();

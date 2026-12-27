@@ -208,6 +208,7 @@ void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
     plat_parallel_start(count, fn, user);
     plat_parallel_wait();
 }
+void plat_thread(void (*fn)(void *), void *user) { fn(user); }
 int plat_cores(void) { return par_enabled() ? 1 + SOFT_WORKERS : 1; }
 int plat_want_picture(void) { return soft_draw; }
 

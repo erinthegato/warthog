@@ -87,4 +87,8 @@ double world_dist(double x0, double z0, double x1, double z1);
 /* compass bearing from one point to another, radians 0..2pi (0 = north) */
 float world_bearing(double x0, double z0, double x1, double z1);
 
+/* several cores building terrain at once: 1 stops the shared caches being written, 0 lets them again */
+void world_cache_freeze(int on);
+int world_cache_frozen(void);
+
 #endif

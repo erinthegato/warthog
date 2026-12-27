@@ -272,6 +272,7 @@ static float grid_h(int32_t gx, int32_t gz)
     if (cache[k].ok && cache[k].x == gx && cache[k].z == gz) return cache[k].h;
     float h = (float)world_height(gx * cell_size(0), gz * cell_size(0));
     if (h < 0) h = 0;
+    if (world_cache_frozen()) return h;   /* other cores are reading it */
     cache[k].x = gx; cache[k].z = gz; cache[k].h = h; cache[k].ok = 1;
     return h;
 }
@@ -447,18 +448,14 @@ static int scene_levels(const SceneOptions *opt, double alt)
     return n;
 }
 
-static void draw_terrain(const SceneOptions *opt, float time_real)
+/* the chunks one frame wants, in drawing order */
+typedef struct { int L, edges; int32_t i, j; Chunk *c; } Want;
+#define MAX_WANT 640
+static Want g_want[MAX_WANT];
+
+static int list_wanted(const R3DCam *cam)
 {
-    const R3DCam *cam = r3d_camera();
-    g_levels = scene_levels(opt, cam->y);
-    g_stamp++;
-    g_ox = floor(cam->x / 4096) * 4096;
-    g_oz = floor(cam->z / 4096) * 4096;
-    float tree_range = opt->trees == 0 ? 0 : opt->trees == 1 ? 900 : 1600;
-    int jobs = r3d_rec_ok() || (r3d_rec_reset(), r3d_rec_ok());
-    g_njobs = 0;
-    g_job_time = time_real;
-    g_job_range = tree_range;
+    int n = 0;
     /* draw from the finest ring outward so the near ground fills the depth first */
     for (int L = 0; L < g_levels; L++) {
         double s = BASE * (1 << L);
@@ -470,7 +467,6 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
         for (int32_t j = j0; j < j0 + 8; j++)
             for (int32_t i = i0; i < i0 + 8; i++) {
                 if (L > 0 && i >= ci - 2 && i < ci + 2 && j >= cj - 2 && j < cj + 2) continue;  /* finer ring is here */
-                (void)top;
                 int edges = 0;
                 if (!top) {
                     if (i == i0) edges |= 1;
@@ -485,18 +481,84 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
                     double dz = fmax(0.0, fmax(j * s - cam->z, cam->z - (j + 1) * s));
                     if (dx * dx + dz * dz > (double)SL.fog_end * SL.fog_end * 1.03) continue;
                 }
-                Chunk *c = get_chunk(L, i, j);
-                if (!c) continue;
-                int trees = L == 0 && tree_range > 0;
-                if (jobs) {
-                    if (g_njobs >= MAX_JOBS) run_jobs();
-                    ChunkJob *jb = &g_jobs[g_njobs++];
-                    jb->c = c; jb->edges = edges; jb->trees = trees;
-                    continue;
-                }
-                draw_chunk(c, edges, time_real, NULL);
-                if (trees) draw_trees_of(c, tree_range, NULL);
+                if (n >= MAX_WANT) return n;
+                Want *w = &g_want[n++];
+                w->L = L; w->i = i; w->j = j; w->edges = edges; w->c = NULL;
             }
+    }
+    return n;
+}
+
+/* Arriving somewhere new (a sortie, the title, a jump on the map) needs a couple of hundred new
+   chunks in one frame. Instead of one core building them all, every core builds some. */
+static Want *g_build[MAX_WANT];
+static void build_job(int k, void *user)
+{
+    (void)user;
+    Want *w = g_build[k];
+    build_chunk(w->c, w->L, w->i, w->j);
+}
+
+static void build_missing(int n)
+{
+    if (!g_chunks) g_chunks = calloc(CACHE, sizeof(Chunk));
+    if (!g_chunks || plat_cores() < 2) return;
+    int nb = 0;
+    for (int k = 0; k < n; k++) {
+        Want *w = &g_want[k];
+        uint32_t h = hash32((uint32_t)w->i * 73856093u ^ (uint32_t)w->j * 19349663u ^ (uint32_t)w->L * 83492791u);
+        Chunk *victim = NULL;
+        int found = 0;
+        for (int p = 0; p < 12; p++) {
+            Chunk *c = &g_chunks[(h + p) & (CACHE - 1)];
+            if (c->used && c->level == w->L && c->ix == w->i && c->iz == w->j) { c->stamp = g_stamp; found = 1; break; }
+            if (c->stamp == g_stamp) continue;   /* already wanted or being built this frame */
+            if (!victim || !c->used || (victim->used && c->stamp < victim->stamp)) victim = c;
+        }
+        if (found || !victim) continue;      /* no free slot: get_chunk builds it the usual way */
+        victim->used = 0;                    /* not findable until it is built */
+        victim->stamp = g_stamp;
+        w->c = victim;
+        g_build[nb++] = w;
+    }
+    if (nb == 0) return;
+    if (nb < 4) {
+        for (int k = 0; k < nb; k++) build_job(k, NULL);
+        return;
+    }
+    r3d_sync();   /* the cores may still be drawing the sky */
+    world_cache_freeze(1);
+    plat_parallel(nb, build_job, NULL);
+    world_cache_freeze(0);
+}
+
+static void draw_terrain(const SceneOptions *opt, float time_real)
+{
+    const R3DCam *cam = r3d_camera();
+    g_levels = scene_levels(opt, cam->y);
+    g_stamp++;
+    g_ox = floor(cam->x / 4096) * 4096;
+    g_oz = floor(cam->z / 4096) * 4096;
+    float tree_range = opt->trees == 0 ? 0 : opt->trees == 1 ? 900 : 1600;
+    int jobs = r3d_rec_ok() || (r3d_rec_reset(), r3d_rec_ok());
+    g_njobs = 0;
+    g_job_time = time_real;
+    g_job_range = tree_range;
+    int n = list_wanted(cam);
+    build_missing(n);
+    for (int k = 0; k < n; k++) {
+        const Want *w = &g_want[k];
+        Chunk *c = get_chunk(w->L, w->i, w->j);
+        if (!c) continue;
+        int trees = w->L == 0 && tree_range > 0;
+        if (jobs) {
+            if (g_njobs >= MAX_JOBS) run_jobs();
+            ChunkJob *jb = &g_jobs[g_njobs++];
+            jb->c = c; jb->edges = w->edges; jb->trees = trees;
+            continue;
+        }
+        draw_chunk(c, w->edges, time_real, NULL);
+        if (trees) draw_trees_of(c, tree_range, NULL);
     }
     run_jobs();
 }

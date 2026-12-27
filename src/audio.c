@@ -102,13 +102,28 @@ static int load(int id)
             out[i] = (short)(sum / ch);
         }
     }
-    snd[id].data = out;
-    snd[id].len = n;
-    snd[id].rate = rate;
-    snd[id].loop_start = 0;
-    if (id < SND_NUM_LOOPS) make_loop(&snd[id]);
+    Sound s;
+    memset(&s, 0, sizeof s);
+    s.data = out;
+    s.len = n;
+    s.rate = rate;
+    if (id < SND_NUM_LOOPS) make_loop(&s);
+    /* the sound mixer may be playing already: hand it over whole */
+    plat_audio_lock();
+    snd[id] = s;
+    plat_audio_unlock();
     return 1;
 }
+
+/* decoding every sound takes the Vita a second or more, so it happens while the title is up */
+static volatile int g_loaded;
+static void load_all(void *user)
+{
+    (void)user;
+    for (int i = 0; i < SND_COUNT; i++) load(i);
+    g_loaded = 1;
+}
+int audio_ready(void) { return g_loaded; }
 
 int audio_init(void)
 {
@@ -116,7 +131,6 @@ int audio_init(void)
     int count = 0;
     for (int i = 0; i < MAX_VOICES; i++) voices[i].id = -1;
     for (int i = 0; i < SND_NUM_LOOPS; i++) { loops[i].pitch = loops[i].want_pitch = 1; }
-    for (int i = 0; i < SND_COUNT; i++) count += load(i);
     char p[256];
     snprintf(p, sizeof p, "%ssnd/music_title.ogg", plat_asset_dir());
     int err = 0;
@@ -127,6 +141,7 @@ int audio_init(void)
         count++;
     }
     ready = 1;
+    plat_thread(load_all, NULL);
     return count;
 }
 

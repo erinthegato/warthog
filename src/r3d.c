@@ -891,6 +891,8 @@ static void r3d_wait(void)
     g_busy = 0;
 }
 
+void r3d_sync(void) { r3d_wait(); }
+
 void r3d_flush(void)
 {
     if (g_ncmd == 0 || r3d_gpu) return;

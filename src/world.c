@@ -262,11 +262,20 @@ int world_extra_airport(Airport *out)
     return 1;
 }
 
+/* while several cores build terrain at once nobody may write the cache: a miss is worked out and not kept */
+static volatile int g_frozen;
+void world_cache_freeze(int on) { g_frozen = on; }
+int world_cache_frozen(void) { return g_frozen; }
+
 int airport_in_cell(int32_t cx, int32_t cz, Airport *out)
 {
     int64_t id = world_cell_id(cx, cz);
     uint32_t slot = hash32((uint32_t)cx * 2654435761u ^ (uint32_t)cz * 40503u) & 511u;
     CacheSlot *s = &g_cache[slot];
+    if (g_frozen && (!s->filled || s->cell != id)) {
+        airport_compute(cx, cz, out);
+        return out->valid;
+    }
     if (!s->filled || s->cell != id) {
         s->cell = id;
         s->filled = 1;
