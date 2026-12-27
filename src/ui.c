@@ -635,18 +635,23 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_TRAIN, T_FREE, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_SETTINGS, T_HELP };
 
 /* the main menu: rows from TITLE_Y, TITLE_RH apart */
-#define TITLE_Y 172
-#define TITLE_RH 48
+#define TITLE_Y 156
+#define TITLE_RH 43
 
 static int title_items(Item *it, const char **about)
 {
     int n = 0;
     #define ADD(ID, TXT, ABOUT) do { it[n].id = ID; strcpy(it[n].label, TXT); it[n].enabled = 1; about[n++] = ABOUT; } while (0)
-    if (G.has_save) ADD(T_CONTINUE, "Continue the campaign", "Back to the war where you left it");
-    ADD(T_NEW, G.has_save ? "New campaign" : "Campaign", "A new war: start the jet at the main base");
+    static char cont[80], map[64];
+    int sm = G.has_save ? game_save_map() : -1;
+    snprintf(cont, sizeof cont, "Back to the war on %s, where you left it", world_map_name(sm < 0 ? 0 : sm));
+    snprintf(map, sizeof map, "Map:  <  %s  >", world_map_name(G.set.map));
+    if (G.has_save) ADD(T_CONTINUE, "Continue the campaign", cont);
+    ADD(T_NEW, G.has_save ? "New campaign" : "Campaign", "A new war on the map below: start the jet at the main base");
+    ADD(T_MAP, map, world_map_about(G.set.map));
     ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
     ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
     ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
@@ -690,8 +695,18 @@ static void title_input(const Input *in)
     const char *about[8];
     int n = title_items(it, about);
     G.title_cursor = move_cursor(in, G.title_cursor, n);
+    /* the Map row: left/right (or a tap on its left or right half) picks the map */
+    if (G.title_cursor >= 0 && G.title_cursor < n && it[G.title_cursor].id == T_MAP && (in->pressed & (BTN_LEFT | BTN_RIGHT))) {
+        game_title_map(G.set.map + ((in->pressed & BTN_LEFT) ? -1 : 1));
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.1f);
+        return;
+    }
     if (in->tapped) {
-        for (int i = 0; i < n; i++) if (in->ty >= TITLE_Y + i * TITLE_RH && in->ty < TITLE_Y + (i + 1) * TITLE_RH && fabsf(in->tx - SCREEN_W / 2) < 200) { G.title_cursor = i; goto choose; }
+        for (int i = 0; i < n; i++) if (in->ty >= TITLE_Y + i * TITLE_RH && in->ty < TITLE_Y + (i + 1) * TITLE_RH && fabsf(in->tx - SCREEN_W / 2) < 200) {
+            G.title_cursor = i;
+            if (it[i].id == T_MAP) { game_title_map(G.set.map + (in->tx < SCREEN_W / 2 ? -1 : 1)); audio_play(SND_CLICK_BUTTON, 0.6f, 1.1f); return; }
+            goto choose;
+        }
     }
     if (!(in->pressed & BTN_CROSS)) return;
 choose:
@@ -699,6 +714,7 @@ choose:
     switch (it[G.title_cursor].id) {
     case T_CONTINUE: if (!game_load()) toast(C_BAD, "Could not load the save"); break;
     case T_NEW: if (G.has_save) { G.mode = M_CONFIRM_NEW; G.cursor = 1; } else game_new(); break;
+    case T_MAP: game_title_map(G.set.map + 1); break;
     case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
     case T_FREE: game_practice(PR_FREE); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;

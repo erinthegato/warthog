@@ -24,6 +24,13 @@ typedef struct {
     char code[5];
 } Airport;
 
+/* the maps: the same war, a different land. Each has its own main base. */
+enum { MAP_PLAINS, MAP_COAST, WORLD_MAPS };
+void world_set_map(int map);                  /* MAP_*; takes the forward strip away like world_set_seed */
+int world_map(void);
+const char *world_map_name(int map);          /* "Talon Plains", "Gull Coast" */
+const char *world_map_about(int map);         /* one line on what the land is like */
+unsigned world_gen(void);                     /* goes up whenever the land changes (seed, map, strip) */
 void world_set_seed(uint32_t seed);
 uint32_t world_seed(void);
 
