@@ -3989,6 +3989,30 @@ int main(int argc, char **argv)
         CHECK(!crashed, "with no new crash dumps the last run should not show as a crash");
     }
     G.mode = M_HELP; run(0.2f); snap("36_help");
+    {
+        /* the controls come in pages: R turns forward, L back, a tap on a tab jumps there */
+        int n = ui_help_pages(), p0 = ui_help_page();
+        press(BTN_R); run(0.1f);
+        CHECK(ui_help_page() == (p0 + 1) % n && G.mode == M_HELP, "R should turn the controls page (%d)", ui_help_page());
+        snap("36b_help_engines");
+        press(BTN_L); run(0.1f);
+        CHECK(ui_help_page() == p0, "L should turn back (%d)", ui_help_page());
+        float tw = (SCREEN_W - 80) / (float)n;
+        tap(40 + tw * (n - 1) + tw / 2, 58 + 22); run(0.1f);
+        CHECK(ui_help_page() == n - 1 && G.mode == M_HELP, "a tap on the last tab should show the credits (%d)", ui_help_page());
+        snap("36c_help_credits");
+        tap(40 + tw * 2 + tw / 2, 58 + 22); run(0.1f);
+        snap("36d_help_weapons");
+        press(BTN_CIRCLE); run(0.1f);
+        CHECK(G.mode != M_HELP, "O should close the controls");
+        int back = G.mode;
+        G.mode = M_HELP; tap(40 + tw / 2, 58 + 22); run(0.1f);
+        G.mode = back;
+        /* a thumb a little off a HUD button still hits it */
+        CHECK(ui_hud_touch(566 + 26, 8 + 38 + 10) == HB_CAM, "a tap just under CAM should count as CAM (%d)", ui_hud_touch(566 + 26, 56));
+        CHECK(ui_hud_touch(566 + 26, 8 + 38 + 30) == 0, "a tap well away from the buttons should hit none");
+        CHECK(ui_hud_touch(618, 27) == HB_CAM && ui_hud_touch(620, 27) == HB_TIME, "the gap between buttons splits down the middle");
+    }
     game_start_walk();   /* back at the foot of the ladder */
     run(2.5f);
     CHECK(G.ladder == 0, "the ladder should go back up after climbing down (%.2f)", G.ladder);

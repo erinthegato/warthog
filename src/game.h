@@ -238,7 +238,9 @@ void ui_hud(void);
 void ui_draw_mode(void);
 void ui_input(const Input *in);
 const char *ui_pause_label(int i);         /* a pause menu line, for the tests */
-int ui_title_row(const char *label);        /* the main menu row with this label, or -1, for the tests */
+int ui_title_row(const char *label);
+int ui_help_page(void);                     /* the controls page showing, for the tests */
+int ui_help_pages(void);        /* the main menu row with this label, or -1, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */
 void ui_map_image(void);                     /* draw the map picture (instead of the 3D one) */
 void fmt_speed(char *buf, int n, float ms);
