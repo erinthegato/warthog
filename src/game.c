@@ -1754,7 +1754,7 @@ static void title_update(float dt)
 static void sounds_update(float dt)
 {
     static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1, prev_eng[2];
-    static float prev_spdbrk; static int prev_sb_dir;
+    static float prev_spdbrk, prev_skid; static int prev_sb_dir;
     static float prev_gear_pos = 1; static int prev_gear_moving, prev_talk;
     static float prev_flash, run, thr;
     static int prev_step, prev_stall, prev_low_fuel, voice_q = -1;
@@ -1873,6 +1873,9 @@ static void sounds_update(float dt)
         /* gear motor and autopilot chime, but not when a plane is first set up */
         if (prev_type == a->type && prev_mode != M_TITLE && !a->crashed) {
             if (a->gear_down != prev_gear && s->retract) audio_play(SND_GEAR, 0.6f, 1.0f);
+            /* the tyres chirp when they start to slide sideways */
+            if (a->on_ground && !a->crashed && a->skid > 0.5f && prev_skid <= 0.5f && m == M_FLY) audio_play(SND_TOUCHDOWN, 0.35f, 1.25f);
+            prev_skid = a->on_ground ? a->skid : 0;
             /* the speed brakes: a hydraulic whoosh as they start to open or close */
             {
                 int sb_dir = a->spd_brake > prev_spdbrk + 1e-4f ? 1 : a->spd_brake < prev_spdbrk - 1e-4f ? -1 : 0;

@@ -554,7 +554,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     /* the air the plane flies through */
     float wx = 0, wz = 0;
     env_wind(env, a->x, a->z, a->y, agl, &wx, &wz);
-    if (agl < 30) { float k = agl < 0 ? 0 : (float)agl / 30.0f; wx *= 0.4f + 0.6f * k; wz *= 0.4f + 0.6f * k; }
+    if (agl < 30) { float k = agl < 0 ? 0 : (float)agl / 30.0f; wx *= 0.6f + 0.4f * k; wz *= 0.6f + 0.4f * k; }
     a->wind_x = wx;
     a->wind_z = wz;
     if (!a->on_ground) {
@@ -713,7 +713,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
 
     if (a->on_ground) {
         /* rolling on the wheels: heading, pitch and speed along the ground */
-        float hdg = a->heading, pitch = a->pitch;
+        float hdg = a->heading, pitch = a->pitch - a->susp_p;   /* take off the oleo's dip first */
         float fx = sinf(hdg), fz = cosf(hdg);
         double ga = gnd(a->x + fx * 4, a->z + fz * 4), gb = gnd(a->x - fx * 4, a->z - fz * 4);
         float ground_ang = atanf((float)((ga - gb) / 8.0));
@@ -723,27 +723,46 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         if (N < 0) N = 0;
         Airport ap;
         int on_paved = airport_at(a->x, a->z, &ap) && ap.size != AP_STRIP;
-        /* rolling: tyres on concrete or grass. Braking: anti-skid brakes grip about 0.45 of the
-         * weight on the wheels on concrete, less on grass, and less while the wings still lift */
-        float mu = on_paved ? 0.018f : 0.05f;
-        if (c.brakes || a->park_brake) mu = a->park_brake && fabsf(spd) < 1 ? 2.0f : on_paved ? 0.45f : 0.3f;
+        float rain = env_rain(env, a->x, a->z), wet = clampf(rain * 1.5f, 0, 1);
+        float sp = fabsf(spd);
+        float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
+        /* toe brakes: X brakes both main wheels; steering while braking brakes the inside wheel
+         * harder, so the jet pivots like a real one taxiing on differential brakes */
+        float bl = 0, br = 0;
+        if (c.brakes) { bl = 1 - fmaxf(0, steer) * 0.85f; br = 1 + fminf(0, steer) * 0.85f; }
+        float bmean = (bl + br) * 0.5f, bdiff = bl - br;   /* bdiff > 0: the left wheel is braked harder */
+        /* rolling: tyres on concrete or grass, a little more drag as they speed up, and a little
+         * extra push needed to get a parked jet moving. Braking: anti-skid brakes grip about half
+         * the weight on the wheels on dry concrete, less when fast, wet or on grass */
+        float mu_roll = (on_paved ? 0.015f : 0.05f) + sp * 0.0001f;
+        if (sp < 0.3f) mu_roll *= 1.8f;
+        float mu_brk = on_paved ? (0.52f - 0.12f * clampf(sp / 70.0f, 0, 1)) * (1 - 0.4f * wet) : 0.3f * (1 - 0.3f * wet);
+        float mu = mu_roll + mu_brk * bmean;
+        if (a->park_brake) mu = fabsf(spd) < 1 ? 2.0f : fmaxf(mu, mu_brk);
         float spd_new = spd + along / m * dt;
         float fd = mu * N / m * dt;
         if (spd_new > fd) spd_new -= fd;
         else if (spd_new < -fd) spd_new += fd;
         else spd_new = 0;
         if (spd_new < 0 && a->throttle < 0.05f && spd >= 0) spd_new = 0;  /* no rolling back on its own */
-        /* steering: the nose wheel when slow (it can't turn hard at speed or the jet would tip),
-         * the rudder once there is air over it; the tail also turns the nose into a crosswind */
-        float sp = fabsf(spd);
-        float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
-        float rmin = 7 + s->length * 0.35f;
-        float nws = steer * fminf(sp / rmin, fminf(0.5f, 0.25f * G_ACC / fmaxf(sp, 1)));
-        nws *= clampf((45.0f - sp) / 20.0f, 0.3f, 1.0f);
-        float hrate = nws * (spd < 0 ? -1 : 1);
-        if (spd > 0) hrate += c.yaw * 0.12f * auth + beta_wind * 0.12f * auth + asym * s->eng_yaw * 0.4f;
-        hdg += hrate * dt;
-        a->rate[2] = hrate;
+        /* turning. The nose wheel steers up to about 50 degrees while taxiing, but at speed only a
+         * few degrees before the tyres would slide, and not at all once the nose lifts. The rudder
+         * takes over as air flows over the tail. The tall tails turn the nose into a crosswind, and
+         * one engine pushing harder than the other swings it too */
+        float wb = s->length * 0.33f, track = wing_span(s) * 0.3f;
+        int nose_down = pitch < ground_ang + 0.03f;
+        float dlim = atanf(0.3f * G_ACC * wb / fmaxf(sp * sp, 1));
+        float delta = nose_down ? steer * fminf(0.87f, dlim) : 0;
+        float r_t = spd * tanf(delta) / wb;
+        if (spd > 0) {
+            r_t += c.yaw * 0.05f * auth;   /* the rudder: the tyres hold the jet straight, so only a little on the ground */
+            r_t += beta_wind * 0.25f * auth * (nose_down ? 0.5f : 1.0f);
+            r_t += asym * s->eng_yaw * (nose_down ? 0.4f : 0.8f);
+        }
+        r_t -= bdiff * fminf(sp / (track * 0.6f), mu_brk * G_ACC * 0.35f / fmaxf(sp, 1));
+        /* the jet has weight to swing round, so it takes a moment to start and stop turning */
+        a->rate[2] += (r_t - a->rate[2]) * fminf(1, dt * 4 / sqrtf(m / 16000.0f));
+        hdg += a->rate[2] * dt;
         /* lifting the nose for take-off */
         float vr = s->vr;
         float pmax = fminf(0.26f, asinf(clampf(s->gear_h / (s->length * 0.5f), 0, 1)) * 0.85f);
@@ -753,10 +772,38 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         pitch = clampf(pitch, ground_ang, ground_ang + pmax);
         a->rate[0] = prate;
         a->rate[1] = 0;
-        float bank = a->bank * (1 - fminf(1, dt * 4));
-        rot_from_hpb(a->rot, hdg, pitch, bank);
-        a->vel[0] = fx * spd_new;
-        a->vel[2] = fz * spd_new;
+        /* the tyres: a turn leaves the jet sliding a little sideways until the tyres pull it round.
+         * They grip hard on dry concrete, less when wet, when braking hard or on grass, so too much
+         * steering at speed or a strong crosswind on a slippery runway makes it skid */
+        float rx = fz, rz = -fx;
+        float lat = a->vel[0] * rx + a->vel[2] * rz;
+        {
+            float vrel = lat - (a->wind_x * rx + a->wind_z * rz);
+            float side_area = s->length * s->fus_h * 1.6f;
+            lat -= 0.5f * rho * side_area * 0.8f * vrel * fabsf(vrel) / m * dt;   /* the crosswind pushes on the side */
+            float slip = fabsf(lat) / fmaxf(sp, 1.5f);
+            float mu_lat = (on_paved ? 0.7f : 0.4f) * (1 - 0.35f * wet) * sqrtf(fmaxf(0.15f, 1 - 0.8f * bmean * bmean));
+            float grip = mu_lat * fminf(1, slip / 0.1f) * N / m * dt;
+            a->skid = clampf((slip - 0.1f) * 5, 0, 1) * clampf(fabsf(lat) - 0.5f, 0, 1);
+            if (fabsf(lat) <= grip) lat = 0;
+            else lat -= copysignf(grip, lat);
+        }
+        /* the oleos: the nose dips under braking and rises a touch under power, the jet leans out
+         * in a turn, and grass is bumpy */
+        float a_long = (spd_new - spd) / fmaxf(dt, 1e-3f);
+        float dip = nose_down ? clampf(a_long * 0.004f, -0.03f, 0.015f) : 0;
+        float lean = clampf(-spd_new * a->rate[2] * 0.006f, -0.04f, 0.04f);
+        if (!on_paved && sp > 1) {
+            float ph = (float)(a->x * 0.41 + a->z * 0.57);
+            float amp = 0.008f * fminf(sp / 15.0f, 1);
+            dip += amp * sinf(ph * 1.3f);
+            lean += amp * sinf(ph * 0.9f + 2.0f);
+        }
+        a->susp_p += (dip - a->susp_p) * fminf(1, dt * 6);
+        float bank = a->bank + (lean - a->bank) * fminf(1, dt * 6);
+        rot_from_hpb(a->rot, hdg, pitch + a->susp_p, bank);
+        a->vel[0] = fx * spd_new + rx * lat;
+        a->vel[2] = fz * spd_new + rz * lat;
         a->vel[1] = 0;
         a->x += a->vel[0] * dt;
         a->z += a->vel[2] * dt;
@@ -765,6 +812,8 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         /* enough lift to fly? */
         if (Fw[1] > 0 && V > vr * 0.9f) {
             a->on_ground = 0;
+            a->susp_p = 0;
+            a->skid = 0;
             a->vel[1] = Fw[1] / m * dt + 0.3f;
             a->y += 0.05;
         }
@@ -873,9 +922,11 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         a->touchdown = 1;
         a->touchdown_vs = vs;
         a->ap_on = 0;
-        /* the wheels roll along the nose's direction; sideways drift is scrubbed off */
-        a->vel[0] = fx * spd;
-        a->vel[2] = fz * spd;
+        /* any sideways drift left from a crab into a crosswind goes onto the tyres, which scrub it off */
+        float lat = clampf(a->vel[0] * fz - a->vel[2] * fx, -6, 6);
+        a->vel[0] = fx * spd + fz * lat;
+        a->vel[2] = fz * spd - fx * lat;
+        a->susp_p = 0;
         a->vel[1] = 0;
         memset(a->rate, 0, sizeof a->rate);
     }
