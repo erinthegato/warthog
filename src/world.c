@@ -44,8 +44,10 @@ int64_t world_cell_id(int32_t cx, int32_t cz) { return (int64_t)(((uint64_t)(uin
 
 void world_cell_of(double x, double z, int32_t *cx, int32_t *cz)
 {
-    *cx = (int32_t)floor(x / AIRPORT_CELL);
-    *cz = (int32_t)floor(z / AIRPORT_CELL);
+    /* clamped, so a wild position can never overflow the square numbers */
+    double fx = floor(x / AIRPORT_CELL), fz = floor(z / AIRPORT_CELL);
+    *cx = (int32_t)(fx > -1e9 ? (fx < 1e9 ? fx : 1e9) : -1e9);
+    *cz = (int32_t)(fz > -1e9 ? (fz < 1e9 ? fz : 1e9) : -1e9);
 }
 
 void airport_axes(const Airport *a, double *ax, double *az, double *cx, double *cz)

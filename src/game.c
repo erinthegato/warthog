@@ -244,18 +244,33 @@ void game_save(void)
 }
 
 /* a save whose numbers the game could never have written (a damaged file): treated as no save */
+static int in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
+
 static int save_ok(const SaveData *d)
 {
     const Aircraft *a = &d->ac;
     if (a->type < 0 || a->type >= NUM_PLANES || !isfinite(d->env_time) || d->env_time < 0) return 0;
     if (!isfinite(a->x) || !isfinite(a->y) || !isfinite(a->z) || fabs(a->x) > 1e8 || fabs(a->z) > 1e8 || fabs(a->y) > 1e6) return 0;
-    for (int k = 0; k < 3; k++) if (!isfinite(a->vel[k]) || !isfinite(a->rate[k])) return 0;
+    /* faster than 2 km/s or spinning faster than 20 rad/s is junk, not a jet */
+    for (int k = 0; k < 3; k++) if (!isfinite(a->vel[k]) || !isfinite(a->rate[k]) || fabsf(a->vel[k]) > 2000 || fabsf(a->rate[k]) > 20) return 0;
     for (int k = 0; k < 9; k++) if (!isfinite(a->rot[k])) return 0;
     if (!isfinite(a->fuel) || !isfinite(a->throttle) || a->flaps < 0 || a->flaps > 2) return 0;
     if (a->apu_state < SYS_OFF || a->apu_state > SYS_RUN || a->ap_mode < AP_HDG || a->ap_mode > AP_NAV) return 0;
     for (int e = 0; e < 2; e++) if (a->eng_state[e] < SYS_OFF || a->eng_state[e] > SYS_RUN) return 0;
     for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] > STORE_FUEL) return 0;
     if (a->cockpit_lt < 0 || a->cockpit_lt > 3) return 0;
+    /* the jet's moving parts and settings: anything far outside what the game ever writes is a damaged file */
+    if (!in_range(a->throttle, 0, 1.5f) || !in_range(a->gear, 0, 1) || !in_range(a->canopy, 0, 1) || !in_range(a->spd_brake, 0, 1)
+        || !in_range(a->brake_p, 0, 1) || !in_range(a->skid, 0, 1) || !in_range(a->buffet, 0, 1) || !in_range(a->susp_p, -1, 1)) return 0;
+    if (!in_range(a->engine_rpm, 0, 1.5f) || !in_range(a->apu_rpm, 0, 1.5f) || !in_range(a->fuel, 0, 1e5f) || !in_range(a->payload, 0, 1e5f)
+        || !in_range(a->ext_hold, 0, 1e5f) || !in_range(a->bingo, 0, 1e5f)) return 0;
+    for (int e = 0; e < 2; e++) if (!in_range(a->eng_n[e], 0, 1.5f) || !in_range(a->eng_start_t[e], 0, 1e4f)) return 0;
+    if (!in_range(a->elev, -2, 2) || !in_range(a->ail, -2, 2) || !in_range(a->rud, -2, 2) || !in_range(a->prop_spin, -1e5f, 1e5f)) return 0;
+    if (!in_range(a->wind_x, -300, 300) || !in_range(a->wind_z, -300, 300)) return 0;
+    for (int k = 0; k < 3; k++) if (!in_range(a->gust[k], -300, 300)) return 0;
+    if (!in_range(a->ap_alt, -1e5f, 1e6f) || !in_range(a->ap_spd, -1e4f, 1e4f) || !in_range(a->ap_hdg, -100, 100)
+        || !in_range(a->ap_thr_i, -1e4f, 1e4f) || !in_range(a->ap_vs_i, -1e4f, 1e4f)) return 0;
+    if (!isfinite(a->ap_nav_x) || !isfinite(a->ap_nav_z) || fabs(a->ap_nav_x) > 1e8 || fabs(a->ap_nav_z) > 1e8) return 0;
     return 1;
 }
 
