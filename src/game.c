@@ -1884,9 +1884,11 @@ static void sounds_update(float dt)
         if ((m == M_WALK || m == M_CABIN) && step != prev_step && G.walk_phase > 0 && (m == M_CABIN || G.walk_jump <= 0))
             audio_play(SND_FOOTSTEP, m == M_CABIN ? 0.35f : 0.5f, (step & 1) ? 0.95f : 1.05f);
         prev_step = step;
-        /* the gun: a deep buzz while it fires */
+        /* the gun: a loud deep buzz while it fires. The other loops (engines, wind, air rush)
+           drop to about half meanwhile, so the BRRRT stands out without the mix crackling */
         if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY) {
-            want[SND_GUN] = view_in_cockpit() ? 0.9f : 1.0f;
+            for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_GUN && i != SND_STALL) want[i] *= 0.55f;
+            want[SND_GUN] = view_in_cockpit() ? 1.4f : 1.5f;
             pitch[SND_GUN] = 1.0f;
         }
     } else {
