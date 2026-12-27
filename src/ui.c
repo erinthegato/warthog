@@ -83,16 +83,17 @@ static void fmt_bearing(char *buf, int n, double x0, double z0, double x1, doubl
 
 /* the buttons along the top right */
 typedef struct { float x, y, w, h; const char *label; } Button;
-#define NUM_HUD_BTN 7
+#define NUM_HUD_BTN 8
 static const Button HUD_BTN[NUM_HUD_BTN] = {
     {566, 8, 52, 38, "CAM"}, {621, 8, 52, 38, "TIME"}, {676, 8, 52, 38, "WALK"}, {731, 8, 52, 38, "MAP"}, {786, 8, 52, 38, "MENU"},
     {841, 8, 52, 38, "NVG"}, {896, 8, 54, 38, "ARM"},
+    {486, 8, 76, 38, "ATTACK"},   /* your wingman: only while one flies with you */
 };
 
 int ui_hud_touch(float x, float y)
 {
     for (int i = 0; i < NUM_HUD_BTN; i++)
-        if (x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
+        if ((i != HB_WING - 1 || weapons_wing_up()) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
     return 0;
 }
 
@@ -101,6 +102,11 @@ static void draw_buttons(const int *on, const char *walk_label)
     for (int i = 0; i < NUM_HUD_BTN; i++) {
         const Button *b = &HUD_BTN[i];
         const char *label = i == 2 && walk_label ? walk_label : b->label;
+        if (i == HB_WING - 1) {
+            if (!on[i]) continue;
+            if (weapons_wing_state() == WG_ATTACK) label = "REJOIN";
+            gfx_text_c(b->x + b->w / 2, b->y + b->h + 3, 11, RGBA(120, 200, 255, 220), "WINGMAN");
+        }
         int armed = i == HB_ARM - 1 && on[i] && weapons_armed();
         int nvg = i == HB_NVG - 1 && G.nvg;
         if (armed) label = "ARMED";
@@ -447,7 +453,7 @@ static void hud_fly(void)
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
         gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
     else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
-    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10};
+    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up()};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
@@ -1201,6 +1207,7 @@ static void help_draw(void)
         "Triangle: next weapon    Square: lock the next target (Mavericks need a lock, GBU-12s steer to it)",
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
+        "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
         "WALKING  (tap WALK when stopped)",
         "Left stick: walk  R: run  Circle: jump  X: use.  Car by the jet drives to the main base: R go, L brake, X out",
         "CREDITS",
@@ -1308,9 +1315,73 @@ static void loadout_close(void)
 
 /* ---- the campaign briefing and debrief ---- */
 
+static int g_pilot_page;   /* the briefing is showing the pilot record */
+
+static void pilot_draw(void)
+{
+    char buf[160];
+    const Pilot *p = &CAMP.rec;
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Pilot record");
+    int r = campaign_rank(CAMP.score);
+    snprintf(buf, sizeof buf, "%s \"Warthog\"", campaign_rank_name(r));
+    gfx_text(56, 60, 22, C_TEXT, buf);
+    if (r + 1 < CAMP_RANKS) {
+        int a = campaign_rank_score(r), b = campaign_rank_score(r + 1);
+        float f = (float)(CAMP.score - a) / (float)(b - a);
+        if (f < 0) f = 0;
+        if (f > 1) f = 1;
+        gfx_rect(56, 92, 360, 10, RGBA(255, 255, 255, 30));
+        gfx_rect(56, 92, 360 * f, 10, C_ACC);
+        snprintf(buf, sizeof buf, "Score %d   %s at %d", CAMP.score, campaign_rank_short(r + 1), b);
+        gfx_text(430, 89, 14, C_DIM, buf);
+    } else {
+        snprintf(buf, sizeof buf, "Score %d   the top rank", CAMP.score);
+        gfx_text(56, 89, 14, C_DIM, buf);
+    }
+    float y = 122;
+    int mins = (int)(p->flight_secs / 60);
+    #define LROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(60, y, 15, C_TEXT, buf); y += 24; } while (0)
+    LROW("Day %d of the war", CAMP.day);
+    LROW("Sorties: %d   done %d   failed %d", CAMP.sorties, CAMP.wins, CAMP.losses);
+    LROW("Combat flying: %d h %02d min", mins / 60, mins % 60);
+    LROW("Landings at base: %d   Jets lost: %d", p->landings, p->crashes);
+    LROW("Gun rounds fired: %d", p->rounds);
+    LROW("Bombs, rockets, missiles: %d", p->stores);
+    LROW("Pilots rescued: %d   Helos home: %d", p->rescues, p->helos_home);
+    if (p->fr_hits) LROW("Friendlies hit: %d", p->fr_hits);
+    #undef LROW
+    y = 122;
+    int total = 0;
+    for (int k = 0; k < 8 && k < TGT_COUNT; k++) total += p->kills[k];
+    snprintf(buf, sizeof buf, "Destroyed yourself: %d", total);
+    gfx_text(580, y, 15, C_TEXT, buf); y += 26;
+    static const int order[] = {TGT_TANK, TGT_TRUCK, TGT_AAA, TGT_SAM, TGT_MANPADS, TGT_BUNKER};
+    for (int i = 0; i < 6; i++) {
+        snprintf(buf, sizeof buf, "%s: %d", weapons_target_name(order[i]), p->kills[order[i]]);
+        gfx_text(596, y, 14, C_DIM, buf); y += 22;
+    }
+    snprintf(buf, sizeof buf, "Wingmen: %d destroyed, %d lost", p->wing_kills, p->wing_lost);
+    gfx_text(580, y + 4, 14, C_DIM, buf);
+    /* the medals: a ribbon each, grey until won */
+    float mw = (SCREEN_W - 120) / 3.0f;
+    for (int i = 0; i < CAMP_MEDALS; i++) {
+        float mx = 56 + (i % 3) * mw, my = 330 + (i / 3) * 70;
+        int won = (p->medals >> i) & 1;
+        u32 c = campaign_medal_colour(i);
+        if (!won) c = RGBA(110, 110, 110, 120);
+        gfx_rect(mx, my, 44, 16, c);
+        gfx_rect(mx + 18, my, 8, 16, won ? RGB(240, 240, 240) : RGBA(150, 150, 150, 120));
+        gfx_frame(mx, my, 44, 16, 1, RGBA(0, 0, 0, 150));
+        gfx_text(mx + 54, my - 2, 16, won ? C_TEXT : C_DIM, campaign_medal_name(i));
+        gfx_text(mx + 54, my + 20, 12, C_DIM, campaign_medal_why(i));
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "triangle or O: back to the missions");
+}
+
 static void brief_draw(void)
 {
     char buf[160];
+    if (g_pilot_page) { pilot_draw(); return; }
     menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Briefing");
     snprintf(buf, sizeof buf, "Day %d of the war   Front line %.0f km %s of base", CAMP.day, CAMP.front_km, campaign_dir_word(CAMP.axis));
     gfx_text_r(SCREEN_W - 50, 24, 15, C_DIM, buf);
@@ -1326,10 +1397,14 @@ static void brief_draw(void)
         snprintf(buf, sizeof buf, "grid %s   %s", m->grid, thr[m->threat]);
         gfx_text(60, y + 33, 13, m->threat == 2 ? C_WARN : C_DIM, buf);
     }
-    snprintf(buf, sizeof buf, "Sorties %d   Done %d   Failed %d", CAMP.sorties, CAMP.wins, CAMP.losses);
-    gfx_text(56, 296, 14, C_DIM, buf);
-    snprintf(buf, sizeof buf, "Score %d", CAMP.score);
-    gfx_text(56, 318, 14, C_DIM, buf);
+    int rk = campaign_rank(CAMP.score);
+    snprintf(buf, sizeof buf, "%s Warthog  %d", campaign_rank_short(rk), CAMP.score);
+    gfx_text(52, 285, 13, C_TEXT, buf);
+    gfx_text_r(346, 285, 13, C_ACC, "Record");
+    campaign_war_map(48, 306, 300, 118, 0, G.cursor2);
+    snprintf(buf, sizeof buf, "Wingman: %s", CAMP.wing_off ? "none" : "Warthog 2");
+    gfx_text(52, 431, 13, CAMP.wing_off ? C_DIM : C_TEXT, buf);
+    gfx_text_r(346, 431, 13, C_ACC, "Change >");
     /* what the chosen one is about */
     const Mission *m = &CAMP.offer[G.cursor2 < CAMP_OFFERS ? G.cursor2 : 0];
     char lines[8][96];
@@ -1343,7 +1418,7 @@ static void brief_draw(void)
     }
     gfx_rect(366, 410, SCREEN_W - 416, 42, RGBA(80, 160, 230, 90));
     gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission: choose the loadout");
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: take it   O: back");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: take it   square: wingman   triangle: pilot record   O: back");
 }
 
 static void brief_take(void)
@@ -1356,8 +1431,16 @@ static void brief_take(void)
 
 static void brief_input(const Input *in)
 {
+    if (g_pilot_page) {
+        if ((in->pressed & (BTN_TRIANGLE | BTN_CIRCLE | BTN_START)) || in->tapped) { g_pilot_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); }
+        return;
+    }
+    if (in->pressed & BTN_TRIANGLE) { g_pilot_page = 1; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
+    if (in->pressed & BTN_SQUARE) { CAMP.wing_off = !CAMP.wing_off; campaign_save(); audio_play(SND_CLICK_BUTTON, 0.5f, 1.2f); return; }
     G.cursor2 = move_cursor(in, G.cursor2, CAMP_OFFERS);
     if (in->tapped) {
+        if (in->tx > 48 && in->tx < 348 && in->ty > 280 && in->ty < 302) { g_pilot_page = 1; return; }
+        if (in->tx > 48 && in->tx < 348 && in->ty > 426 && in->ty < 452) { CAMP.wing_off = !CAMP.wing_off; campaign_save(); return; }
         for (int i = 0; i < CAMP_OFFERS; i++)
             if (in->tx > 48 && in->tx < 348 && in->ty >= 96 + i * 62 && in->ty < 152 + i * 62) {
                 if (G.cursor2 == i) { brief_take(); return; }
@@ -1373,14 +1456,18 @@ static void debrief_draw(void)
 {
     char buf[160];
     static const char *res[3] = {"Mission failed", "Partly done", "Mission done"};
-    menu_box(SCREEN_W / 2 - 300, 40, 600, SCREEN_H - 80, "Debrief");
+    float bx = SCREEN_W / 2 - 420, bw = 840;
+    menu_box(bx, 30, bw, SCREEN_H - 60, "Debrief");
     u32 col = CAMP.result == 2 ? C_GOOD : CAMP.result == 1 ? C_WARN : C_BAD;
     snprintf(buf, sizeof buf, "%s: %s", campaign_type_name(CAMP.m.type), res[CAMP.result]);
-    gfx_text_c(SCREEN_W / 2, 96, 24, col, buf);
-    float y = 140;
-    #define ROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(SCREEN_W / 2 - 260, y, 17, C_TEXT, buf); y += 28; } while (0)
-    if (CAMP.why[0]) { gfx_text_c(SCREEN_W / 2, y, 16, C_BAD, CAMP.why); y += 30; }
-    ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
+    gfx_text_c(SCREEN_W / 2, 80, 24, col, buf);
+    float y = 118, lx = bx + 30;
+    #define ROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(lx, y, 16, C_TEXT, buf); y += 25; } while (0)
+    if (CAMP.why[0]) { gfx_text(lx, y, 15, C_BAD, CAMP.why); y += 26; }
+    int mine = CAMP.killed - CAMP.wing_kills - weapons_strike_kills();
+    if (mine < 0) mine = 0;
+    if (CAMP.wing_kills) ROW("Enemy destroyed: %d of %d (you %d, Warthog 2 %d)", CAMP.killed, CAMP.enemies, mine, CAMP.wing_kills);
+    else ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
     if (CAMP.friendlies || CAMP.fr_lost) ROW("Friendlies you hit: %d", CAMP.fr_lost);
     ROW("Gun rounds fired: %d", CAMP.rounds_used);
     ROW("Bombs, rockets and missiles used: %d", CAMP.stores_used);
@@ -1389,15 +1476,38 @@ static void debrief_draw(void)
     if (CAMP.helos_total) ROW("Helicopters brought home: %d of %d", CAMP.helos_total - CAMP.helos_lost, CAMP.helos_total);
     if (CAMP.m.type == MIS_CSAR) ROW("Saber 2: %s", CAMP.rescued ? "rescued" : "not rescued");
     if (CAMP.m.type == MIS_SPOTTER) ROW("Hawg flight: %d bomb runs, %d destroyed", CAMP.runs_called, weapons_strike_kills());
+    if (CAMP.wing_lost) { snprintf(buf, sizeof buf, "Warthog 2 was shot down (the pilot ejected)"); gfx_text(lx, y, 16, C_BAD, buf); y += 25; }
+    else if (CAMP.wing_called) ROW("Warthog 2 made it home");
+    int m = (int)(CAMP.sortie_secs / 60);
+    ROW("Time in the air: %d min", m);
     ROW("Score this sortie: %+d", CAMP.gained);
-    float nf = CAMP.front_km + CAMP.front_change;
-    if (CAMP.front_change > 0.05f) snprintf(buf, sizeof buf, "The front moved %.0f km away from base (now %.0f km)", CAMP.front_change, nf);
-    else if (CAMP.front_change < -0.05f) snprintf(buf, sizeof buf, "The Pact pushed the front %.0f km closer (now %.0f km)", -CAMP.front_change, nf);
-    else snprintf(buf, sizeof buf, "The front held at %.0f km", nf);
-    gfx_text(SCREEN_W / 2 - 260, y + 6, 17, CAMP.front_change >= 0 ? C_GOOD : C_BAD, buf);
     #undef ROW
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 90, 15, C_DIM, "New missions are waiting in the briefing (pause menu, Missions).");
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 62, 18, C_ACC, "X: continue");
+    /* the war map on the right: grey is where the front was, red where it is now */
+    float mx = bx + bw - 290, my = 112;
+    campaign_war_map(mx, my, 260, 170, 1, 0);
+    float ty = my + 178;
+    float fc = CAMP.front_change;
+    if (fc > 0.05f) snprintf(buf, sizeof buf, "Front moved %.1f km forward", fc);
+    else if (fc < -0.05f) snprintf(buf, sizeof buf, "Pact pushed %.1f km closer", -fc);
+    else snprintf(buf, sizeof buf, "The front held");
+    gfx_text(mx, ty, 14, fc >= -0.05f ? C_GOOD : C_BAD, buf); ty += 20;
+    if (fabsf(CAMP.war_change) > 0.3f) {
+        snprintf(buf, sizeof buf, CAMP.war_change > 0 ? "Elsewhere we gained %.1f km" : "Elsewhere the Pact gained %.1f km", fabsf(CAMP.war_change));
+        gfx_text(mx, ty, 13, C_DIM, buf); ty += 20;
+    }
+    if (CAMP.rank_up >= 0) {
+        snprintf(buf, sizeof buf, "Promoted to %s!", campaign_rank_name(CAMP.rank_up));
+        gfx_text(mx, ty + 4, 16, C_ACC, buf); ty += 26;
+    }
+    for (int i = 0; i < CAMP_MEDALS; i++) {
+        if (!((CAMP.medal_new >> i) & 1)) continue;
+        gfx_rect(mx, ty + 4, 30, 12, campaign_medal_colour(i));
+        gfx_rect(mx + 12, ty + 4, 6, 12, RGB(240, 240, 240));
+        snprintf(buf, sizeof buf, "Medal: %s", campaign_medal_name(i));
+        gfx_text(mx + 38, ty + 1, 15, C_TEXT, buf); ty += 22;
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are waiting in the briefing (pause menu, Missions).");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 60, 18, C_ACC, "X: continue");
 }
 
 static void debrief_input(const Input *in)

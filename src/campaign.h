@@ -28,6 +28,19 @@ typedef struct {
     int need;                 /* how many targets to destroy */
 } Mission;
 
+/* the front is kept in sectors 10 km wide, across the way to the enemy: each one moves on its own */
+#define CAMP_SECTORS 9
+#define CAMP_SECTOR_KM 10.0f
+#define CAMP_RANKS 6
+#define CAMP_MEDALS 6
+/* your pilot record, kept across the war */
+typedef struct {
+    float flight_secs;
+    int kills[8];             /* enemies you destroyed yourself, by TGT_* kind */
+    int wing_kills, wing_lost, rescues, fr_hits, helos_home, landings, crashes, rounds, stores;
+    unsigned medals;          /* a bit for each medal won */
+} Pilot;
+
 typedef struct {
     /* ---- kept in campaign.bin ---- */
     int day;                  /* day of the war (starts at 1) */
@@ -37,7 +50,18 @@ typedef struct {
     int score;
     int64_t base_cell;        /* the base you fly from */
     Mission offer[CAMP_OFFERS];
+    float sector[CAMP_SECTORS];   /* how far the front is from the base in each sector (km) */
+    Pilot rec;                
+    int wing_off;             /* fly without a wingman */
     /* ---- this sortie (not kept) ---- */
+    float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
+    int war_sector;           /* where the ground war moved the front by itself today */
+    float war_change;
+    float sortie_secs;
+    int wing_called, wing_kills, wing_lost, crashed;
+    int my_kills[8];
+    int rank_up;              /* the new rank, or -1 */
+    unsigned medal_new;
     int state;                /* CS_* */
     Mission m;
     int airborne;             /* took off since the sortie started */
@@ -88,5 +112,15 @@ void campaign_set_offer(int i, int type);   /* make offer i a mission of this ty
 /* the front line and the target on the world map */
 void campaign_map(void (*to_screen)(double x, double z, float *px, float *py));
 const char *campaign_dir_word(float ang);   /* "north-east" */
+float campaign_front_at(float across_km);   /* the front's distance from base this far sideways */
+/* the war map: the front line (and where it will be after the debrief), the base and the offers */
+void campaign_war_map(float x, float y, float w, float h, int after, int sel);
+int campaign_rank(int score);
+const char *campaign_rank_name(int rank);
+const char *campaign_rank_short(int rank);
+int campaign_rank_score(int rank);          /* the score that rank needs */
+const char *campaign_medal_name(int i);
+const char *campaign_medal_why(int i);
+u32 campaign_medal_colour(int i);
 
 #endif
