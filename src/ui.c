@@ -101,11 +101,22 @@ static const Button HUD_BTN[NUM_HUD_BTN] = {
     {566, 52, 70, 34, "RADIO"},   /* the radio menu, while flying */
 };
 
+/* A thumb is wider than these buttons: a tap up to HUD_SLOP pixels outside one still counts,
+   and where two are close the nearer edge wins. */
+#define HUD_SLOP 14
 int ui_hud_touch(float x, float y)
 {
-    for (int i = 0; i < NUM_HUD_BTN; i++)
-        if ((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && (i != HB_RADIO - 1 || (G.mode == M_FLY && !G.ac.crashed)) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
-    return 0;
+    int best = 0;
+    float bd = HUD_SLOP * HUD_SLOP + 0.5f;
+    for (int i = 0; i < NUM_HUD_BTN; i++) {
+        if (!((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && (i != HB_RADIO - 1 || (G.mode == M_FLY && !G.ac.crashed)))) continue;
+        const Button *b = &HUD_BTN[i];
+        float dx = x < b->x ? b->x - x : x > b->x + b->w ? x - (b->x + b->w) : 0;
+        float dy = y < b->y ? b->y - y : y > b->y + b->h ? y - (b->y + b->h) : 0;
+        float d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i + 1; }
+    }
+    return best;
 }
 
 static void draw_buttons(const int *on, const char *walk_label)
@@ -1394,7 +1405,7 @@ static const signed char PAGE_PLAY[] = {18, 13, 15, 14, 12, 10, 11, 16, 17, SET_
 #define TOP_Y 120
 #define TOP_ROW 64
 #define PG_Y 92
-#define PG_ROW 30
+#define PG_ROW 34
 
 void ui_settings_open(int from)
 {
@@ -1478,14 +1489,14 @@ static void settings_draw(void)
         setting_text(page_item(i), name, val, sizeof val);
         float y = PG_Y + i * PG_ROW;
         if (i == G.cursor2) gfx_rect(SCREEN_W / 2 - 290, y - 2, 580, PG_ROW - 2, RGBA(80, 160, 230, 110));
-        gfx_text(SCREEN_W / 2 - 276, y + 4, 16, C_TEXT, name);
+        gfx_text(SCREEN_W / 2 - 276, y + 6, 16, C_TEXT, name);
         if (val[0]) {
             char v2[64];
             snprintf(v2, sizeof v2, page_item(i) == SET_BUTTONS ? "%s  >" : "<  %s  >", val);
             /* a long value gets smaller letters, so it never runs into the setting's name */
             float vs = 16, room = 552 - gfx_text_width(16, name) - 20, vw = gfx_text_width(vs, v2);
             if (vw > room) vs = vs * room / vw;
-            gfx_text_r(SCREEN_W / 2 + 276, y + 4 + (16 - vs) / 2, vs, C_ACC, v2);
+            gfx_text_r(SCREEN_W / 2 + 276, y + 6 + (16 - vs) / 2, vs, C_ACC, v2);
         }
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   left/right: change   O: back");
@@ -1547,49 +1558,129 @@ back:
 
 /* ---- help ---- */
 
+/* the controls, one page per subject; tabs along the top, L / R or left / right to turn */
+typedef struct { const char *tab; const char *lines[13]; } HelpPage;
+static const HelpPage HELP[] = {
+    {"Flying", {
+        "Left stick: fly (pull back to climb)",
+        "Right stick, or drag a finger: look around",
+        "L / R: rudder",
+        "D-pad up / down: more / less power",
+        "D-pad left / right: flaps up / down",
+        "X (hold): brakes, speed brakes in the air (+ L / R: one wheel)",
+        "Circle: landing gear    Square: canopy    Triangle: autopilot",
+        "Autopilot on: D-pad sets height and heading, L / R set speed",
+        "SELECT or CAM: camera    START: pause",
+        "Take-off: parking brake off, full power, flaps MVR, pull gently at 120 knots",
+        "Landing: gear down, flaps DN, about 130 knots, then hold X to brake",
+        "Settings > Gameplay > Buttons swaps which button does each job"}},
+    {"Engines", {
+        "Touch the switches on the left console, behind the throttles.",
+        "1. FUEL L and FUEL R on.",
+        "2. APU on, and wait for APU READY.",
+        "3. Press START L.",
+        "4. When it spins up, set throttle L to IDLE (or D-pad up).",
+        "5. The same for the right engine.",
+        "6. APU off, and close the canopy.",
+        "",
+        "The easy way: press AUTO START in the cockpit,",
+        "or pick Start the engines for me in the pause menu."}},
+    {"Weapons", {
+        "Arm: press L and R together, or tap ARM",
+        "Armed, in the air: X (hold) fires the gun",
+        "Circle: drop a bomb, or fire rockets or a Maverick",
+        "Triangle: next weapon    Square: lock the next target",
+        "Mavericks need a lock. GBU-12 bombs steer to the lock.",
+        "Aim with the HUD: put the gun circle or the bomb dot on the target",
+        "Pod: with a Maverick or GBU-12, tap the TGP screen to zoom it",
+        "for its heat camera, then tap a vehicle to lock it",
+        "MiGs: pick AIM-9, put the MiG in the circle, wait for the tone, Circle",
+        "Gun on a MiG: put the small ring on it",
+        "Load weapons: pause menu, when parked at a base"}},
+    {"War & radio", {
+        "The war: main menu > Campaign",
+        "Parked at your base, pause and pick Missions",
+        "Fly the sortie, then land back at base for the debrief",
+        "Lessons: main menu > Training, or pause > Training lessons",
+        "Radio: tap RADIO for the tower, Magic (AWACS), your mission or Warthog 2",
+        "Wingman: ATTACK sends Warthog 2 at targets, REJOIN calls it back",
+        "In trouble: pull the yellow seat handle twice, tap EJECT twice,",
+        "or pick Eject! in the pause menu",
+        "Under the chute the left stick steers. A helicopter comes for you.",
+        "Gear up on landing means a belly slide"}},
+    {"On foot", {
+        "Tap WALK when the jet is stopped to climb out",
+        "Left stick: walk    R: run    Circle: jump    X: use",
+        "Walk through a doorway at the base to go inside the rooms",
+        "The car by the jet drives to the main base:",
+        "R: go    L: brake    X: get out",
+        "Back to the jet: pause > Back to the cockpit"}},
+    {"Touch", {
+        "CAM: next camera    TIME: speed up time (autopilot on, up high)",
+        "WALK: climb out    MAP: world map    MENU: pause",
+        "NVG: night vision goggles    ARM: weapons on or off",
+        "RADIO: radio calls    ATTACK / REJOIN: your wingman",
+        "EJECT shows when the jet is badly hurt: tap it twice",
+        "A tap just next to a button still counts",
+        "In the cockpit: tap a switch to flip it, tap a knob's left or right side",
+        "Tap a cockpit screen to zoom it, tap outside it to close it",
+        "Drag a finger anywhere else to look around"}},
+    {"Credits", {
+        "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
+        "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
+        "Warthog is free and not for sale"}},
+};
+#define HELP_PAGES ((int)(sizeof HELP / sizeof HELP[0]))
+#define HELP_TAB_Y 58
+#define HELP_TAB_H 44
+static int help_page;
+
+static float help_tab_x(int i) { return 40 + i * (SCREEN_W - 80) / (float)HELP_PAGES; }
+
 static void help_draw(void)
 {
     menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Controls");
-    static const char *lines[] = {
-        "FLYING",
-        "Left stick: fly (pull back to climb)    Right stick or drag a finger: look around    L / R: rudder",
-        "D-pad up/down: more / less power    D-pad left/right: flaps up / down",
-        "X (hold): brakes, speed brakes in the air (+ L/R: one wheel)   Circle: gear   Square: canopy   Triangle: autopilot",
-        "With the autopilot on: D-pad sets height and heading, L / R set speed",
-        "SELECT or CAM: camera   START: pause   NVG: night vision   Settings > Gameplay > Buttons: swap",
-        "STARTING THE ENGINES  (touch the switches on the left console, behind the throttles)",
-        "1. FUEL L and FUEL R on.  2. APU on, wait for APU READY.  3. Press START L.",
-        "4. When it spins up, set throttle L to IDLE (left console, or D-pad up).  5. Same for the right.",
-        "6. APU off, close the canopy. Easy mode: press AUTO START, or pick it in the pause menu.",
-        "HOW TO FLY",
-        "Take-off: release the parking brake, full power, flaps MVR, pull back gently at 120 knots.",
-        "Landing: gear down, flaps DN, about 130 knots, nose slightly up, then hold X to brake.",
-        "WEAPONS  (press L and R together, or tap ARM, to arm them)",
-        "Armed, in the air: X (hold) fires the gun, Circle drops a bomb or fires a rocket pair or Maverick",
-        "Triangle: next weapon    Square: lock the next target (Mavericks need a lock, GBU-12s steer to it)",
-        "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
-        "Pod: with a Maverick or GBU-12, zoom the TGP screen for its live heat camera. Tap a vehicle to lock it.",
-        "MiGs: choose AIM-9, put the MiG in the circle, wait for the tone, then Circle. Gun: put the small ring on it.",
-        "Lessons: pause and pick Training lessons. An instructor shows each step at the top of the screen.",
-        "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
-        "Radio: tap RADIO to call the tower, Magic (AWACS), your mission, or Warthog 2 (ATTACK / REJOIN work too).",
-        "In trouble: pull the yellow seat handle twice, tap EJECT twice, or pick Eject! in the pause menu.",
-        "Under the chute the left stick steers. A helicopter comes for you. Gear up on landing: a belly slide.",
-        "WALKING  (tap WALK when stopped)",
-        "Left stick: walk  R: run  Circle: jump  X: use.  Car by the jet drives to the main base: R go, L brake, X out",
-        "CREDITS",
-        "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
-        "License: CC BY-NC-SA 4.0, remade low-poly for the Vita. Warthog is free and not for sale.",
-        };
-    for (unsigned i = 0; i < sizeof lines / sizeof lines[0]; i++) {
-        int head = !strchr(lines[i], ':') && lines[i][0] && lines[i][1] && lines[i][0] >= 'A' && lines[i][0] <= 'Z' && lines[i][1] >= 'A' && lines[i][1] <= 'Z';
-        float size = head ? 18 : 15, w = gfx_text_width(size, lines[i]), room = SCREEN_W - 48 - 50;
-        if (w > room) size *= room / w; /* shrink a long line so it fits */
-        float step = fminf(19.8f, (SCREEN_H - 66.0f) / (sizeof lines / sizeof lines[0]));
-        gfx_text(48, 50 + i * step, size * 0.92f * fminf(1.0f, step / 19.8f + 0.04f), head ? C_ACC : C_TEXT, lines[i]);
+    if (help_page < 0 || help_page >= HELP_PAGES) help_page = 0;
+    float tw = (SCREEN_W - 80) / (float)HELP_PAGES;
+    for (int i = 0; i < HELP_PAGES; i++) {
+        float x = help_tab_x(i);
+        int on = i == help_page;
+        gfx_rect(x + 2, HELP_TAB_Y, tw - 4, HELP_TAB_H, on ? RGBA(80, 160, 230, 150) : RGBA(8, 14, 24, 150));
+        gfx_frame(x + 2, HELP_TAB_Y, tw - 4, HELP_TAB_H, 2, on ? RGBA(160, 220, 255, 220) : RGBA(120, 140, 160, 90));
+        float size = 16, w = gfx_text_width(size, HELP[i].tab);
+        if (w > tw - 14) size *= (tw - 14) / w;
+        gfx_text_c(x + tw / 2, HELP_TAB_Y + HELP_TAB_H / 2 - size * 0.55f, size, on ? C_TEXT : C_DIM, HELP[i].tab);
     }
-    gfx_text_r(SCREEN_W - 48, 24, 15, C_DIM, "O: back");
+    const HelpPage *pg = &HELP[help_page];
+    float y = HELP_TAB_Y + HELP_TAB_H + 18;
+    for (int i = 0; i < 13 && pg->lines[i]; i++) {
+        const char *l = pg->lines[i];
+        float size = 18, w = gfx_text_width(size, l), room = SCREEN_W - 120;
+        if (w > room) size *= room / w;   /* shrink a long line so it fits */
+        gfx_text(60, y, size, C_TEXT, l);
+        y += 29;
+    }
+    char foot[96];
+    snprintf(foot, sizeof foot, "Page %d of %d     L / R or tap a tab: turn the page     O: back", help_page + 1, HELP_PAGES);
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, foot);
 }
+
+static void help_input(const Input *in)
+{
+    int before = help_page;
+    if (in->pressed & (BTN_R | BTN_RIGHT)) help_page = (help_page + 1) % HELP_PAGES;
+    if (in->pressed & (BTN_L | BTN_LEFT)) help_page = (help_page + HELP_PAGES - 1) % HELP_PAGES;
+    if (in->tapped && in->ty >= HELP_TAB_Y - 8 && in->ty < HELP_TAB_Y + HELP_TAB_H + 8 && in->tx >= 40 && in->tx < SCREEN_W - 40)
+        help_page = (int)((in->tx - 40) / ((SCREEN_W - 80) / (float)HELP_PAGES));
+    if (help_page >= HELP_PAGES) help_page = HELP_PAGES - 1;
+    if (help_page != before) { audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f); return; }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) G.mode = help_from;
+    else if (in->tapped && in->ty > SCREEN_H - 60) G.mode = help_from;   /* a tap on the line at the bottom */
+}
+
+/* which controls page is showing, and turning to one, for the tests */
+int ui_help_page(void) { return help_page; }
+int ui_help_pages(void) { return HELP_PAGES; }
 
 /* ---- loadout: what hangs on the 11 hardpoints ---- */
 
@@ -2013,7 +2104,7 @@ void ui_input(const Input *in)
     case M_HANGAR: hangar_input(in); break;
     case M_MAP: map_input(in); break;
     case M_SETTINGS: settings_input(in); break;
-    case M_HELP: if (in->pressed & (BTN_CIRCLE | BTN_CROSS | BTN_START) || in->tapped) G.mode = help_from; break;
+    case M_HELP: help_input(in); break;
     case M_CRASH:
         if ((in->pressed & BTN_SQUARE) && G.ac.crashed == CRASH_LANDED) game_start_walk();
         else if (in->pressed & BTN_CROSS || in->tapped) game_recover();

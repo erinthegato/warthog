@@ -1668,7 +1668,9 @@ static int find(float tx, float ty)
     float bd = 1;
     for (int i = 0; i < ck->nctl; i++) {
         Ctl *c = &ck->ctl[i];
-        float dx = c->sx - tx, dy = c->sy - ty, d = (dx * dx + dy * dy) / (c->rad * c->rad);
+        /* reach a little past each control, at least 22 px, so a thumb finds small switches */
+        float r = fmaxf(c->rad * 1.35f, 22.0f);
+        float dx = c->sx - tx, dy = c->sy - ty, d = (dx * dx + dy * dy) / (r * r);
         if (d < bd) { bd = d; best = i; }
     }
     return best;
