@@ -68,8 +68,12 @@ typedef struct {
     float pos[3];
     float yaw, lean;
     float arm[2], leg[2];   /* [0] left, [1] right */
+    int first_person;       /* leave the head off, because the camera is in it */
 } PilotPose;
 void model_draw_pilot(const Xform *plane, const PilotPose *p);
+/* where the pilot's eyes are (in the frame the pose is in), fwd metres in front of the face's middle */
+void model_pilot_eye(const PilotPose *p, float fwd, float *eye);
+#define PILOT_EYE_FWD 0.16f
 
 /* the pilot's own body seen from the seat while strapping in: t goes 0..1 through
  * the left and right lap belts, then the left and right shoulder straps */

@@ -1159,7 +1159,7 @@ static void draw_ladder(const Xform *xf)
 
 /* ---- the pilot ---- */
 
-static Mesh g_pil_body, g_pil_arm, g_pil_leg;
+static Mesh g_pil_body, g_pil_torso, g_pil_arm, g_pil_leg;
 static int g_pil_built;
 static const u32 SUIT = RGB(92, 98, 66), VEST = RGB(66, 70, 50), GLOVE = RGB(34, 32, 30);
 
@@ -1171,6 +1171,11 @@ static void build_pilot(void)
     mesh_box(&g_pil_body, 0, 1.58f, 0, 0.09f, 0.1f, 0.09f, RGB(222, 178, 140));
     mesh_box(&g_pil_body, 0, 1.68f, -0.01f, 0.13f, 0.13f, 0.135f, RGB(204, 206, 200)); /* helmet */
     mesh_box(&g_pil_body, 0, 1.65f, 0.12f, 0.1f, 0.045f, 0.025f, RGB(34, 36, 46));     /* visor */
+    /* the same body without its head, for seeing yourself from your own eyes */
+    mesh_init(&g_pil_torso, NULL, 0);
+    /* a little slimmer and set back, so looking down shows your legs and boots past your chest */
+    mesh_box(&g_pil_torso, 0, 1.17f, -0.05f, 0.19f, 0.3f, 0.08f, SUIT);
+    mesh_box(&g_pil_torso, 0, 1.3f, -0.05f, 0.2f, 0.18f, 0.09f, VEST);
     mesh_init(&g_pil_arm, NULL, 0);
     mesh_box(&g_pil_arm, 0, -0.27f, 0, 0.06f, 0.27f, 0.065f, SUIT);
     mesh_box(&g_pil_arm, 0, -0.6f, 0, 0.05f, 0.06f, 0.055f, GLOVE);
@@ -1189,7 +1194,7 @@ void model_draw_pilot(const Xform *plane, const PilotPose *p)
     b0.z = plane->z + plane->rot[2] * p->pos[0] + plane->rot[5] * p->pos[1] + plane->rot[8] * p->pos[2];
     xf_local(&b1, &b0, 0, 0, 0, 1, p->yaw);
     xf_local(&b, &b1, 0, 0.85f, 0, 0, p->lean);
-    mesh_draw(&g_pil_body, &b);
+    mesh_draw(p->first_person ? &g_pil_torso : &g_pil_body, &b);
     for (int side = 0; side < 2; side++) {
         float sx = side ? 1.0f : -1.0f;
         Xform l;
@@ -1206,6 +1211,16 @@ void model_draw_pilot(const Xform *plane, const PilotPose *p)
         a.z = l.z + l.rot[2] * sx * 0.1f + l.rot[5] * 0.85f;
         mesh_draw(&g_pil_leg, &a);
     }
+}
+
+void model_pilot_eye(const PilotPose *p, float fwd, float *eye)
+{
+    /* the eyes from the hips (which the lean turns about), leaned, then turned by the yaw */
+    float sl = sinf(p->lean), cl = cosf(p->lean);
+    float ry = 0.8f * cl + fwd * sl, rz = -0.8f * sl + fwd * cl;
+    eye[0] = p->pos[0] + sinf(p->yaw) * rz;
+    eye[1] = p->pos[1] + 0.85f + ry;
+    eye[2] = p->pos[2] + cosf(p->yaw) * rz;
 }
 
 /* ---- strapping in, seen from the seat ---- */
