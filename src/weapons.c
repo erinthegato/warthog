@@ -788,7 +788,7 @@ static void gun_impact(Slug *s, double x, double y, double z)
     part_add(PK_DUST, x, y + 1.5, z, 2.5f, 5, 1.4f + frand(), 2.0f);
     part_add(PK_SPARK, x, y + 0.8, z, 1.8f, 3, 0.18f, 0);
     static float snd_t;
-    if (G.time_real - snd_t > 0.12f) { snd_t = G.time_real; play_at(SND_GUN_HIT, x, y, z, 0.7f, 3500); }
+    if (G.time_real - snd_t > 0.12f) { snd_t = G.time_real; play_at(SND_GUN_HIT, x, y, z, 1.0f, 3500); }
 }
 
 static void update_slugs(float dt)
