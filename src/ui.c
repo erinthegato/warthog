@@ -1072,7 +1072,16 @@ static void map_input(const Input *in)
 
 /* ---- settings ---- */
 
-#define NUM_SETTINGS 21
+#define NUM_SETTINGS 22
+#define SET_BUTTONS 20
+static int btn_page;   /* Settings > Buttons is open */
+static int btn_cursor;
+
+static int btn_changed(void)
+{
+    for (int j = 0; j < NUM_JOBS; j++) if (G.set.btn_job[j] != JOB_DEFAULT[j]) return 1;
+    return 0;
+}
 
 static void setting_text(int i, char *name, char *val, int n)
 {
@@ -1105,6 +1114,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
     case 19: strcpy(name, "Draw 3D on graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
+    case SET_BUTTONS: strcpy(name, "Buttons"); snprintf(val, n, "%s", btn_changed() ? "Changed" : "Usual"); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
     }
 }
@@ -1134,19 +1144,84 @@ static void setting_change(int i, int d)
     case 17: s->music_vol += d; if (s->music_vol < 0) s->music_vol = 0; if (s->music_vol > 10) s->music_vol = 10; break;
     case 18: CYC(s->assist, 2); break;
     case 19: CYC(s->gpu, 2); if (s->gpu) r3d_gpu_retry(); break;
+    case SET_BUTTONS: btn_page = 1; btn_cursor = 0; break;
     }
     #undef CYC
     audio_volumes(s->sound_vol / 10.0f, s->music_vol / 10.0f);
     audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f);
 }
 
-#define SET_Y 74
-#define SET_ROW 21
+#define SET_Y 70
+#define SET_ROW 20
+
+/* ---- settings > buttons ---- */
+
+static const char *JOB_WHAT[NUM_JOBS] = {
+    "brakes, gun, get in or out", "gear, fire weapon, jump", "canopy, next weapon",
+    "autopilot, lock target", "rudder left, slower", "rudder right, faster", "camera",
+};
+#define BTN_ROWS (NUM_JOBS + 2)   /* the jobs, then "Usual buttons", then "Back" */
+#define BTN_Y 112
+#define BTN_ROW 34
+
+static void buttons_draw(void)
+{
+    menu_box(SCREEN_W / 2 - 330, 14, 660, SCREEN_H - 28, "Buttons");
+    gfx_text(SCREEN_W / 2 - 310, 58, 14, C_DIM, "Which button does each job when you fly, walk or drive.");
+    gfx_text(SCREEN_W / 2 - 310, 78, 14, C_DIM, "Jobs swap buttons, so none is lost. Menus don't change.");
+    for (int i = 0; i < BTN_ROWS; i++) {
+        float y = BTN_Y + i * BTN_ROW;
+        if (i == btn_cursor) gfx_rect(SCREEN_W / 2 - 320, y - 2, 640, BTN_ROW - 2, RGBA(80, 160, 230, 110));
+        if (i < NUM_JOBS) {
+            char name[48], v[48];
+            snprintf(name, sizeof name, "%s jobs", btn_label(JOB_DEFAULT[i]));
+            gfx_text(SCREEN_W / 2 - 306, y + 1, 16, C_TEXT, name);
+            gfx_text(SCREEN_W / 2 - 306, y + 18, 11, C_DIM, JOB_WHAT[i]);
+            int moved = G.set.btn_job[i] != JOB_DEFAULT[i];
+            snprintf(v, sizeof v, "<  %s  >", btn_label(G.set.btn_job[i]));
+            gfx_text_r(SCREEN_W / 2 + 306, y + 7, 16, moved ? RGB(255, 210, 120) : C_ACC, v);
+        } else {
+            gfx_text(SCREEN_W / 2 - 306, y + 7, 16, C_TEXT, i == NUM_JOBS ? "Put every button back to usual" : "Back");
+        }
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "up/down: choose   left/right: change the button   O: back");
+}
+
+static void buttons_change(int j, int d)
+{
+    /* step through the buttons that can take a job: X O square triangle L R SELECT */
+    int at = 0;
+    for (int k = 0; k < NUM_JOBS; k++) if (JOB_DEFAULT[k] == G.set.btn_job[j]) at = k;
+    btn_assign(j, JOB_DEFAULT[(at + d + NUM_JOBS) % NUM_JOBS]);
+    audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f);
+}
+
+static void buttons_input(const Input *in)
+{
+    btn_cursor = move_cursor(in, btn_cursor, BTN_ROWS);
+    int pick = -1;
+    if (in->tapped) for (int i = 0; i < BTN_ROWS; i++) if (in->ty >= BTN_Y + i * BTN_ROW - 2 && in->ty < BTN_Y + (i + 1) * BTN_ROW - 2) {
+        if (i < NUM_JOBS && btn_cursor == i) buttons_change(i, in->tx < SCREEN_W / 2 ? -1 : 1);
+        else if (i >= NUM_JOBS) pick = i;
+        btn_cursor = i;
+    }
+    if (btn_cursor < NUM_JOBS) {
+        if (in->pressed & BTN_LEFT) buttons_change(btn_cursor, -1);
+        if (in->pressed & (BTN_RIGHT | BTN_CROSS)) buttons_change(btn_cursor, 1);
+    } else if (in->pressed & BTN_CROSS) pick = btn_cursor;
+    if (pick == NUM_JOBS) { btn_reset(); audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); }
+    if (pick == NUM_JOBS + 1 || (in->pressed & BTN_CIRCLE)) {
+        btn_page = 0;
+        settings_save();
+        audio_play(SND_CLICK_BUTTON, 0.5f, 0.9f);
+    }
+}
 
 static void settings_draw(void)
 {
+    if (btn_page) { buttons_draw(); return; }
     menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
-    gfx_text(SCREEN_W / 2 - 280, 56, 13, C_DIM, "The first nine are graphics. Lower ones run smoother.");
+    gfx_text(SCREEN_W / 2 - 280, 52, 13, C_DIM, "The first nine are graphics. Lower ones run smoother.");
     for (int i = 0; i < NUM_SETTINGS; i++) {
         char name[48], val[48];
         setting_text(i, name, val, sizeof val);
@@ -1162,11 +1237,12 @@ static void settings_draw(void)
             gfx_text_r(SCREEN_W / 2 + 276, y + 2 + (16 - vs) / 2, vs, C_ACC, v2);
         }
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "up/down: choose   left/right: change   O: back");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 31, 13, C_DIM, "up/down: choose   left/right: change   O: back");
 }
 
 static void settings_input(const Input *in)
 {
+    if (btn_page) { buttons_input(in); return; }
     G.cursor2 = move_cursor(in, G.cursor2, NUM_SETTINGS);
     if (in->pressed & BTN_LEFT) setting_change(G.cursor2, -1);
     if ((in->pressed & BTN_RIGHT) || ((in->pressed & BTN_CROSS) && G.cursor2 < NUM_SETTINGS - 1)) setting_change(G.cursor2, 1);
@@ -1190,11 +1266,11 @@ static void help_draw(void)
     menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Controls");
     static const char *lines[] = {
         "FLYING",
-        "Left stick: fly (pull back to climb)    Right stick: look around    L / R: rudder",
+        "Left stick: fly (pull back to climb)    Right stick or drag a finger: look around    L / R: rudder",
         "D-pad up/down: more / less power    D-pad left/right: flaps up / down",
         "X (hold): brakes / speed brakes    Circle: landing gear    Square: canopy    Triangle: autopilot",
         "With the autopilot on: D-pad sets height and heading, L / R set speed",
-        "SELECT or CAM: change camera    START: pause menu    NVG: night vision goggles",
+        "SELECT or CAM: camera   START: pause   NVG: night vision   Settings > Buttons: swap buttons",
         "STARTING THE ENGINES  (touch the switches on the left console, behind the throttles)",
         "1. FUEL L and FUEL R on.  2. APU on, wait for APU READY.  3. Press START L.",
         "4. When it spins up, set throttle L to IDLE (left console, or D-pad up).  5. Same for the right.",
@@ -1218,9 +1294,9 @@ static void help_draw(void)
         int head = !strchr(lines[i], ':') && lines[i][0] && lines[i][1] && lines[i][0] >= 'A' && lines[i][0] <= 'Z' && lines[i][1] >= 'A' && lines[i][1] <= 'Z';
         float size = head ? 18 : 15, w = gfx_text_width(size, lines[i]), room = SCREEN_W - 48 - 50;
         if (w > room) size *= room / w; /* shrink a long line so it fits */
-        gfx_text(48, 54 + i * 20.5f, size * 0.92f, head ? C_ACC : C_TEXT, lines[i]);
+        gfx_text(48, 52 + i * 19.8f, size * 0.92f, head ? C_ACC : C_TEXT, lines[i]);
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "O: back");
+    gfx_text_r(SCREEN_W - 48, 24, 15, C_DIM, "O: back");
 }
 
 /* ---- loadout: what hangs on the 11 hardpoints ---- */

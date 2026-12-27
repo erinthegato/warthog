@@ -1489,6 +1489,8 @@ static int act_of(Ctl *c, float tx, float ty, int *delta)
     return c->action;
 }
 
+int cockpit_touch_held(void) { return g_active >= 0; }
+
 int cockpit_touch(int tapped, int touching, float tx, float ty, float dt, int *delta)
 {
     *delta = 0;

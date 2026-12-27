@@ -1631,6 +1631,7 @@ int main(int argc, char **argv)
     r3dg_init();   /* the graphics-chip stand-in (gpu_emul.c) draws the 3D */
 #endif
     game_init();
+    btn_reset();   /* a run that stopped half way may have saved swapped buttons */
     run(3);
     snap("01_title");
     CHECK(listen("title_music", 3) > 0.02f, "the title music should play");
@@ -1856,6 +1857,23 @@ int main(int argc, char **argv)
             a->vel[0] /= sp; a->vel[2] /= sp;
             run(1);
         }
+        /* dragging a finger across the windscreen looks around, and the view springs back after */
+        {
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            G.look_yaw = 0; G.look_pitch = 0;
+            in.touching = 1; in.tapped = 1; in.tx = 640; in.ty = 150;
+            frame();
+            CHECK(!cockpit_touch_held(), "the windscreen has no switch to hold");
+            for (int i = 0; i < 20; i++) { in.tx -= 8; in.ty += 2; frame(); }
+            float yaw = G.look_yaw, pit = G.look_pitch;
+            snap("14b_touch_look_around");
+            in.touching = 0;
+            frame();
+            CHECK(yaw > 0.5f && pit > 0.1f, "dragging left and down should turn the view right and up (yaw %.2f, pitch %.2f)", yaw, pit);
+            run(2);
+            CHECK(fabsf(G.look_yaw) < 0.2f, "the view should spring back after the drag (%.2f)", G.look_yaw);
+            G.look_yaw = 0; G.look_pitch = 0;
+        }
         /* bingo fuel reached in the air: the BINGO light and the master caution come on */
         {
             float b = a->bingo;
@@ -1900,14 +1918,30 @@ int main(int argc, char **argv)
     snap("30_pause");
     G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_zoom = 2; run(0.2f); map_fill(); snap("33_map");
     G.mode = M_SETTINGS; G.cursor2 = 0; run(0.2f); snap("35_settings");
+    /* Settings > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
+    G.cursor2 = 20; press(BTN_CROSS);
+    press(BTN_RIGHT);
+    CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
+    {
+        Input t = {0};
+        t.held = t.pressed = BTN_CIRCLE | BTN_UP;
+        Input r = input_remap(&t);
+        CHECK(r.pressed == (BTN_CROSS | BTN_UP) && r.held == (BTN_CROSS | BTN_UP), "pressing O should now do the X job, the d-pad untouched (%x)", r.pressed);
+    }
+    run(0.2f); snap("35b_settings_buttons");
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_SETTINGS, "O should go back from Buttons to the settings, not leave them");
+    run(0.2f); snap("35c_settings_buttons_changed");
     G.mode = M_HELP; run(0.2f); snap("36_help");
     game_start_walk();   /* back at the foot of the ladder */
     run(2.5f);
     CHECK(G.ladder == 0, "the ladder should go back up after climbing down (%.2f)", G.ladder);
     CHECK(strstr(G.walk_prompt, "Open the boarding ladder") != NULL, "at the ladder: '%s'", G.walk_prompt);
 
-    /* boarding: open the ladder, climb up, strap in */
-    press(BTN_CROSS);
+    /* boarding: open the ladder, climb up, strap in. With the buttons swapped above, O does X's job */
+    press(BTN_CIRCLE);
+    btn_reset();
+    settings_save();
     CHECK(G.mode == M_BOARD, "X at the ladder should start boarding (mode %d)", G.mode);
     for (int i = 0; i < 60 * 3 && G.mode == M_BOARD && G.board_phase < B_LADDER; i++) frame();
     run(0.9f); snap("21_board_ladder_opening");

@@ -64,6 +64,8 @@ void cockpit_eye(int type, float *eye);
 void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *info, float dt);
 /* a finger on the screen (960 x 544 pixels). Returns the action to do now (ACT_NONE for nothing)
  * and how: *delta is +1 or -1 for knobs and levers, 0 for switches and buttons (toggle). */
+/* a finger is holding one of the cockpit's controls */
+int cockpit_touch_held(void);
 int cockpit_touch(int tapped, int touching, float tx, float ty, float dt, int *delta);
 /* the name and setting of the control under the finger, or NULL */
 const char *cockpit_label(const Aircraft *a);
