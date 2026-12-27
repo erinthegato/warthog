@@ -11,6 +11,7 @@
 #include "replay.h"
 #include "fob.h"
 #include "rain.h"
+#include "damage.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -604,6 +605,7 @@ void view_draw(void)
         int stepin = m == M_BOARD && G.board_phase == B_STEPIN;
         r3d_flush();
         model_draw_plane(a, &xf, !stepin, G.time_real);
+        damage_draw_plane(a, &xf, !stepin);   /* holes in the wings */
         if (stepin) model_draw_lights(a, &xf, G.time_real);
         rain_draw_world(c);   /* the rain outside, seen through the glass */
         r3d_flush();
@@ -625,6 +627,7 @@ void view_draw(void)
         ci.armed = weapons_armed();
         cockpit_draw(a, &xf, &ci, g_dt);
         if (!stepin) rain_draw_glass(a, &xf);   /* the drops on the windscreen and canopy */
+        if (!stepin) damage_draw_glass(a, &xf); /* cracks from the hits */
         if (stepin) {
             PilotPose pp = G.pilot;
             pp.first_person = 1;
@@ -632,6 +635,7 @@ void view_draw(void)
         } else if (m == M_BOARD) model_draw_harness(&xf, game_strap_t());
     } else {
         model_draw_plane(a, &xf, 0, G.time_real);
+        damage_draw_plane(a, &xf, 0);
         model_draw_lights(a, &xf, G.time_real);
         if (m == M_BOARD) {
             PilotPose pp = G.pilot;
