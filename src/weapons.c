@@ -456,6 +456,24 @@ int weapons_firing(void) { return W.firing; }
 float weapons_gun_spin(void) { return W.spin; }
 int weapons_gun_rounds(void) { return W.gun_rounds; }
 int weapons_selected(void) { return W.sel; }
+
+void weapons_next(void)
+{
+    for (int k = 1; k <= WPN_COUNT; k++) {
+        int w = (W.sel + k) % WPN_COUNT;
+        if (weapons_count(w) > 0 || k == WPN_COUNT) { W.sel = w; break; }
+    }
+    toast(RGB(200, 230, 255), "%s  (%d left)", WPN_NAME[W.sel], weapons_count(W.sel));
+}
+
+int weapons_select(int wpn)
+{
+    if (wpn < 0 || wpn >= WPN_COUNT) return 0;
+    if (weapons_count(wpn) <= 0) { toast(RGB(255, 200, 90), "No %s loaded", WPN_NAME[wpn]); return 0; }
+    W.sel = wpn;
+    toast(RGB(200, 230, 255), "%s  (%d left)", WPN_NAME[W.sel], weapons_count(W.sel));
+    return 1;
+}
 int weapons_lock(void) { return W.lock; }
 const char *weapons_name(int w) { return w >= 0 && w < WPN_COUNT ? WPN_NAME[w] : ""; }
 
@@ -662,12 +680,8 @@ unsigned weapons_input(const Input *in, float dt)
     if ((in->held & BTN_CROSS) && W.gun_rounds <= 0 && (in->pressed & BTN_CROSS)) toast(RGB(255, 200, 90), "Gun empty: land and rearm");
     if (in->pressed & BTN_CIRCLE) release();
     if (in->pressed & BTN_TRIANGLE) {
-        for (int k = 1; k <= WPN_COUNT; k++) {
-            int w = (W.sel + k) % WPN_COUNT;
-            if (weapons_count(w) > 0 || k == WPN_COUNT) { W.sel = w; break; }
-        }
+        weapons_next();
         audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
-        toast(RGB(200, 230, 255), "%s  (%d left)", WPN_NAME[W.sel], weapons_count(W.sel));
     }
     if (in->pressed & BTN_SQUARE) {
         int n = next_lock(W.lock);

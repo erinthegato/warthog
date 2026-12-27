@@ -947,10 +947,17 @@ void model_draw_lights(const Aircraft *a, const Xform *xf, float time)
             WORLD(pm->light_tip[1]); model_glow(wx, wy, wz, SIZE(0.6f), 255, 255, 255);
         }
     }
-    if (a->lights & LT_LANDING) {
+    /* the landing and taxi lights are on the nose gear, so they only shine with the gear down */
+    if ((a->lights & LT_LANDING) && a->gear > 0.9f) {
         WORLD(pm->light_land);
         float d = SIZE(0.5f);
         model_glow(wx, wy, wz, d, (int)(200 * k + 40), (int)(200 * k + 40), (int)(180 * k + 30));
+    }
+    if ((a->lights & LT_TAXI) && a->gear > 0.9f) {
+        float p[3] = {pm->light_land[0] + 0.25f, pm->light_land[1], pm->light_land[2] - 0.1f};
+        WORLD(p);
+        float d = SIZE(0.32f);
+        model_glow(wx, wy, wz, d, (int)(170 * k + 40), (int)(170 * k + 40), (int)(150 * k + 30));
     }
 #undef WORLD
 #undef SIZE

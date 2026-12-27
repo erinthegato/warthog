@@ -311,8 +311,8 @@ static void draw_hud(const Aircraft *a)
 /* sharp labels next to the cockpit's switches and levers */
 static void draw_cockpit_tags(const Aircraft *a)
 {
-    CockpitTag t[24];
-    int n = cockpit_tags(a, t, 24);
+    CockpitTag t[40];
+    int n = cockpit_tags(a, t, 40);
     for (int i = 0; i < n; i++) {
         u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(215, 215, 220);
         float size = 12, w = gfx_text_width(size, t[i].text);
@@ -401,7 +401,8 @@ static void hud_fly(void)
     }
     if (cockpit) {
         draw_hud(a);
-        if (level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
+        if (cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
+        else if (level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
     }
     /* the next step of the engine start, while the jet is cold */
     if (level < 2 && G.set.assist == 0) {
@@ -515,7 +516,8 @@ void ui_hud(void)
     default: break;
     }
     /* in the cockpit the messages go under the box with the touched control's name (or the camera's) */
-    if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
+    if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0) draw_toasts(SCREEN_H - 40, -32);
+    else if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
     else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN) draw_toasts(SCREEN_H - 134, -32);
 }
 

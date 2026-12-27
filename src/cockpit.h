@@ -12,6 +12,13 @@ enum {
     ACT_LT_NAV, ACT_LT_BCN, ACT_LT_STROBE, ACT_LT_LAND,
     ACT_AP, ACT_AP_NAV, ACT_HDG, ACT_ALT, ACT_SPD,
     ACT_APU, ACT_PUMP_L, ACT_PUMP_R, ACT_START_L, ACT_START_R, ACT_CUT_L, ACT_CUT_R, ACT_CANOPY,
+    /* added in v0.25 */
+    ACT_LT_TAXI, ACT_LT_CKPT,          /* taxi light, cockpit lights knob */
+    ACT_EXT_FEED, ACT_XFEED, ACT_BINGO, /* fuel panel */
+    ACT_MCAUTION,                      /* master caution light: press to reset */
+    ACT_MFD_L, ACT_MFD_R,              /* tap a side screen to zoom it */
+    ACT_MFD_OSB,                       /* a button round the zoomed screen (delta = which, 0..19) */
+    ACT_WPN_NEXT, ACT_MASTER_ARM,      /* from the weapons page */
     ACT_COUNT
 };
 
@@ -23,7 +30,33 @@ typedef struct {
     float tc;                /* time compression */
     float daylight;          /* 0 night .. 1 day */
     int autostart;           /* the auto start is running */
+    int master_caution;      /* the master caution light is on */
+    int armed;               /* master arm */
 } CockpitInfo;
+
+/* the caution panel's lights (one bit each) */
+enum {
+    CAU_L_ENG, CAU_R_ENG, CAU_L_PUMP, CAU_R_PUMP, CAU_FUEL_LOW, CAU_BINGO, CAU_EXT_OFF,
+    CAU_L_HYD, CAU_R_HYD, CAU_GEAR, CAU_SPD_BRK, CAU_PARK, CAU_CANOPY, CAU_APU, CAU_DAMAGE,
+    CAU_COUNT
+};
+/* which caution lights are lit now */
+unsigned cockpit_cautions(const Aircraft *a);
+
+/* the two side screens (MFCDs): pages, zoom and the 20 buttons round a zoomed screen */
+enum { PG_TAD, PG_WPN, PG_ENG, PG_COUNT };
+void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, -1 close */
+int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
+int cockpit_mfd_page(int side);
+/* a tap while zoomed: returns ACT_MFD_OSB with *osb set, or ACT_NONE (a tap outside closes it) */
+int cockpit_mfd_touch(float tx, float ty, int *osb);
+/* a zoomed screen's button was pressed: does the screen's own part (pages, range) and returns
+ * an action for the game to do, or ACT_NONE */
+int cockpit_mfd_osb(int osb);
+/* draw the zoomed screen over everything (2D, after the HUD) */
+void cockpit_mfd_draw_zoom(const Aircraft *a);
+/* where a control for an action is on the screen (the robot test taps it); 0 if not seen */
+int cockpit_find_action(int action, float *x, float *y);
 
 /* where the pilot's eye is in the plane */
 void cockpit_eye(int type, float *eye);

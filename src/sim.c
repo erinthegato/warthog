@@ -102,6 +102,39 @@ float ac_fuel_max(const Aircraft *a)
     return PLANES[a->type].fuel_max + ac_tanks(a) * TANK_FUEL_KG;
 }
 
+float ac_fuel_ext(const Aircraft *a)
+{
+    float cap = (float)(ac_tanks(a) * TANK_FUEL_KG);
+    float e = a->ext_feed ? a->fuel - PLANES[a->type].fuel_max : a->ext_hold;
+    return e < 0 ? 0 : e > cap ? cap : e > a->fuel ? a->fuel : e;
+}
+
+float ac_fuel_int(const Aircraft *a) { return a->fuel - ac_fuel_ext(a); }
+
+void ac_set_ext_feed(Aircraft *a, int on)
+{
+    if (!on && a->ext_feed) a->ext_hold = ac_fuel_ext(a);
+    a->ext_feed = on ? 1 : 0;
+    if (on) a->ext_hold = 0;
+}
+
+int ac_pump_ok(const Aircraft *a, int e) { return a->pump[e] || (a->xfeed && a->pump[1 - e]); }
+
+void ac_systems_defaults(Aircraft *a)
+{
+    a->xfeed = 0;
+    a->ext_feed = 1;
+    a->ext_hold = 0;
+    a->bingo = 1500;
+    a->cockpit_lt = 2;
+}
+
+/* fuel the engines can reach: with the drop tanks shut off, only what is in the jet's own tanks */
+static int fuel_reachable(const Aircraft *a)
+{
+    return a->fuel > 0 && (a->ext_feed || ac_fuel_int(a) > 0.5f);
+}
+
 static void update_angles(Aircraft *a)
 {
     const float *R = a->rot, *U = a->rot + 3, *F = a->rot + 6;
@@ -149,6 +182,7 @@ void ac_init(Aircraft *a, int type, double x, double z, float hdg)
     a->ap_hdg = hdg;
     a->ap_mode = AP_HDG;
     memcpy(a->stores, A10_DEFAULT_LOADOUT, sizeof a->stores);
+    ac_systems_defaults(a);
     ac_place(a, x, z, hdg);
 }
 
@@ -205,7 +239,7 @@ void ac_set_cut(Aircraft *a, int e, int cut)
 /* the APU and the two engines, each step */
 static void engine_systems(Aircraft *a, float dt)
 {
-    if (a->apu_sw && a->fuel > 0) {
+    if (a->apu_sw && fuel_reachable(a)) {
         if (a->apu_state == SYS_OFF) a->apu_state = SYS_STARTING;
         a->apu_rpm = fminf(1, a->apu_rpm + dt / 8.0f);
         if (a->apu_rpm >= 1 && a->apu_state != SYS_RUN) {
@@ -218,7 +252,7 @@ static void engine_systems(Aircraft *a, float dt)
     }
     for (int e = 0; e < 2; e++) {
         float *n = &a->eng_n[e];
-        int fuel_ok = a->fuel > 0;
+        int fuel_ok = fuel_reachable(a);
         switch (a->eng_state[e]) {
         case SYS_STARTING:
             a->eng_start_t[e] += dt;
@@ -228,7 +262,7 @@ static void engine_systems(Aircraft *a, float dt)
                 break;
             }
             if (*n < 0.22f) *n = fminf(0.22f, *n + dt * 0.045f);       /* the starter turns it */
-            if (*n >= 0.2f && !a->thr_cut[e] && a->pump[e] && fuel_ok) {
+            if (*n >= 0.2f && !a->thr_cut[e] && ac_pump_ok(a, e) && fuel_ok) {
                 *n += dt * 0.085f;                                       /* fuel lit: it spins up by itself */
                 if (*n >= ENG_IDLE_N) {
                     *n = ENG_IDLE_N;
@@ -238,18 +272,23 @@ static void engine_systems(Aircraft *a, float dt)
             } else if (a->eng_start_t[e] > 40) {
                 a->eng_state[e] = SYS_OFF;
                 snprintf(a->eng_msg, sizeof a->eng_msg, "%s start failed: %s", SIDE[e],
-                         a->thr_cut[e] ? "throttle was at OFF" : !a->pump[e] ? "fuel pump was off" : "no fuel");
+                         a->thr_cut[e] ? "throttle was at OFF" : !ac_pump_ok(a, e) ? "fuel pump was off" : "no fuel");
             } else if (*n >= 0.2f && a->eng_start_t[e] > 6 && a->eng_start_t[e] - dt <= 6) {
                 snprintf(a->eng_msg, sizeof a->eng_msg, "%s engine needs %s", SIDE[e],
-                         a->thr_cut[e] ? "its throttle at IDLE" : !a->pump[e] ? "its fuel pump on" : "fuel");
+                         a->thr_cut[e] ? "its throttle at IDLE" : !ac_pump_ok(a, e) ? "its fuel pump on" : !a->ext_feed && a->fuel > 0 ? "fuel: switch EXT TANKS to FEED" : "fuel");
             }
             break;
         case SYS_RUN:
-            if (a->thr_cut[e] || !fuel_ok) { a->eng_state[e] = SYS_OFF; break; }
+            if (a->thr_cut[e] || !fuel_ok) {
+                a->eng_state[e] = SYS_OFF;
+                if (!fuel_ok && a->fuel > 0) snprintf(a->eng_msg, sizeof a->eng_msg, "%s engine flamed out: main tanks dry, EXT TANKS off", SIDE[e]);
+                break;
+            }
             {
                 /* the TF34s spool up slowly from idle (about 6 s to full power) and faster
                  * once they are turning quickly; they wind down quicker than they wind up */
                 float t = ENG_IDLE_N + (1 - ENG_IDLE_N) * a->throttle;
+                if (!ac_pump_ok(a, e) && t > 0.88f) t = 0.88f;   /* no boost pump: it only sucks fuel up, so less power */
                 float x = clampf((*n - ENG_IDLE_N) / (1 - ENG_IDLE_N), 0, 1);
                 float k = t > *n ? 0.18f + 0.55f * x : 0.7f;
                 *n += (t - *n) * fminf(1, dt * k);
@@ -570,6 +609,14 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         }
         a->thrust_n = thrust;
         a->fuel -= ac_burn_rate(a) * dt;
+        if (!a->ext_feed) {
+            /* the drop tanks keep their fuel, but never more than they hold or than the jet has */
+            float cap = (float)(ac_tanks(a) * TANK_FUEL_KG);
+            if (a->ext_hold > cap) a->ext_hold = cap;
+            if (a->ext_hold < a->fuel - PLANES[a->type].fuel_max) a->ext_hold = a->fuel - PLANES[a->type].fuel_max;
+            if (a->ext_hold > a->fuel) a->ext_hold = a->fuel;
+            if (a->ext_hold < 0) a->ext_hold = 0;
+        }
         if (a->fuel <= 0 && (a->engine_on || a->apu_state != SYS_OFF)) {
             a->fuel = 0;
             a->engine_on = 0;

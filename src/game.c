@@ -137,7 +137,19 @@ static int read_save(SaveData *d)
     memset(d, 0, sizeof *d);
     size_t n = fread(d, 1, sizeof *d, f);
     fclose(f);
-    return n == sizeof *d && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION;
+    if (n == sizeof *d && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) return 1;
+    /* a save from before v0.25, when the jet had no crossfeed, drop tank feed, bingo or cockpit
+     * light settings: the same, with a shorter Aircraft in the middle */
+    size_t old_ac = (AC_SAVE_OLD_END + 7) & ~(size_t)7;
+    size_t head = offsetof(SaveData, ac), tail = sizeof *d - offsetof(SaveData, env_time);
+    if (n == head + old_ac + tail && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) {
+        unsigned char *b = (unsigned char *)d;
+        memmove(b + offsetof(SaveData, env_time), b + head + old_ac, tail);
+        memset(b + head + AC_SAVE_OLD_END, 0, sizeof(Aircraft) - AC_SAVE_OLD_END);
+        ac_systems_defaults(&d->ac);
+        return 1;
+    }
+    return 0;
 }
 
 static void reset_view(void)
@@ -435,6 +447,7 @@ void game_refuel(float to_frac)
     G.ac.fuel += want;
     G.ac.fuel_out = 0;
     G.low_fuel_warned = 0;
+    G.master_caution = 0;
     toast(RGB(150, 230, 255), "The fuel truck added %d kg of fuel.", (int)want);
 }
 
@@ -520,6 +533,37 @@ void game_action(int act, int delta)
     case ACT_LT_BCN: a->lights ^= LT_BEACON; break;
     case ACT_LT_STROBE: a->lights ^= LT_STROBE; break;
     case ACT_LT_LAND: a->lights ^= LT_LANDING; break;
+    case ACT_LT_TAXI: a->lights ^= LT_TAXI; break;
+    case ACT_LT_CKPT:
+        if (delta == 0) a->cockpit_lt = (a->cockpit_lt + 1) % 4;
+        else a->cockpit_lt = a->cockpit_lt + delta < 0 ? 0 : a->cockpit_lt + delta > 3 ? 3 : a->cockpit_lt + delta;
+        break;
+    case ACT_EXT_FEED:
+        ac_set_ext_feed(a, !a->ext_feed);
+        if (ac_tanks(a) == 0) toast(RGB(200, 230, 255), "Drop tank feed %s (no drop tanks hung)", a->ext_feed ? "on" : "off");
+        else toast(RGB(200, 230, 255), a->ext_feed ? "Drop tanks feeding" : "Drop tanks shut off: their fuel is kept");
+        break;
+    case ACT_XFEED:
+        a->xfeed = !a->xfeed;
+        toast(RGB(200, 230, 255), a->xfeed ? "Crossfeed on: either pump feeds both engines" : "Crossfeed off");
+        break;
+    case ACT_BINGO: {
+        float step = G.set.units ? 100.0f : 113.398f;     /* 100 kg or 250 lb */
+        int d = delta ? delta : 1;
+        a->bingo = roundf(a->bingo / step) * step + d * step;
+        if (a->bingo < 0) a->bingo = 0;
+        if (a->bingo > ac_fuel_max(a)) a->bingo = d > 0 && delta == 0 ? 0 : roundf(ac_fuel_max(a) / step) * step;
+        break;
+    }
+    case ACT_MCAUTION: G.master_caution = 0; break;
+    case ACT_MFD_L: case ACT_MFD_R: cockpit_mfd_zoom(act == ACT_MFD_R); break;
+    case ACT_MFD_OSB: {
+        int more = cockpit_mfd_osb(delta);
+        if (more != ACT_NONE && more != ACT_MFD_OSB) { game_action(more, 0); return; }
+        break;
+    }
+    case ACT_WPN_NEXT: weapons_next(); break;
+    case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
         if (a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off"); }
         else if (a->on_ground) toast(RGB(255, 210, 120), "Take off first, then switch on the autopilot");
@@ -560,8 +604,10 @@ void game_action(int act, int delta)
     /* each kind of control has its own click */
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
+    case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_WPN_NEXT: case ACT_MASTER_ARM:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
-    case ACT_HDG: case ACT_ALT: case ACT_SPD:
+    case ACT_MFD_L: case ACT_MFD_R: break;
+    case ACT_HDG: case ACT_ALT: case ACT_SPD: case ACT_LT_CKPT: case ACT_BINGO:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
     case ACT_THROTTLE:
         audio_play(SND_CLICK_KNOB, 0.25f, 0.8f); break;
@@ -1335,6 +1381,7 @@ static void sounds_update(float dt)
     static float prev_spdbrk; static int prev_sb_dir;
     static float prev_flash, run, thr;
     static int prev_step, prev_stall, prev_low_fuel, voice_q = -1;
+    static unsigned prev_cau;
     static float voice_t, stall_t, pull_t;
     Aircraft *a = &G.ac;
     const PlaneSpec *s = &PLANES[a->type];
@@ -1437,8 +1484,20 @@ static void sounds_update(float dt)
             }
             /* warnings in flight: the master caution tone, then the voice */
             if (m == M_FLY) {
-                if (eng_out) { audio_play(SND_CAUTION, 0.5f, 1.0f); voice_q = SND_V_ENGINE_OUT; voice_t = 0.6f; }
-                else if (G.low_fuel_warned && !prev_low_fuel) { audio_play(SND_CAUTION, 0.5f, 1.0f); voice_q = SND_V_LOW_FUEL; voice_t = 0.6f; }
+                int beeped = 0;
+                if (eng_out) { audio_play(SND_CAUTION, 0.5f, 1.0f); voice_q = SND_V_ENGINE_OUT; voice_t = 0.6f; beeped = 1; }
+                else if (G.low_fuel_warned && !prev_low_fuel) { audio_play(SND_CAUTION, 0.5f, 1.0f); voice_q = SND_V_LOW_FUEL; voice_t = 0.6f; beeped = 1; }
+                /* a new caution light in the air lights the master caution (the ones that only say
+                 * how a switch is set do not) */
+                {
+                    unsigned cau = cockpit_cautions(a);
+                    unsigned quiet = (1u << CAU_APU) | (1u << CAU_PARK) | (1u << CAU_CANOPY) | (1u << CAU_SPD_BRK);
+                    if ((cau & ~prev_cau & ~quiet) && !a->on_ground && !G.master_caution) {
+                        G.master_caution = 1;
+                        if (!beeped) audio_play(SND_CAUTION, 0.5f, 1.0f);
+                    }
+                    prev_cau = cau;
+                }
                 if (a->stall && !prev_stall && !a->on_ground && stall_t <= 0) { voice_q = SND_V_STALL; voice_t = 0; stall_t = 5; }
                 int sink = !a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 &&
                            !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f);
@@ -1470,6 +1529,7 @@ static void sounds_update(float dt)
     prev_ap = a->ap_on;
     prev_stall = a->stall;
     prev_low_fuel = G.low_fuel_warned;
+    if (m != M_FLY || a->crashed) prev_cau = cockpit_cautions(a);
     prev_gear = a->gear_down;
     prev_spdbrk = a->spd_brake;
     prev_eng[0] = a->eng_state[0];

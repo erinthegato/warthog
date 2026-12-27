@@ -6,6 +6,7 @@
 #include "planes.h"
 #include "env.h"
 #include "a10_data.h"
+#include <stddef.h>
 
 /* what the pilot (or the autopilot) asks for this moment */
 typedef struct {
@@ -16,7 +17,8 @@ typedef struct {
 } Controls;
 
 /* outside lights, switched in the cockpit */
-enum { LT_NAV = 1, LT_BEACON = 2, LT_STROBE = 4, LT_LANDING = 8 };
+enum { LT_NAV = 1, LT_BEACON = 2, LT_STROBE = 4, LT_LANDING = 8, LT_TAXI = 16 };
+/* the landing and taxi lights sit on the nose gear leg: they only shine with the gear down */
 
 /* what the autopilot steers by */
 enum { AP_HDG, AP_NAV };
@@ -86,7 +88,14 @@ typedef struct {
     /* what hangs on each of the 11 hardpoints (STORE_* from a10_data.h, 0 = nothing).
      * Station 1 is the left wing tip, 6 the middle of the body, 11 the right wing tip. */
     unsigned char stores[AC_STATIONS];
+    /* ---- added in v0.25 (older saves stop before here; game.c fills these in) ---- */
+    int xfeed;               /* fuel crossfeed: either boost pump feeds both engines */
+    int ext_feed;            /* 1 = the drop tanks feed (they empty first), 0 = their fuel stays in them */
+    float ext_hold;          /* fuel kept in the drop tanks while ext_feed is off (kg) */
+    float bingo;             /* the BINGO fuel set on the fuel panel (kg): a caution light below it */
+    int cockpit_lt;          /* the instrument and flood lights, 0 off .. 3 bright */
 } Aircraft;
+#define AC_SAVE_OLD_END offsetof(Aircraft, xfeed)
 
 /* park the plane on the ground at x, z facing heading hdg, engines running */
 void ac_init(Aircraft *a, int type, double x, double z, float hdg);
@@ -104,6 +113,15 @@ void ac_shot_down(Aircraft *a, const char *why);
 float ac_mass(const Aircraft *a);
 /* how much fuel the plane can hold now, drop tanks included (kg) */
 float ac_fuel_max(const Aircraft *a);
+/* the fuel in the drop tanks and in the jet's own tanks (kg); the two add up to a->fuel */
+float ac_fuel_ext(const Aircraft *a);
+float ac_fuel_int(const Aircraft *a);
+/* switch the drop tank feed on or off (keeps the right amount in the tanks) */
+void ac_set_ext_feed(Aircraft *a, int on);
+/* an engine's boost pump gives it fuel pressure: its own pump, or the other one with crossfeed on */
+int ac_pump_ok(const Aircraft *a, int e);
+/* new fields' first values (a new jet, or a save from before they existed) */
+void ac_systems_defaults(Aircraft *a);
 
 /* the A-10's 600-gallon drop tank. It isn't part of the exported model, so its number comes after them. */
 #define STORE_FUEL NUM_STORES
