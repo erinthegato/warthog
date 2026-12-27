@@ -762,6 +762,7 @@ int main(int argc, char **argv)
     hotas_init();
     open_pad();
     audio_mx = SDL_CreateMutex();   /* before game_init: the sounds load on their own thread */
+    r3d_canvas_scale = 4;          /* cockpit instruments drawn with 4x the pixels each way, smooth letters */
     game_init();   /* loads the game's settings too */
     G.set.gpu = 1;
     if (!shots) audio_start();

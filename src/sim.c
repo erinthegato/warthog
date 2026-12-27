@@ -852,9 +852,34 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     if (fabsf(c.roll) < 0.05f && fabsf(a->bank) < 0.12f) r_t -= a->bank * 0.4f;   /* settles level */
     if (a->stall && frand() < dt) a->rate[1] += (frand() - 0.5f) * 0.8f;       /* a wing drops */
     float y_t = c.yaw * 0.35f * s->pitch_rate * auth + turn * cb + beta * 2.5f * auth + asym * s->eng_yaw;
+#ifdef WARTHOG_PC
+    /* PC: fuller handling for a flight stick with a rudder.
+     * - sideslip rolls the jet (the wing's dihedral and sweep): rudder alone banks it, and the
+     *   upwind wing lifts in a crosswind
+     * - the down-going aileron drags, so rolling swings the nose a little the wrong way, most when
+     *   slow and at a high angle of attack (adverse yaw): a touch of rudder keeps the ball centred
+     * - stalled, the wing drops towards the slip, and rudder held into a stall starts a spin;
+     *   stick forward (less angle of attack) stops it
+     * - slow, the controls feel softer and take longer to bite */
+    {
+        float aoa_k = clampf(alpha / astall, 0, 1);
+        r_t -= beta * 3.0f * auth;
+        y_t -= a->ail * 0.05f * (0.3f + aoa_k) * (1.2f - 0.6f * auth);
+        if (a->stall) {
+            r_t -= beta * 6.0f;
+            if (fabsf(c.yaw) > 0.3f) {
+                r_t += c.yaw * 1.6f;
+                y_t += c.yaw * 0.5f;
+            }
+        }
+    }
+    float soft = 0.45f + 0.55f * sqrtf(auth);
+#else
+    float soft = 1.0f;
+#endif
     /* a heavier jet answers the stick a little more slowly */
     float heavy = sqrtf(m / 16000.0f);
-    float kp = fminf(1, dt * 5 / heavy), kr = fminf(1, dt * 5 / roll_inertia);
+    float kp = fminf(1, dt * 5 * soft / heavy), kr = fminf(1, dt * 5 * soft / roll_inertia);
     a->rate[0] += (p_t - a->rate[0]) * kp;
     a->rate[1] += (r_t - a->rate[1]) * kr;
     a->rate[2] += (y_t - a->rate[2]) * kp;

@@ -15,6 +15,7 @@
 #pragma GCC diagnostic pop
 #include "pc.h"
 #include "pc_internal.h"
+#include "r3d.h"
 
 #define FIRST 32
 #define NCH 95
@@ -140,4 +141,60 @@ void font_draw(float x, float y, float size, u32 color, const char *s)
         }
         cx += b->xadvance * SQUEEZE / k;
     }
+}
+
+/* letters drawn into an instrument texture (r3d.c cv_text on the PC), blended into its pixels.
+ * x, y: top left in the texture's pixels; h: the height of a capital letter; boxw: the room the
+ * Vita's square letters take, which the line is squeezed into if it is wider (centre: centred in it). */
+int font_canvas_text(R3DTex *t, float x, float y, float h, float boxw, int centre, px16 c, const char *s)
+{
+    if (!g_ok || !s || h < 6) return 0;
+    /* DejaVu's capitals are about 0.73 of its size */
+    int px = (int)(h / 0.73f + 0.5f);
+    Size *z = get_size(px);
+    if (!z) return 0;
+    float w = 0;
+    for (const char *p = s; *p; p++) {
+        int ch = (unsigned char)*p;
+        if (ch < FIRST || ch >= FIRST + NCH) ch = '?';
+        w += z->ch[ch - FIRST].xadvance;
+    }
+    float sq = w > boxw && w > 0 ? boxw / w : 1.0f;
+    float cx = x + (centre ? (boxw - w * sq) * 0.5f : 0), base = y + h;
+    int cr = PX16_R(c), cg = PX16_G(c), cb = PX16_B(c);
+    for (; *s; s++) {
+        int ch = (unsigned char)*s;
+        if (ch < FIRST || ch >= FIRST + NCH) ch = '?';
+        const stbtt_bakedchar *b = &z->ch[ch - FIRST];
+        int gw = b->x1 - b->x0, gh = b->y1 - b->y0;
+        if (gw > 0 && gh > 0) {
+            float gx0 = cx + b->xoff * sq;
+            int top = (int)floorf(base + b->yoff + 0.5f);
+            int dx0 = (int)floorf(gx0), dx1 = (int)ceilf(gx0 + gw * sq);
+            for (int j = 0; j < gh; j++) {
+                int yy = top + j;
+                if (yy < 0 || yy >= t->h) continue;
+                const unsigned char *src = g_atlas + (size_t)(z->y0 + b->y0 + j) * AT_W + b->x0;
+                px16 *row = t->pix + (size_t)yy * t->w;
+                for (int xx = dx0; xx < dx1; xx++) {
+                    if (xx < 0 || xx >= t->w) continue;
+                    /* the glyph column this pixel's middle falls on, sampled between its two neighbours */
+                    float u = (xx + 0.5f - gx0) / sq - 0.5f;
+                    int u0 = (int)floorf(u);
+                    float f = u - u0;
+                    int a0 = u0 >= 0 && u0 < gw ? src[u0] : 0, a1 = u0 + 1 >= 0 && u0 + 1 < gw ? src[u0 + 1] : 0;
+                    int a = (int)(a0 + (a1 - a0) * f);
+                    if (a <= 0) continue;
+                    px16 d = row[xx];
+                    int r = PX16_R(d) + (cr - (int)PX16_R(d)) * a / 255;
+                    int g = PX16_G(d) + (cg - (int)PX16_G(d)) * a / 255;
+                    int bl = PX16_B(d) + (cb - (int)PX16_B(d)) * a / 255;
+                    row[xx] = PX16(r, g, bl);
+                }
+            }
+        }
+        cx += b->xadvance * sq;
+    }
+    t->rev++;
+    return 1;
 }

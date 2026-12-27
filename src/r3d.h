@@ -28,9 +28,17 @@ typedef struct {
     px16 *pix;
     unsigned rev;   /* goes up whenever the pixels are changed after loading (cv_* below do it) */
     void *gpu;      /* the graphics chip's copy (Vita only) */
+    int cs;         /* canvas scale: real pixels per drawing square for the cv_* calls (0 or 1 = the same) */
 } R3DTex;
 
 R3DTex *tex_new(int wbits, int hbits);
+/* a texture to draw instruments into with cv_*: positions stay in squares of a 2^wbits x 2^hbits
+ * picture, but it has r3d_canvas_scale times more pixels each way (the PC sets 4, the Vita keeps 1) */
+R3DTex *tex_new_canvas(int wbits, int hbits);
+extern int r3d_canvas_scale;
+static inline int cv_scale(const R3DTex *t) { return t->cs > 1 ? t->cs : 1; }
+static inline int cv_w(const R3DTex *t) { return t->w / cv_scale(t); }
+static inline int cv_h(const R3DTex *t) { return t->h / cv_scale(t); }
 void tex_free(R3DTex *t);
 
 /* a corner of a triangle. Positions are in the model's own space (metres).

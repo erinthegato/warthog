@@ -64,9 +64,30 @@ static void tick(R3DTex *t, float cx, float cy, float r0, float r1, float a, flo
     cv_line(t, cx + sinf(a) * r0, cy - cosf(a) * r0, cx + sinf(a) * r1, cy - cosf(a) * r1, w, c);
 }
 
+/* a panel's plate: its colour, and on the PC (where the textures have more pixels) a darker edge
+ * and a screw in each corner */
+static void plate(R3DTex *t, px16 col)
+{
+    cv_clear(t, col);
+    if (cv_scale(t) < 2) return;
+    int w = cv_w(t), h = cv_h(t);
+    px16 edge = C(22, 23, 25), lit = C(70, 73, 77);
+    cv_rect(t, 0, 0, w, 1, lit);
+    cv_rect(t, 0, h - 1, w, 1, edge);
+    cv_rect(t, 0, 0, 1, h, lit);
+    cv_rect(t, w - 1, 0, 1, h, edge);
+    float sx[2] = {3.5f, w - 4.5f}, sy[2] = {3.5f, h - 4.5f};
+    for (int i = 0; i < 4; i++) {
+        float x = sx[i & 1], y = sy[i >> 1];
+        cv_circle(t, x, y, 1.7f, C(18, 18, 20));
+        cv_circle(t, x, y, 1.3f, C(96, 98, 102));
+        cv_line(t, x - 1.1f, y + 0.6f, x + 1.1f, y - 0.6f, 0.45f, C(30, 30, 32));
+    }
+}
+
 static void dial(R3DTex *t)
 {
-    float c = t->w * 0.5f;
+    float c = cv_w(t) * 0.5f;
     cv_clear(t, C(44, 46, 48));
     cv_circle(t, c - 0.5f, c - 0.5f, c - 1, C(12, 12, 14));
     cv_ring(t, c - 0.5f, c - 0.5f, c - 1, 3, C(28, 28, 30));
@@ -75,7 +96,7 @@ static void dial(R3DTex *t)
 
 static void needle(R3DTex *t, float a, float len, float w, px16 col)
 {
-    float c = t->w * 0.5f - 0.5f;
+    float c = cv_w(t) * 0.5f - 0.5f;
     cv_line(t, c, c, c + sinf(a) * len, c - cosf(a) * len, w, col);
     cv_circle(t, c, c, 2.5f, C(60, 60, 60));
 }
@@ -93,9 +114,13 @@ static void horizon(R3DTex *t, int x0, int y0, int x1, int y1, float cx, float c
 {
     float sb = sinf(bank), cb = cosf(bank);
     px16 sky = C(60, 125, 215), sky2 = C(90, 160, 235), gnd = C(140, 90, 45), gnd2 = C(110, 70, 35), line = C(240, 240, 240);
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            float dx = x - cx, dy = y - cy;
+    /* the texture may have more pixels than drawing squares (the PC): each real pixel is worked out
+       at its own place in squares */
+    int k = cv_scale(t);
+    float ik = 1.0f / k;
+    for (int y = y0 * k; y < y1 * k; y++)
+        for (int x = x0 * k; x < x1 * k; x++) {
+            float dx = (x + 0.5f) * ik - 0.5f - cx, dy = (y + 0.5f) * ik - 0.5f - cy;
             if (rad > 0 && dx * dx + dy * dy > rad * rad) continue;
             /* turn the point into the horizon's frame */
             float hy = dx * sb + dy * cb + pitch * ppr;   /* below the horizon when > 0 */
@@ -765,29 +790,29 @@ static void draw_fuel(R3DTex *t, const Aircraft *a)
  * and the parking brake on the right */
 static void draw_gearp(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(44, 46, 48));
+    plate(t, C(44, 46, 48));
     px16 w = C(225, 225, 225);
-    cv_text_c(t, 22, 3, 1, w, "GEAR");
+    cv_text_c(t, 22, 6, 1, w, "GEAR");   /* a little down: the display frame above hides the top rows */
     px16 lc = a->gear > 0.99f ? C(60, 240, 90) : a->gear < 0.01f ? C(30, 34, 30) : C(240, 60, 40);
-    float lp[3][2] = {{22, 16}, {13, 25}, {31, 25}};
+    float lp[3][2] = {{22, 19}, {13, 28}, {31, 28}};
     for (int i = 0; i < 3; i++) {
         cv_circle(t, lp[i][0], lp[i][1], 4.5f, C(14, 14, 14));
         cv_circle(t, lp[i][0], lp[i][1], 3.2f, lc);
     }
     cv_text(t, 40, 41, 1, C(170, 170, 170), a->gear_down ? "DN" : "UP");
     cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
-    cv_text_c(t, 106, 3, 1, w, "PARK");
-    cv_text_c(t, 106, 12, 1, w, "BRAKE");
+    cv_text_c(t, 106, 6, 1, w, "PARK");
+    cv_text_c(t, 106, 15, 1, w, "BRAKE");
     if (a->park_brake) cv_text_c(t, 106, 54, 1, C(250, 80, 60), "SET");
 }
 
 /* right plate under the right display (128 x 64): the autopilot button */
 static void draw_rplate(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
-    cv_clear(t, C(44, 46, 48));
+    plate(t, C(44, 46, 48));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), dim = C(150, 150, 150);
     (void)in;
-    cv_text_c(t, 64, 3, 1, w, "AUTOPILOT");
+    cv_text_c(t, 64, 7, 1, w, "AUTOPILOT");
     cv_text_c(t, 64, 54, 1, a->ap_on ? g : dim, a->ap_on ? "ON" : "OFF");
 }
 
@@ -796,7 +821,7 @@ static void draw_rplate(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
  * engine start buttons, left engine on the left */
 static void draw_start(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
-    cv_clear(t, C(40, 43, 46));
+    plate(t, C(40, 43, 46));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114), line = C(70, 74, 78);
     cv_rect(t, 0, 0, 128, 1, line);
     cv_rect(t, 0, 82, 128, 1, line);
@@ -822,7 +847,7 @@ static void draw_start(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 /* the canopy switch plate under the right display (64 x 32) */
 static void draw_canopy(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(40, 43, 46));
+    plate(t, C(40, 43, 46));
     cv_text_c(t, 32, 2, 1, C(225, 225, 225), "CANOPY");
     cv_text_c(t, 32, 22, 1, a->canopy_open ? C(250, 175, 40) : C(110, 110, 114), a->canopy_open ? "OPEN" : "SHUT");
 }
@@ -831,7 +856,7 @@ static void draw_canopy(R3DTex *t, const Aircraft *a)
  * beacon, strobe, landing and taxi light switches, and the cockpit lights knob */
 static void draw_lights(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(40, 43, 46));
+    plate(t, C(40, 43, 46));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), dim = C(110, 110, 114), line = C(70, 74, 78);
     cv_text_c(t, 32, 2, 1, w, "LIGHTS");
     cv_rect(t, 0, 11, 64, 1, line);
@@ -859,7 +884,7 @@ static void draw_lights(R3DTex *t, const Aircraft *a)
  * and crossfeed switches, what is left inside and outside, and the bingo knob */
 static void draw_fuelp(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
 {
-    cv_clear(t, C(40, 43, 46));
+    plate(t, C(40, 43, 46));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114), line = C(70, 74, 78);
     float u = in->metric ? 1.0f : 2.2046f;
     char b[16];
@@ -935,7 +960,7 @@ unsigned cockpit_cautions(const Aircraft *a)
 /* left console, seen from above (forward is up the texture): flaps, throttles, cutoffs */
 static void draw_lcon(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(44, 46, 48));
+    plate(t, C(44, 46, 48));
     px16 w = C(225, 225, 225), g = C(70, 235, 100), r = C(250, 80, 60);
     char b[16];
     snprintf(b, sizeof b, "FLAP %s", flap_name(a->flaps));
@@ -964,7 +989,7 @@ static void mini_dial(R3DTex *t, float cx, float cy, float r, float v, px16 nc)
  * engine side by side (temperature and fan, core and fuel flow, oil and hydraulics) */
 static void draw_egauge(R3DTex *t, const Aircraft *a)
 {
-    cv_clear(t, C(44, 46, 48));
+    plate(t, C(44, 46, 48));
     for (int row = 0; row < 3; row++)
         for (int col = 0; col < 4; col++) {
             int e = col & 1;
@@ -987,7 +1012,7 @@ static void draw_ufc(R3DTex *t)
 /* the keypad and screen on the centre pedestal (64 x 64) */
 static void draw_cdu(R3DTex *t)
 {
-    cv_clear(t, C(36, 38, 40));
+    plate(t, C(36, 38, 40));
     cv_rect(t, 6, 3, 52, 18, C(4, 8, 6));
     for (int k = 0; k < 4; k++) cv_rect(t, 9, 5 + k * 4, 30 - k * 5, 1, C(70, 235, 100));
     for (int r = 0; r < 5; r++)
@@ -998,7 +1023,7 @@ static void draw_cdu(R3DTex *t)
  * switches, knobs and a lamp */
 static void draw_swp(R3DTex *t)
 {
-    cv_clear(t, C(42, 44, 46));
+    plate(t, C(42, 44, 46));
     px16 line = C(70, 74, 78), sw = C(180, 180, 186), knob = C(20, 20, 22), lab = C(200, 200, 205);
     for (int p = 0; p < 4; p++) {
         int y = p * 32;
@@ -1016,7 +1041,7 @@ static void draw_swp(R3DTex *t)
 /* the small standby gauges beside the HUD (32 x 32) */
 static void draw_stby(R3DTex *t)
 {
-    cv_clear(t, C(30, 31, 33));
+    plate(t, C(30, 31, 33));
     cv_circle(t, 15.5f, 15.5f, 13, C(12, 12, 14));
     cv_ring(t, 15.5f, 15.5f, 13, 1, C(90, 90, 96));
     cv_line(t, 15.5f, 15.5f, 15.5f, 5, 1, C(240, 240, 240));
@@ -1090,7 +1115,7 @@ static void build_parts(void)
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
     int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {7, 8}, {6, 7}, {6, 6}, {6, 6},
                              {7, 6}, {6, 7}, {6, 7}, {7, 6}, {5, 5}, {6, 5}, {6, 6}, {6, 7}, {5, 5}, {6, 5}};
-    for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new(sizes[i][0], sizes[i][1]);
+    for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
     g_parts_built = 1;
 }
