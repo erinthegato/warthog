@@ -14,6 +14,7 @@
 #include "audio.h"
 #include "cockpit.h"
 #include "tanker.h"
+#include "replay.h"
 #include "fob.h"
 
 void game_enter_title(void);
@@ -695,7 +696,7 @@ choose:
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP, P_FIX };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP, P_FIX, P_REPLAY };
 
 static int pause_items(Item *it)
 {
@@ -706,6 +707,8 @@ static int pause_items(Item *it)
     ADD(P_RESUME, "Resume", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active())
         ADD(P_MISSIONS, "Missions (the war)", 1);
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && replay_available() && !training_active())
+        ADD(P_REPLAY, "Watch the last sortie", 1);
     if (training_active()) ADD(P_TRAIN_STOP, "Stop this lesson", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active())
         ADD(P_TRAIN, "Training lessons", 1);
@@ -734,7 +737,7 @@ static int pause_items(Item *it)
 /* the label of pause menu line i ("" past the end), for the tests */
 const char *ui_pause_label(int i)
 {
-    static Item it[18];
+    static Item it[22];
     int n = pause_items(it);
     return i >= 0 && i < n ? it[i].label : "";
 }
@@ -744,7 +747,7 @@ static float pause_row(int n) { float r = (SCREEN_H - 70) / (float)(n > 0 ? n : 
 
 static void pause_draw(void)
 {
-    Item it[18];
+    Item it[22];
     int n = pause_items(it);
     float rh = pause_row(n), h = 60 + n * rh;
     menu_box(SCREEN_W / 2 - 200, SCREEN_H / 2 - h / 2, 400, h, "Paused");
@@ -753,7 +756,7 @@ static void pause_draw(void)
 
 static void pause_input(const Input *in)
 {
-    Item it[18];
+    Item it[22];
     int n = pause_items(it);
     G.cursor = move_cursor(in, G.cursor, n);
     if ((in->pressed & (BTN_CIRCLE | BTN_START))) { G.mode = G.back_mode; return; }
@@ -792,6 +795,7 @@ static void pause_input(const Input *in)
     case P_NEWJET: game_recover(); break;
     case P_MIGS: G.mode = G.back_mode; migs_practice(); break;
     case P_TRAIN: G.mode = M_TRAIN; G.cursor2 = training_lesson() >= 0 ? training_lesson() : 0; break;
+    case P_REPLAY: replay_play(M_PAUSE); break;
     case P_TRAIN_STOP: training_stop(); G.mode = G.back_mode; toast(C_DIM, "Lesson stopped"); break;
     }
 }
@@ -1855,11 +1859,18 @@ static void debrief_draw(void)
         gfx_text(mx + 38, ty + 1, 15, C_TEXT, buf); ty += 22;
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are waiting in the briefing (pause menu, Missions).");
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 60, 18, C_ACC, "X: continue");
+    if (replay_available()) {
+        gfx_text_c(SCREEN_W / 2 - 130, SCREEN_H - 60, 18, C_ACC, "X: continue");
+        gfx_text_c(SCREEN_W / 2 + 130, SCREEN_H - 60, 18, C_ACC, "Square: watch the replay");
+    } else gfx_text_c(SCREEN_W / 2, SCREEN_H - 60, 18, C_ACC, "X: continue");
 }
 
 static void debrief_input(const Input *in)
 {
+    if (replay_available() && ((in->pressed & BTN_SQUARE) || (in->tapped && in->tx > SCREEN_W / 2 && in->ty > SCREEN_H - 80))) {
+        replay_play(M_DEBRIEF);
+        return;
+    }
     if ((in->pressed & (BTN_CROSS | BTN_CIRCLE)) || in->tapped) {
         campaign_finish();
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
@@ -1938,11 +1949,12 @@ void ui_draw_mode(void)
     case M_BRIEF: brief_draw(); break;
     case M_TRAIN: train_draw(); break;
     case M_DEBRIEF: debrief_draw(); break;
+    case M_REPLAY: replay_ui(); break;
     default: break;
     }
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
        until you are back. Other menus show them near the bottom so they don't cover the title or the list */
-    if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP) return;
+    if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP || G.mode == M_REPLAY) return;
     if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD && G.mode != M_DRIVE && G.mode != M_EJECT) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
 }
 

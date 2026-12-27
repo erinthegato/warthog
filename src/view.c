@@ -8,6 +8,7 @@
 #include "crew.h"
 #include "rooms.h"
 #include "tanker.h"
+#include "replay.h"
 #include "fob.h"
 #include "scene.h"
 #include "model.h"
@@ -363,6 +364,7 @@ static void cinema_pick(void)
 static int picture_mode(void)
 {
     int m = G.mode;
+    if (m == M_REPLAY) return M_FLY;   /* the replay's jet, from outside */
     if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD || m == M_DRIVE || m == M_EJECT) return m;
     int b = G.back_mode;
     if (b == M_WALK || b == M_CABIN || b == M_DRIVE || b == M_EJECT) return b;
@@ -372,7 +374,7 @@ static int picture_mode(void)
 void view_update(const Input *in, float dt)
 {
     g_dt = dt;
-    Aircraft *a = &G.ac;
+    Aircraft *a = replay_watching() ? replay_plane() : &G.ac;
     int m = picture_mode();
     g_view_mode = m;
     int live = G.mode == m;   /* not under a menu */
@@ -532,7 +534,8 @@ void view_cockpit_input(const Input *in, float dt)
 
 void view_draw(void)
 {
-    Aircraft *a = &G.ac;
+    int rp = replay_watching();
+    Aircraft *a = rp ? replay_plane() : &G.ac;
     int m = g_view_mode;
     const R3DCam *c = &G.view;
 
@@ -551,7 +554,7 @@ void view_draw(void)
      * from the pod instead, in the grey of its heat camera; the zoomed screen covers the rest */
     R3DCam pod;
     float lx, ly, lw;
-    int live = m == M_FLY && cockpit_tgp_live(&lx, &ly, &lw);
+    int live = m == M_FLY && !rp && cockpit_tgp_live(&lx, &ly, &lw);
     r3d_opt.nvg_grey = 0;
     if (live) {
         tgp_camera(&pod, lw / SCREEN_W);
@@ -568,9 +571,10 @@ void view_draw(void)
     scene_draw(&G.env, &so, G.time_real);
     rooms_draw(G.time_real);
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
-    if (m != M_TITLE) eject_draw();     /* the seat, the chute and the rescue helicopter */
+    if (rp) replay_draw();              /* what flew then: bombs, missiles, MiGs, the blasts */
+    if (m != M_TITLE && !rp) eject_draw();     /* the seat, the chute and the rescue helicopter */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */
-    if (m != M_TITLE) tanker_draw();    /* Shell 1 and its boom */
+    if (m != M_TITLE && !rp) tanker_draw();    /* Shell 1 and its boom */
     if (m != M_TITLE) fob_draw();       /* the forward strip's tents, fuel and ammo */
     if (m != M_TITLE && G.car_placed && world_dist(c->x, c->z, G.car_x, G.car_z) < 2500) {
         CarPose cp = {G.car_x, G.car_y, G.car_z, G.car_yaw, G.car_pitch, G.car_roll, G.car_steer,

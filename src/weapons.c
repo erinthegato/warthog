@@ -17,6 +17,7 @@
 #include "model.h"
 #include "tgp.h"
 #include "migs.h"
+#include "replay.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -303,6 +304,7 @@ static void target_killed(int i)
     t->hp = 0;
     t->burn_t = 0;
     t->speed = 0;
+    replay_event(RE_KILL, t->kind | (t->side ? 0x80 : 0), t->x, t->y, t->z);
     if (W.lock == i) W.lock = -1;
     if (strike_blast && !t->side) strike_kills++;
     if (wing_hit && !t->side) wing_killed(t->kind);
@@ -334,6 +336,7 @@ static void blast_at(double x, double y, double z, int wpn, int strike)
 {
     if (!strike) { last_blast[0] = x; last_blast[1] = y; last_blast[2] = z; n_blasts++; }
     strike_blast = strike;
+    replay_event(RE_BOOM, wpn, x, y, z);
     const Blast *b = &BLAST[wpn];
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
@@ -1080,6 +1083,7 @@ static void jet_hit(float d, const char *what)
     float before = TH.damage;
     TH.damage += d;
     TH.hits++;
+    replay_event(RE_HIT, 0, a->x, a->y, a->z);
     for (int k = 0; k < 4; k++) part_add(PK_SPARK, a->x + srand1() * 3, a->y + srand1() * 2, a->z + srand1() * 3, 1.2f, 1, 0.25f, 0);
     audio_play(SND_GUN_HIT, 0.5f, 1.4f);
     if (before < 40 && TH.damage >= 40) {
@@ -2300,11 +2304,73 @@ void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, flo
     mesh_draw(&m_trotor, &part);
 }
 
+/* ---- the replay: what's flying, written down and drawn back ---- */
+static int robj(RObj *out, int n, int max, int kind, int id, double x, double y, double z, float h, float p, float b)
+{
+    if (n >= max) return n;
+    RObj *o = &out[n];
+    o->kind = kind; o->id = id; o->x = x; o->y = y; o->z = z; o->hdg = h; o->pitch = p; o->bank = b;
+    return n + 1;
+}
+
+static void dir_hp(const float *v, float *h, float *p)
+{
+    float l = len3(v);
+    *h = atan2f(v[0], v[2]);
+    *p = l > 0.1f ? asinf(fmaxf(-1, fminf(1, v[1] / l))) : 0;
+}
+
+int weapons_replay_objs(RObj *out, int max)
+{
+    int n = 0;
+    float h, p;
+    static const int KIND[WPN_COUNT] = {RO_MK82, RO_GBU12, RO_ROCKET, RO_MAVERICK, RO_AIM9};
+    for (int i = 0; i < MAX_PROJ; i++) {
+        const Proj *q = &proj[i];
+        if (!q->on) continue;
+        dir_hp(q->v, &h, &p);
+        n = robj(out, n, max, KIND[q->wpn], i, q->x, q->y, q->z, h, p, 0);
+    }
+    for (int i = 0; i < MAX_EMIS; i++) {
+        const EMis *m = &emis[i];
+        if (!m->on) continue;
+        dir_hp(m->v, &h, &p);
+        n = robj(out, n, max, RO_ENEMY_MISSILE, i, m->x, m->y, m->z, h, p, 0);
+    }
+    for (int i = 0; i < nhelo; i++) {
+        const Helo *c = &helos[i];
+        if (c->on) n = robj(out, n, max, RO_HELO, i, c->x, c->y, c->z, c->hdg, c->pitch, c->bank);
+    }
+    if (WG.on) n = robj(out, n, max, RO_WINGMAN, 0, WG.x, WG.y, WG.z, WG.hdg, WG.pitch, WG.bank);
+    if (strk.on) n = robj(out, n, max, RO_STRIKE, 0, strk.x, strk.y, strk.z, strk.hdg, strk.dropped ? 0.12f : 0, strk.bank);
+    return n;
+}
+
+
+/* bombs, rockets, missiles and helicopters for the replay (the jets and MiGs are drawn elsewhere) */
+void weapons_replay_draw(const RObj *o, float time)
+{
+    if (!meshes_built) build_meshes();
+    if (o->kind == RO_HELO) { weapons_draw_helo(o->x, o->y, o->z, o->hdg, o->pitch, o->bank, time * 25); return; }
+    Xform xf;
+    xf.x = o->x; xf.y = o->y; xf.z = o->z;
+    rot_from_hpb(xf.rot, o->hdg, o->pitch, 0);
+    int wpn = o->kind == RO_MK82 ? WPN_MK82 : o->kind == RO_GBU12 ? WPN_GBU12 : o->kind == RO_MAVERICK ? WPN_MAVERICK : -1;
+    if (wpn >= 0) {
+        const Mesh *m = model_store(WPN_STORE[wpn]);
+        if (m) mesh_draw(m, &xf);
+    } else if (o->kind == RO_ROCKET || o->kind == RO_ENEMY_MISSILE) mesh_draw(&m_rocket, &xf);
+    if (o->kind == RO_ROCKET || o->kind == RO_MAVERICK || o->kind == RO_ENEMY_MISSILE)
+        model_glow(o->x - xf.rot[6] * 1.4f, o->y - xf.rot[7] * 1.4f, o->z - xf.rot[8] * 1.4f, o->kind == RO_ENEMY_MISSILE ? 1.6f : 0.9f, 255, 210, 110);
+}
+
 void weapons_draw(void)
 {
     if (!meshes_built) build_meshes();
     const R3DCam *cam = r3d_camera();
     float night = SL.night;
+    /* the replay: only the ground is drawn from here (as it was then); replay.c draws what flew */
+    int rp = replay_watching();
     /* targets and wrecks */
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
@@ -2313,7 +2379,7 @@ void weapons_draw(void)
         if (dx * dx + dz * dz > DRAW_TARGETS * DRAW_TARGETS) continue;
         Xform xf;
         xf_heading(&xf, t->x, t->y, t->z, t->hdg + (t->road_dir < 0 ? 3.14159f : 0));
-        if (t->alive) {
+        if (t->alive || (rp && replay_alive_then(t->x, t->z))) {
             /* the pod's heat camera: engines and crews glow white */
             if (r3d_opt.nvg_grey) mesh_draw_ex(&m_tgt[t->kind], &xf, m_tgt[t->kind].tex, m_tgt[t->kind].flags, 3.2f);
             else mesh_draw(&m_tgt[t->kind], &xf);
@@ -2331,6 +2397,7 @@ void weapons_draw(void)
             }
         }
     }
+    if (rp) return;
     /* friendly helicopters */
     for (int i = 0; i < nhelo; i++) {
         const Helo *h = &helos[i];

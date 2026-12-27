@@ -75,7 +75,8 @@ enum {
     M_DEBRIEF,            /* the campaign debrief after landing */
     M_DRIVE,              /* driving the base car around the airfield */
     M_EJECT,              /* ejected: in the seat or under the parachute (eject.c) */
-    M_TRAIN               /* the list of flying lessons (training.c) */
+    M_TRAIN,              /* the list of flying lessons (training.c) */
+    M_REPLAY              /* watching the last sortie again (replay.c) */
 };
 
 /* what X would use while walking (G.walk_target) */

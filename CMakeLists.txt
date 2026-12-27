@@ -53,6 +53,7 @@ add_executable(${PROJECT_NAME}
   src/rooms.c
   src/tanker.c
   src/fob.c
+  src/replay.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)

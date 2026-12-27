@@ -29,6 +29,7 @@
 #include "../src/rooms.h"
 #include "../src/tanker.h"
 #include "../src/fob.h"
+#include "../src/replay.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -3101,6 +3102,171 @@ static void strip_engines(Aircraft *a)
     a->engine_on = 1;
 }
 
+/* mission replay: fly a sortie with a bomb, the gun, a MiG and a kill; then watch it back */
+static void replay_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    printf("mission replay\n");
+    game_recover();
+    migs_reset();
+    clear_toasts();
+    CHECK(!replay_recording(), "nothing is written down before a sortie");
+    park_at(ap);
+    loadout_apply(a, LO_STANDARD);
+    weapons_reload();
+    campaign_pick(0);
+    campaign_start();
+    CAMP.mig_at = -1;
+    CAMP.wing_called = 1;
+    CHECK(replay_recording() && replay_frames() <= 1, "starting a sortie starts the replay (%d frames)", replay_frames());
+    run(3.0f);   /* a few seconds parked */
+    /* out in the hills at 700 m, a tank ahead */
+    double x, z;
+    airport_point(ap, 9000, 3000, &x, &z);
+    float hdg = ap->hdg + 0.6f;
+    double tx = x + sinf(hdg) * 2600, tz = z + cosf(hdg) * 2600;
+    fly_at(x, z, 700, tx, tz, 150);
+    strip_engines(a);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_hdg = hdg; a->ap_alt = (float)a->y; a->ap_spd = 150;
+    int ti = weapons_add_target_ex(TGT_TANK, tx, tz, 0, 0, 0);
+    weapons_set_armed(1);
+    run(1.0f);
+    /* the gun for a second */
+    float gun_t = replay_length();
+    for (int i = 0; i < 60; i++) { in.held |= BTN_CROSS; frame(); }
+    in.held &= ~BTN_CROSS;
+    run(0.5f);
+    /* a Mk-82 */
+    while (weapons_selected() != WPN_MK82 && weapons_count(WPN_MK82) > 0) press(BTN_TRIANGLE);
+    int bombs0 = weapons_count(WPN_MK82);
+    press(BTN_CIRCLE);
+    float drop_t = replay_length();
+    CHECK(weapons_count(WPN_MK82) == bombs0 - 1, "a Mk-82 went (%d of %d)", weapons_count(WPN_MK82), bombs0);
+    run(2.0f);
+    /* a reference point: where the jet is just as a sample is written, and when */
+    for (int f0 = replay_frames(), i = 0; i < 30 && replay_frames() == f0; i++) frame();
+    float ref_t = replay_length();
+    double rx = a->x, ry = a->y, rz = a->z;
+    float rh = a->heading;
+    /* a MiG crosses ahead */
+    migs_test_place(0, a->x + sinf(hdg) * 900 + cosf(hdg) * 60, a->y + 25, a->z + cosf(hdg) * 900 - sinf(hdg) * 60, hdg + 3.1f, 2);
+    for (int b0 = weapons_blasts(), i = 0; i < 60 * 30 && weapons_blasts() == b0; i++) frame();
+    run(1.0f);
+    /* the tank goes too */
+    if (ti >= 0) weapons_hit_target(ti, 9999);
+    run(3.0f);
+    migs_reset();
+    run(2.0f);
+    while (replay_length() < 22) run(0.5f);
+    float flown = replay_length();
+    campaign_abort();
+    run(0.5f);
+    CHECK(!replay_recording() && replay_available(), "calling off the sortie stops the recording and keeps it");
+    CHECK(fabsf(replay_length() - flown) < 0.25f && flown > 15, "the replay is as long as the sortie (%.1f s of %.1f s)", replay_length(), flown);
+    CHECK(fabsf(replay_step() - 0.1f) < 1e-4f && replay_frames() > 150, "10 samples a second (%d frames, %.2f s apart)", replay_frames(), replay_step());
+    CHECK(replay_events() >= 2 && replay_kills() >= 1, "the bomb's blast and the kill are in it (%d events, %d kills)", replay_events(), replay_kills());
+    printf("  replay: %.1f s, %d frames, %d events, %d kills\n", replay_length(), replay_frames(), replay_events(), replay_kills());
+    RObj o[64];
+    int n = replay_objects_at(drop_t + 1.0f, o, 64), bomb = 0, mig = 0;
+    for (int i = 0; i < n; i++) bomb |= o[i].kind == RO_MK82;
+    for (float t = ref_t; t < flown && !mig; t += 0.5f) {
+        n = replay_objects_at(t, o, 64);
+        for (int i = 0; i < n; i++) mig |= o[i].kind == RO_MIG;
+    }
+    CHECK(bomb, "the falling bomb is in the replay");
+    CHECK(mig, "the MiG is in the replay");
+
+    /* watch it from the pause menu, parked */
+    park_at(ap);
+    G.mode = M_FLY;
+    run(0.3f);
+    double px = a->x, py = a->y, pz = a->z;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    press(BTN_START); run(0.1f);
+    CHECK(find_pause("Watch the last sortie"), "the pause menu offers the replay when parked");
+    press(BTN_CROSS);
+    CHECK(G.mode == M_REPLAY && replay_watching() && G.cam_shown != CAM_COCKPIT, "the replay starts, from outside (mode %d, camera %d)", G.mode, G.cam_shown);
+    Aircraft *rp = replay_plane();
+    replay_seek(ref_t);
+    run(0.0f);
+    press(BTN_CROSS);
+    CHECK(replay_paused(), "X pauses");
+    replay_seek(ref_t);
+    double err = sqrt((rp->x - rx) * (rp->x - rx) + (rp->y - ry) * (rp->y - ry) + (rp->z - rz) * (rp->z - rz));
+    CHECK(err < 3 && fabsf(wrapf(rp->heading - rh)) < 0.03f, "the replay's jet is where it was (%.2f m off, heading %.3f off)", err, wrapf(rp->heading - rh));
+    float t0 = replay_time();
+    press(BTN_RIGHT);
+    CHECK(fabsf(replay_time() - t0 - 10) < 0.01f || replay_time() >= replay_length() - 0.01f, "right skips 10 s (%.1f to %.1f)", t0, replay_time());
+    press(BTN_LEFT);
+    CHECK(fabsf(replay_time() - t0) < 0.01f, "left goes back 10 s (%.1f)", replay_time());
+    press(BTN_UP);
+    CHECK(replay_speed() == 2, "up plays it faster (x%.2f)", replay_speed());
+    press(BTN_DOWN); press(BTN_DOWN);
+    CHECK(replay_speed() == 0.5f, "down plays it slower (x%.2f)", replay_speed());
+    press(BTN_UP);
+    int c0 = G.cam;
+    press(BTN_SQUARE);
+    CHECK(G.cam != c0 && G.cam != CAM_COCKPIT, "square changes the camera (%d to %d)", c0, G.cam);
+    press(BTN_CROSS);
+    CHECK(!replay_paused(), "X plays again");
+    t0 = replay_time();
+    run(1.0f);
+    CHECK(replay_time() > t0 + 0.8f, "it plays (%.1f to %.1f)", t0, replay_time());
+    CHECK(a->x == px && a->y == py && a->z == pz, "the real jet stays parked while you watch");
+
+    /* pictures: the gun from the chase camera; the MiG going past in orbit */
+    G.set.hud = 2;
+    while (G.cam != CAM_CHASE) press(BTN_SQUARE);
+    clear_toasts();
+    replay_seek(gun_t + 0.6f);
+    look(0.35f, 0.1f);
+    if (!replay_paused()) press(BTN_CROSS);
+    run(1.8f);
+    snap("137_replay_gun");
+    {
+        float best = 1e9f, bt = ref_t;
+        for (float t = ref_t; t < flown; t += 0.1f) {
+            n = replay_objects_at(t, o, 64);
+            replay_seek(t);
+            for (int i = 0; i < n; i++) {
+                if (o[i].kind != RO_MIG) continue;
+                float d = (float)sqrt((o[i].x - rp->x) * (o[i].x - rp->x) + (o[i].y - rp->y) * (o[i].y - rp->y) + (o[i].z - rp->z) * (o[i].z - rp->z));
+                if (d < best) { best = d; bt = t; }
+            }
+        }
+        printf("  the MiG came within %.0f m at %.1f s\n", best, bt);
+        replay_seek(bt - 0.5f);
+    }
+    while (G.cam != CAM_CHASE) press(BTN_SQUARE);
+    look(-0.15f, 0.06f);
+    run(1.8f);
+    snap("138_replay_mig");
+    G.set.hud = 0;
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_PAUSE && !replay_watching(), "circle goes back to the pause menu (%d)", G.mode);
+    CHECK(G.cam == CAM_COCKPIT, "the cockpit camera is back after the replay (%d)", G.cam);
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_FLY, "and on to the cockpit (%d)", G.mode);
+
+    /* from the debrief: square watches it, circle comes back */
+    G.mode = M_DEBRIEF;
+    press(BTN_SQUARE);
+    CHECK(G.mode == M_REPLAY, "square on the debrief plays the replay (%d)", G.mode);
+    run(0.5f);
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_DEBRIEF, "back to the debrief after (%d)", G.mode);
+    G.mode = M_FLY;
+
+    /* a long sortie: the samples get further apart, the whole length stays */
+    replay_begin();
+    for (int i = 0; i < 25000; i++) replay_tick(0.1f);
+    replay_end();
+    CHECK(replay_step() > 0.19f && replay_frames() <= 18000 && fabsf(replay_length() - 2500) < 1.0f,
+          "a 42-minute sortie still fits (%.0f s, %d frames, %.1f s apart)", replay_length(), replay_frames(), replay_step());
+    game_recover();
+    run(0.3f);
+}
+
 static void strip_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -3345,6 +3511,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         strip_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "replay")) {
+        Airport sap;
+        world_start_airport(&sap);
+        replay_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -3753,6 +3926,7 @@ int main(int argc, char **argv)
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);
+    replay_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);
