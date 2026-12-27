@@ -7,6 +7,7 @@
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
+#include "tgp.h"
 #include "noise.h"
 
 #define PI_V 3.14159265f
@@ -383,7 +384,11 @@ void view_update(const Input *in, float dt)
     if (live && m == M_FLY && in) {
         float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
         int cs = G.cam_shown;
-        if (cs == CAM_COCKPIT || cs == CAM_CHASE) {
+        int zs = cockpit_mfd_zoomed();
+        if (cs == CAM_COCKPIT && zs >= 0 && cockpit_mfd_page(zs) == PG_TGP) {
+            /* the pod's screen is up: the right stick turns the pod */
+            tgp_slew(rx * dt * 0.5f, ry * dt * 0.5f);
+        } else if (cs == CAM_COCKPIT || cs == CAM_CHASE) {
             G.look_yaw += rx * 2.2f * dt;
             G.look_pitch -= ry * 1.6f * dt;
             if (cs == CAM_COCKPIT) {

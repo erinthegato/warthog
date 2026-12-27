@@ -8,6 +8,8 @@
 #include "scene.h"
 #include "world.h"
 #include "weapons.h"
+#include "tgp.h"
+#include "game.h"
 #include "platform.h"
 
 #define PI_F 3.14159265f
@@ -246,7 +248,7 @@ static void pn_text_r(const Pen *p, float rx, float y, u32 c, const char *s) { p
 #define MCYAN RGB(80, 220, 235)
 #define MRED RGB(250, 80, 60)
 
-static const char *PAGE_NAME[PG_COUNT] = {"TAD", "WPN", "ENG"};
+static const char *PAGE_NAME[PG_COUNT] = {"TAD", "WPN", "ENG", "TGP"};
 static int g_page[2] = {PG_TAD, PG_ENG};
 static int g_zoom = -1;
 static const float TAD_KM[3] = {10, 20, 40};
@@ -367,9 +369,121 @@ static void page_wpn(const Pen *p, const Aircraft *a, const CockpitInfo *in)
     pn_text_r(p, 56, 51, MAMB, b);
 }
 
+/* targeting pod: a black-and-white heat picture (hot is white) with the cross in the middle */
+/* the picture's box in squares: on the panel under the page name, zoomed taller */
+static float TX0 = 8, TY0 = 14, TW = 48, TH = 35;
+static void tgp_box(int zoomed)
+{
+    TX0 = 8; TW = 48;
+    if (zoomed) { TY0 = 3; TH = 46; } else { TY0 = 14; TH = 35; }
+}
+static float g_tgp_blink;
+
+/* a line cut to the picture's box (Liang-Barsky) */
+static void tgp_line(const Pen *p, float x0, float y0, float x1, float y1, float w, u32 c)
+{
+    float t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
+    float pp[4] = {-dx, dx, -dy, dy}, q[4] = {x0 - TX0, TX0 + TW - x0, y0 - TY0, TY0 + TH - y0};
+    for (int i = 0; i < 4; i++) {
+        if (pp[i] == 0) { if (q[i] < 0) return; continue; }
+        float r = q[i] / pp[i];
+        if (pp[i] < 0) { if (r > t1) return; if (r > t0) t0 = r; }
+        else { if (r < t0) return; if (r < t1) t1 = r; }
+    }
+    pn_line(p, x0 + dx * t0, y0 + dy * t0, x0 + dx * t1, y0 + dy * t1, w, c);
+}
+static void tgp_rect(const Pen *p, float x, float y, float w, float h, u32 c)
+{
+    float x1 = fminf(x + w, TX0 + TW), y1 = fminf(y + h, TY0 + TH);
+    x = fmaxf(x, TX0); y = fmaxf(y, TY0);
+    if (x1 > x && y1 > y) pn_rect(p, x, y, x1 - x, y1 - y, c);
+}
+static int tgp_xy(double x, double y, double z, float *px, float *py, float *dist)
+{
+    float u, v;
+    if (!tgp_project(x, y, z, &u, &v, dist)) return 0;
+    *px = TX0 + TW / 2 + u * TW / 2;
+    *py = TY0 + TH / 2 + v * TW / 2;
+    return 1;
+}
+
+static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, float dt)
+{
+    g_tgp_blink += dt > 0 ? dt : 0.016f;
+    tgp_box(!p->t);
+    Pen sm = *p;            /* zoomed, the words in the picture are smaller */
+    if (!p->t) sm.ts = 4;
+    pn_rect(p, TX0, TY0, TW, TH, RGB(34, 38, 36));
+    if (!tgp_have()) { pn_text_c(p, 32, 28, MGREY, "NO POD"); return; }
+    double c[3];
+    tgp_point(c);
+    float range = tgp_range(), tf = tanf(tgp_fov() * 0.5f);
+    /* the ground: a grid round the point (the spacing keeps about six squares across) */
+    {
+        float hw = range * tf, s = 25;
+        while (s < hw / 3) s *= 2;
+        double gx = floor(c[0] / s) * s, gz = floor(c[2] / s) * s;
+        for (int d = 0; d < 2; d++)
+            for (int i = -5; i <= 5; i++) {
+                float lx = 0, ly = 0;
+                int have = 0;
+                for (int k = 0; k <= 8; k++) {
+                    double along = (k - 4) * s * 1.25;
+                    double x = d ? gx + i * s : gx + along, z = d ? gz + along : gz + i * s;
+                    float px, py, dist;
+                    int ok = tgp_xy(x, c[1], z, &px, &py, &dist);
+                    if (ok && have) tgp_line(p, lx, ly, px, py, 1, RGB(62, 68, 64));
+                    lx = px; ly = py; have = ok;
+                }
+            }
+    }
+    /* vehicles and buildings: hot white blocks, cold grey wrecks */
+    const Target *t;
+    int n = weapons_targets(&t), trk = tgp_track();
+    float sdep = range > 1 ? fminf(1, fmaxf(0, (float)(a->y - c[1]) / range)) : 0;
+    for (int i = 0; i < n; i++) {
+        if (t[i].hidden) continue;
+        float px, py, dist, rad, hgt;
+        if (!tgp_xy(t[i].x, t[i].y, t[i].z, &px, &py, &dist)) continue;
+        weapons_target_size(t[i].kind, &rad, &hgt);
+        float k = TW / 2 / tf / dist;
+        /* looking down, the roof shows as well as the side */
+        float w = fmaxf(rad * 1.6f * k, 1), h = fmaxf((hgt * (1 - sdep * 0.5f) + rad * 1.4f * sdep) * k, 1);
+        if (px + w < TX0 || px - w > TX0 + TW || py < TY0 || py - h > TY0 + TH) continue;
+        tgp_rect(p, px - w / 2, py - h, w, h, t[i].alive ? RGB(235, 240, 235) : RGB(90, 96, 92));
+        if (i == trk) {   /* point track: corner brackets round it */
+            float bx = fmaxf(w, 3) * 0.5f + 1.5f, by = fmaxf(h, 3) * 0.5f + 1.5f, my = py - h / 2;
+            u32 bc = MG;
+            tgp_line(p, px - bx, my - by, px - bx + 2, my - by, 1, bc); tgp_line(p, px - bx, my - by, px - bx, my - by + 2, 1, bc);
+            tgp_line(p, px + bx, my - by, px + bx - 2, my - by, 1, bc); tgp_line(p, px + bx, my - by, px + bx, my - by + 2, 1, bc);
+            tgp_line(p, px - bx, my + by, px - bx + 2, my + by, 1, bc); tgp_line(p, px - bx, my + by, px - bx, my + by - 2, 1, bc);
+            tgp_line(p, px + bx, my + by, px + bx - 2, my + by, 1, bc); tgp_line(p, px + bx, my + by, px + bx, my + by - 2, 1, bc);
+        }
+    }
+    /* the cross, with a gap in the middle */
+    {
+        float cx = TX0 + TW / 2, cy = TY0 + TH / 2;
+        u32 cc = tgp_masked() ? MGREY : RGB(20, 20, 20);
+        pn_line(p, TX0, cy, cx - 3, cy, 1, cc); pn_line(p, cx + 3, cy, TX0 + TW, cy, 1, cc);
+        pn_line(p, cx, TY0, cx, cy - 3, 1, cc); pn_line(p, cx, cy + 3, cx, TY0 + TH, 1, cc);
+    }
+    static const char *FN[TGP_FOVS] = {"WIDE", "NAR", "ZOOM"}, *FS[TGP_FOVS] = {"W", "N", "Z"};
+    pn_text(&sm, TX0 + 1, TY0 + 1, MG, p->t ? FS[tgp_fov_idx()] : FN[tgp_fov_idx()]);
+    pn_text_r(&sm, TX0 + TW - 1, TY0 + 1, MG, trk >= 0 ? (p->t ? "PT" : "POINT") : (p->t ? "" : "AREA"));
+    /* the bottom row: range, the laser, and what is wrong */
+    char b[16];
+    if (in->metric) snprintf(b, sizeof b, "%.1fK", range / 1000);
+    else snprintf(b, sizeof b, "%.1fN", range / 1852);
+    pn_text(p, 7, 51, MWHITE, b);
+    if (tgp_masked()) pn_text_c(p, 34, 51, MAMB, "MASK");
+    else if (tgp_lasing()) { if (fmodf(g_tgp_blink, 0.5f) < 0.3f) pn_text_c(p, 37, 51, MRED, "L"); }
+    pn_text_r(p, 57, 51, tgp_laser_armed() ? MG : MAMB, tgp_laser_armed() ? "ARM" : "SAFE");
+}
+
 static void mfd_page(const Pen *p, int page, const Aircraft *a, const CockpitInfo *in, float dt)
 {
     switch (page) {
+    case PG_TGP: page_tgp(p, a, in, dt); break;
     case PG_TAD: page_tad(p, a, in, dt); break;
     case PG_WPN: page_wpn(p, a, in); break;
     default: page_eng(p, a, in); break;
@@ -389,6 +503,7 @@ static void draw_mfd(R3DTex *t, int side, const Aircraft *a, const CockpitInfo *
 #define ZS 6.75f                 /* screen pixels per square: 64 squares = 432 pixels */
 #define ZX ((960 - 64 * ZS) / 2)
 #define ZY ((544 - 64 * ZS) / 2)
+#define ZK 0.6f                  /* the page inside is drawn this much smaller */
 
 /* where button i is (in squares): 0-4 along the top, 5-9 down the right, 10-14 along the bottom,
  * 15-19 down the left */
@@ -418,6 +533,13 @@ static const char *osb_label(int side, int i, int *lit)
         snprintf(buf, sizeof buf, "%dKM", (int)TAD_KM[i - 5]);
         return buf;
     }
+    if (pg == PG_TGP) {
+        static const char *FN[TGP_FOVS] = {"WIDE", "NAR", "ZOOM"};
+        if (i >= 5 && i < 5 + TGP_FOVS) { *lit = tgp_fov_idx() == i - 5; return FN[i - 5]; }
+        if (i == 15) { *lit = tgp_track() >= 0; return "TRACK"; }
+        if (i == 16) { *lit = tgp_laser_armed(); return "LASER"; }
+        if (i == 17) return "BORE";
+    }
     if (pg == PG_WPN) {
         if (i >= 5 && i < 5 + WPN_COUNT) { *lit = weapons_selected() == i - 5; return WPN_SHORT[i - 5]; }
         if (i == 15) { *lit = g_info.armed; return g_info.armed ? "ARM" : "SAFE"; }
@@ -439,6 +561,16 @@ int cockpit_mfd_touch(float tx, float ty, int *osb)
         osb_pos(i, &x, &y);
         if (fabsf(ZX + x * ZS - tx) < 34 && fabsf(ZY + y * ZS - ty) < 34) { *osb = i; return ACT_MFD_OSB; }
     }
+    /* the pod's picture: a tap there turns the pod to that spot (or locks the vehicle there) */
+    if (g_page[g_zoom] == PG_TGP) {
+        tgp_box(1);
+        float s = ZS * ZK, ox = ZX + 32 * ZS * (1 - ZK), oy = ZY + 32 * ZS * (1 - ZK);
+        float qx = (tx - ox) / s, qy = (ty - oy) / s;
+        if (qx >= TX0 && qx <= TX0 + TW && qy >= TY0 && qy <= TY0 + TH) {
+            tgp_tap((qx - TX0 - TW / 2) / (TW / 2), (qy - TY0 - TH / 2) / (TW / 2));
+            return ACT_NONE;
+        }
+    }
     /* a tap off the screen closes it; on the screen (not a button) does nothing */
     if (tx < ZX - 10 || tx > ZX + 64 * ZS + 10 || ty < ZY - 10 || ty > ZY + 64 * ZS + 10) g_zoom = -1;
     return ACT_NONE;
@@ -448,8 +580,23 @@ int cockpit_mfd_osb(int i)
 {
     if (g_zoom < 0 || i < 0 || i >= 20) return ACT_NONE;
     int side = g_zoom, pg = g_page[side];
-    if (i < PG_COUNT) { g_page[side] = i; return ACT_NONE; }
+    if (i < PG_COUNT) {
+        static int told;
+        if (i == PG_TGP && g_page[side] != PG_TGP && !told) {
+            told = 1;
+            toast(RGB(140, 240, 160), "Pod: tap the picture to look there or lock a vehicle. Right stick turns it");
+        }
+        g_page[side] = i;
+        return ACT_NONE;
+    }
     if (pg == PG_TAD && i >= 5 && i < 8) { g_tad_rng = i - 5; return ACT_NONE; }
+    if (pg == PG_TGP) {
+        if (i >= 5 && i < 5 + TGP_FOVS) tgp_set_fov(i - 5);
+        else if (i == 15) tgp_track_toggle();
+        else if (i == 16) tgp_laser_toggle();
+        else if (i == 17) tgp_bore();
+        return ACT_NONE;
+    }
     if (pg == PG_WPN) {
         if (i >= 5 && i < 5 + WPN_COUNT) { weapons_select(i - 5); return ACT_NONE; }
         if (i == 15) return ACT_MASTER_ARM;
@@ -468,7 +615,7 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
     gfx_frame(x0, y0, w, w, 2, RGB(70, 72, 76));
     gfx_rect(x0 + 5 * ZS, y0 + 5 * ZS, 54 * ZS, 54 * ZS, RGB(4, 8, 6));
     /* the page itself, a bit smaller than the screen so the buttons' words fit round it */
-    float k = 0.6f;
+    float k = ZK;
     Pen pg = {NULL, x0 + 32 * ZS * (1 - k), y0 + 32 * ZS * (1 - k), ZS * k, 5.5f};
     mfd_page(&pg, g_page[side], a, &g_info, 0);
     /* the buttons and their words */
