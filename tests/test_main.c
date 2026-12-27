@@ -608,6 +608,20 @@ static void weapons_test(const Airport *ap)
         press(BTN_CIRCLE);
         CHECK(weapons_lock() >= 0, "the first O with a Maverick should lock a target");
         snap("66_maverick_lock");
+        /* the pod follows the lock: its screen shows the tank live */
+        if (tgp_have()) {
+            for (int i = 0; i < 5; i++) { aim_at(ti, 0); frame(); }
+            CHECK(tgp_track() == weapons_lock(), "the pod should follow the Maverick's lock (%d, %d)", tgp_track(), weapons_lock());
+            look(0, 0);
+            CHECK(tap_action(ACT_MFD_L), "left screen on view for the pod");
+            tap_osb(3);
+            tap_osb(7);
+            CHECK(cockpit_tgp_live(NULL, NULL, NULL), "with a Maverick picked the zoomed pod screen should be live");
+            for (int i = 0; i < 3; i++) { aim_at(ti, 0); frame(); }
+            snap("66a_maverick_live");
+            tap(60, 300);
+            tgp_set_fov(TGP_WIDE);
+        }
         int locked = weapons_lock();
         press(BTN_CIRCLE);
         CHECK(weapons_count(WPN_MAVERICK) == m0 - 1, "the second O should fire the Maverick");
@@ -647,16 +661,18 @@ static void weapons_test(const Airport *ap)
             for (int k = 0; k < 3 && tgp_track() != ti; k++) {
                 float u, v;
                 if (!tgp_project(t[ti].x, t[ti].y + 1, t[ti].z, &u, &v, NULL)) break;
-                u = clampf(u, -0.95f, 0.95f); v = clampf(v, -0.7f, 0.7f);
-                float k6 = 6.75f * 0.6f, ox = 264 + 32 * 6.75f * 0.4f, oy = 56 + 32 * 6.75f * 0.4f;
-                soft_draw = 1; tap(ox + (8 + 24 + u * 24) * k6, oy + (3 + 23 + v * 24) * k6); soft_draw = 0;
+                /* with a GBU-12 picked the pod's screen is its live picture, the whole glass */
+                float lx, ly, lw;
+                CHECK(cockpit_tgp_live(&lx, &ly, &lw), "with a GBU-12 picked the zoomed pod screen should be live");
+                u = clampf(u, -0.9f, 0.9f); v = clampf(v, -0.9f, 0.9f);
+                soft_draw = 1; tap(lx + lw / 2 + u * lw / 2, ly + lw / 2 + v * lw / 2); soft_draw = 0;
             }
             CHECK(tgp_track() == ti, "tapping the tank in the pod picture should lock it (%d, want %d)", tgp_track(), ti);
             CHECK(weapons_lock() == ti, "the pod lock should be the weapons lock too");
             tap_osb(7);
             CHECK(tgp_fov_idx() == TGP_ZOOM, "ZOOM should narrow the pod picture");
             snap("66b_tgp_zoom");
-            tap(60, 300);
+            /* the live picture stays up while the bomb falls */
             int g0 = weapons_count(WPN_GBU12), dropped = 0, lased = 0;
             for (int i = 0; i < 60 * 60 && !a->crashed && t[ti].alive; i++) {
                 steer(0, 0);
@@ -670,7 +686,10 @@ static void weapons_test(const Airport *ap)
                 frame();
                 if (tgp_lasing()) lased = lased ? lased : 1;
                 if (dropped && i % 120 == 0 && lased == 1) { snap("66c_tgp_lasing"); lased = 2; }
+                if (dropped && !t[ti].alive) { for (int k = 0; k < 50; k++) { steer(0, 0); frame(); } snap("66d_tgp_live_hit"); }
             }
+            tap(60, 300);
+            CHECK(!cockpit_tgp_live(NULL, NULL, NULL), "a tap off the screen should close the live picture");
             CHECK(dropped && weapons_count(WPN_GBU12) == g0 - 1, "a GBU-12 should drop");
             CHECK(lased, "the pod should lase while the GBU-12 falls");
             { double bp[3]; weapons_last_blast(bp); printf("  GBU-12: went off %.1f m from the target\n", world_dist(bp[0], bp[2], t[ti].x, t[ti].z)); }

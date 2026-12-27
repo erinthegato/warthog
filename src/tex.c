@@ -375,3 +375,40 @@ const R3DTex *tex_runway_number(int number)
     }
     return nums[number];
 }
+
+void tex_thermal(int on)
+{
+    static R3DTex *grey[T_COUNT], *colour[T_COUNT];
+    static unsigned made_rev[T_COUNT];
+    static int swapped;
+    if (!on) {
+        if (!swapped) return;
+        for (int i = 0; i < T_COUNT; i++) if (colour[i]) { TEX[i] = colour[i]; colour[i] = NULL; }
+        swapped = 0;
+        return;
+    }
+    if (swapped) return;
+    for (int i = 0; i < T_COUNT; i++) {
+        R3DTex *src = TEX[i];
+        if (!src || i == T_A10_SKIN) continue;
+        if (!grey[i] || grey[i]->w != src->w || grey[i]->h != src->h) {
+            tex_free(grey[i]);
+            grey[i] = tex_new(src->wbits, src->hbits);
+            if (!grey[i]) continue;
+            made_rev[i] = src->rev + 1;
+        }
+        if (made_rev[i] != src->rev) {
+            int n = src->w * src->h;
+            for (int k = 0; k < n; k++) {
+                px16 p = src->pix[k];
+                unsigned l = (PX16_R(p) * 77u + PX16_G(p) * 150u + PX16_B(p) * 29u) >> 8;
+                grey[i]->pix[k] = (px16)((PX16(l, l, l) & 0x7fffu) | (p & 0x8000u));
+            }
+            made_rev[i] = src->rev;
+            grey[i]->rev++;
+        }
+        colour[i] = src;
+        TEX[i] = grey[i];
+    }
+    swapped = 1;
+}

@@ -11,7 +11,7 @@
 #define r3d_gpu 0
 #endif
 
-R3DOptions r3d_opt = {1, 1, 1, 1, 1, 0};
+R3DOptions r3d_opt = {1, 1, 1, 1, 1, 0, 0};
 int r3d_stat_tris, r3d_stat_drawn;
 
 static px16 *g_fb;
@@ -170,7 +170,8 @@ static inline void nvg_rgb(float *r, float *g, float *b)
 {
     float l = (*r * 0.3f + *g * 0.59f + *b * 0.11f) * r3d_opt.nvg;
     if (l > 255) l = 255;
-    *r = l * 0.32f; *g = l; *b = l * 0.38f;
+    if (r3d_opt.nvg_grey) { *r = l * 0.94f; *g = l; *b = l * 0.96f; }
+    else { *r = l * 0.32f; *g = l; *b = l * 0.38f; }
 }
 
 void r3d_set_fog(int r, int g, int b, float start, float end)

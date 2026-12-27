@@ -207,6 +207,36 @@ int tgp_project(double x, double y, double z, float *u, float *v, float *dist)
     return 1;
 }
 
+int tgp_live_weapon(void)
+{
+    int w = weapons_selected();
+    return T.init && tgp_have() && !G.ac.crashed && (w == WPN_MAVERICK || w == WPN_GBU12);
+}
+
+void tgp_camera(R3DCam *c, float frac)
+{
+    const Aircraft *a = &G.ac;
+    double fx = T.p[0] - a->x, fy = T.p[1] - a->y, fz = T.p[2] - a->z;
+    double d = sqrt(fx * fx + fy * fy + fz * fz);
+    if (d < 1) { fx = a->rot[6]; fy = a->rot[7]; fz = a->rot[8]; d = 1; }
+    else { fx /= d; fy /= d; fz /= d; }
+    /* the same right and up as tgp_project, so the picture and its marks agree */
+    double rx = fz, rz = -fx, rl = sqrt(rx * rx + rz * rz);
+    if (rl < 1e-6) { rx = 1; rz = 0; rl = 1; }
+    rx /= rl; rz /= rl;
+    c->right[0] = (float)rx; c->right[1] = 0; c->right[2] = (float)rz;
+    c->up[0] = (float)(rz * fy); c->up[1] = (float)(rx * fz - rz * fx); c->up[2] = (float)(-rx * fy);
+    c->fwd[0] = (float)fx; c->fwd[1] = (float)fy; c->fwd[2] = (float)fz;
+    /* a long way off, the eye moves up the line of sight (with a wider lens), so the ground and the
+     * vehicles there are drawn in full detail. With the narrow lenses the picture looks the same. */
+    double cd = d < 1500 ? d : 1500;
+    c->x = T.p[0] - fx * cd; c->y = T.p[1] - fy * cd; c->z = T.p[2] - fz * cd;
+    float half = (float)(d * tanf(FOV[T.fov] * 0.5f) / cd);   /* tan of half the picture's width */
+    float tx = half / (frac > 0.05f ? frac : 0.05f);            /* ... of the whole screen's width */
+    c->fov_y = 2 * atanf(tx * R3D_H / (float)R3D_W);
+    c->znear = cd > 300 ? (float)(cd * 0.004) : 0.5f;
+}
+
 /* can the pod see the point? not above the wing, and no hill in the way */
 static int can_see(const double *p)
 {
@@ -229,6 +259,14 @@ void tgp_update(float dt)
     const Aircraft *a = &G.ac;
     if (!tgp_have() || a->crashed) { T.lasing = 0; return; }
     if (!T.init) { T.init = 1; tgp_bore(); }
+    /* the first time a Maverick or a GBU-12 is picked: say where the live picture is */
+    {
+        static int told;
+        if (!told && tgp_live_weapon() && !a->on_ground) {
+            told = 1;
+            toast(RGB(140, 240, 160), "Pod: open the TGP screen for its live picture");
+        }
+    }
     const Target *t;
     int n = weapons_targets(&t);
     /* a new weapons lock (square): look at it and follow it */

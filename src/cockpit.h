@@ -48,6 +48,9 @@ unsigned cockpit_cautions(const Aircraft *a);
 enum { PG_TAD, PG_WPN, PG_ENG, PG_TGP, PG_COUNT };
 void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, -1 close */
 int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
+/* the zoomed screen is the pod's, showing its live picture (a Maverick or a GBU-12 picked):
+ * the 3D view is then drawn from the pod, and the picture fills this square of the screen */
+int cockpit_tgp_live(float *x, float *y, float *w);
 int cockpit_mfd_page(int side);
 /* a tap while zoomed: returns ACT_MFD_OSB with *osb set, or ACT_NONE (a tap outside closes it) */
 int cockpit_mfd_touch(float tx, float ty, int *osb);

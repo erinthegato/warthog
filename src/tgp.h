@@ -5,6 +5,8 @@
 #ifndef TGP_H
 #define TGP_H
 
+#include "r3d.h"
+
 enum { TGP_WIDE, TGP_NAR, TGP_ZOOM, TGP_FOVS };
 
 void tgp_reset(void);               /* a new flight */
@@ -25,6 +27,10 @@ int tgp_track(void);                /* vehicle it follows, or -1 */
 void tgp_point(double *p);          /* where it looks (x y z) */
 float tgp_range(void);              /* metres from the jet to that point */
 int tgp_spot(double *p);            /* the laser spot (for a GBU-12), or 0 when there is none */
+/* the live picture: with a Maverick or a GBU-12 picked, the pod's screen shows the real view */
+int tgp_live_weapon(void);
+/* the camera for the live picture. frac: how much of the screen's width the picture fills */
+void tgp_camera(R3DCam *c, float frac);
 /* where a point shows in the picture: u, v in -1..1 across (the same scale down); 0 if behind */
 int tgp_project(double x, double y, double z, float *u, float *v, float *dist);
 
