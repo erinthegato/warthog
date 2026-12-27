@@ -1325,6 +1325,28 @@ static void ground_handling_test(const Airport *ap)
     printf("    full steering at 87 knots: %.1f degrees in 2 s, %.2f G sideways, skid %.2f\n", gh_turned(t.heading, h0) * 57.3f, alat, skid);
     CHECK(alat < 0.6f && skid < 0.3f, "steering at speed should stay gentle (%.2f G, skid %.2f)", alat, skid);
 
+    /* wheel brakes: holding X stops a taxiing jet within a few metres, with the stick off centre too */
+    gh_roll(&t, ap, 10);
+    {
+        double x0 = t.x, z0 = t.z;
+        float p_first = -1;
+        int n = 0;
+        for (; n < 60 * 10 && !ac_stopped(&t); n++) {
+            memset(&c, 0, sizeof c); c.brakes = 1; c.roll = 0.6f;
+            ac_step(&t, dt, &c, &G.env);
+            if (p_first < 0) p_first = t.brake_p;
+        }
+        double d = sqrt((t.x - x0) * (t.x - x0) + (t.z - z0) * (t.z - z0));
+        printf("    wheel brakes from 19 knots: stopped in %.0f m, %.1f s (pressure %.2f after one frame)\n", d, n * dt, p_first);
+        CHECK(d > 6 && d < 25, "the wheel brakes should stop a taxiing jet in about 10-20 m (%.0f)", d);
+        CHECK(p_first > 0.05f && p_first < 0.5f, "the brake pressure should build up over a moment (%.2f)", p_first);
+        /* and hold the jet still against some power */
+        t.throttle = 0.5f;
+        for (int i = 0; i < 60 * 5; i++) { memset(&c, 0, sizeof c); c.brakes = 1; ac_step(&t, dt, &c, &G.env); }
+        printf("    held on the brakes at half power for 5 s: %.1f m/s\n", ac_speed(&t));
+        CHECK(ac_speed(&t) < 0.5f, "the brakes should hold the jet still at half power (%.1f m/s)", ac_speed(&t));
+    }
+
     /* differential braking: rolling slowly with no nose-wheel steering, brake the left wheel */
     gh_roll(&t, ap, 5);
     t.pitch = 0;
