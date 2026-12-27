@@ -1055,6 +1055,7 @@ static float g_lad_foot[3], g_lad_up[3], g_lad_out[3], g_lad_len, g_lad_sec_len,
 static int g_lad_built;
 static float g_ladder;
 void model_set_canopy_gone(int gone) { g_canopy_gone = gone; }
+int model_canopy_gone(void) { return g_canopy_gone; }
 
 static float smooth01(float t)
 {

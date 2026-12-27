@@ -11,6 +11,7 @@
 #include "tgp.h"
 #include "game.h"
 #include "platform.h"
+#include "model.h"
 
 #define PI_F 3.14159265f
 
@@ -38,6 +39,8 @@ typedef struct {
 typedef struct {
     int built;
     Mesh fixed;              /* panel, frame, glareshield */
+    Mesh canopy;             /* the canopy's frame and glass, which swing up about its back hinge */
+    float hinge[3];          /* where the canopy is hinged, in plane space */
     Mesh inst[I_COUNT];      /* faces of the instruments */
     Ctl ctl[MAX_CTL];
     int nctl;
@@ -994,6 +997,9 @@ static Xform frame_tilt(float ox, float oy, float oz, float t)
     return x;
 }
 
+/* fbox and beam add to this mesh when it is set (the moving canopy), else to the fixed one */
+static Mesh *g_into;
+
 /* add a box given in a frame to the fixed mesh (in plane space) */
 static void fbox(Cockpit *ck, int fr, float cx, float cy, float cz, float hx, float hy, float hz, u32 col)
 {
@@ -1008,7 +1014,8 @@ static void fbox(Cockpit *ck, int fr, float cx, float cy, float cz, float hx, fl
     float mid[3] = {0, 0, 0};
     for (int k = 0; k < 8; k++) for (int i = 0; i < 3; i++) mid[i] += c[k][i] / 8;
     static const int F[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
-    for (int f6 = 0; f6 < 6; f6++) mesh_quad(&ck->fixed, c[F[f6][0]], c[F[f6][1]], c[F[f6][2]], c[F[f6][3]], mid, NULL, col);
+    Mesh *dst = g_into ? g_into : &ck->fixed;
+    for (int f6 = 0; f6 < 6; f6++) mesh_quad(dst, c[F[f6][0]], c[F[f6][1]], c[F[f6][2]], c[F[f6][3]], mid, NULL, col);
 }
 
 /* a solid between two points (a beam), square section of half size h */
@@ -1025,7 +1032,7 @@ static void beam(Cockpit *ck, const float *a, const float *b, float h, u32 col)
         float su = (k == 1 || k == 2) ? h : -h, sv = (k >= 2) ? h : -h;
         for (int i = 0; i < 3; i++) p[k][i] = a[i] + u[i] * su + v[i] * sv;
     }
-    mesh_slab(&ck->fixed, p, d, col);
+    mesh_slab(g_into ? g_into : &ck->fixed, p, d, col);
 }
 
 /* an instrument face: a square (w x h) on a frame at (cx, cy), facing the pilot, cz in front of
@@ -1141,9 +1148,36 @@ static void build(Cockpit *ck, int type)
         beam(ck, a, c, 0.042f, frame);
         beam(ck, b, d, 0.042f, frame);
         beam(ck, c, d, 0.036f, frame);
-        /* the canopy bow behind the seat */
-        float p[4][3] = {{-cw, ysill, E[2] - 0.45f}, {-0.26f, E[1] + 0.3f, E[2] - 0.45f}, {0.26f, E[1] + 0.3f, E[2] - 0.45f}, {cw, ysill, E[2] - 0.45f}};
-        for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+        /* the canopy: its own mesh, so it swings up about its hinge behind the seat when it opens.
+         * Its front bow sits just behind the windscreen's, its rails lie on the sills, and its
+         * bow behind the seat and the rails go back to the hinge */
+        {
+            const PlaneModel *pm = model_plane(type);
+            ck->hinge[0] = 0;
+            ck->hinge[1] = pm ? pm->canopy_hinge[1] : ysill;
+            ck->hinge[2] = pm ? pm->canopy_hinge[2] : E[2] - 1.2f;
+            if (ck->hinge[2] > E[2] - 0.6f) ck->hinge[2] = E[2] - 1.2f;   /* keep it behind the seat */
+            mesh_init(&ck->canopy, NULL, 0);
+            g_into = &ck->canopy;
+            float zf2 = E[2] + 0.27f, zr = E[2] - 0.45f, zh = ck->hinge[2] + 0.12f, yr = ysill + 0.035f;
+            float fb[4][3] = {{-cw * 0.97f, yr, zf2 + 0.02f}, {-0.3f, c[1] + 0.03f, zf2}, {0.3f, c[1] + 0.03f, zf2}, {cw * 0.97f, yr, zf2 + 0.02f}};
+            for (int i = 0; i < 3; i++) beam(ck, fb[i], fb[i + 1], 0.03f, frame);
+            float p[4][3] = {{-cw * 0.97f, yr, zr}, {-0.26f, E[1] + 0.3f, zr}, {0.26f, E[1] + 0.3f, zr}, {cw * 0.97f, yr, zr}};
+            for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+            for (int side = -1; side <= 1; side += 2) {
+                /* the rail along the sill, and the frame's foot going back to the hinge */
+                float r0[3] = {side * cw * 0.97f, yr, zf2 + 0.02f}, r1[3] = {side * cw * 0.97f, yr, zh};
+                beam(ck, r0, r1, 0.025f, RGB(52, 54, 56));
+                /* a handle on the inside of the left rail to pull it down with */
+                if (side < 0) fbox(ck, FR_PLANE, -cw * 0.9f, yr + 0.02f, E[2] + 0.05f, 0.012f, 0.03f, 0.06f, RGB(30, 30, 30));
+            }
+            /* the canopy's top behind the seat, over the hump, down to the hinge */
+            float t0[3] = {-0.22f, E[1] + 0.27f, zr - 0.02f}, t1[3] = {-0.2f, ck->hinge[1] + 0.32f, zh};
+            float t2[3] = {0.22f, E[1] + 0.27f, zr - 0.02f}, t3[3] = {0.2f, ck->hinge[1] + 0.32f, zh};
+            beam(ck, t0, t1, 0.025f, frame);
+            beam(ck, t2, t3, 0.025f, frame);
+            g_into = NULL;
+        }
         /* HUD: a frame of two side posts and a top bar standing on the glareshield, big enough to go
          * all the way round the HUD picture (24 degrees wide with its numbers at the sides, 7 degrees
          * above the gun line to 15 below), and a box at its foot */
@@ -1382,6 +1416,12 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     float light = fminf(1, 0.3f + 0.7f * in->daylight + clt * 0.07f * (1 - in->daylight));
     float inst_light = fmaxf(light, 0.55f + 0.15f * clt);
     mesh_draw_ex(&ck->fixed, plane, NULL, 0, light);
+    /* the canopy swings up with the jet's own (the same hinge and angle), and is gone after an ejection */
+    if (ck->canopy.nv && !model_canopy_gone()) {
+        Xform cx;
+        xf_local(&cx, plane, ck->hinge[0], ck->hinge[1], ck->hinge[2], 0, a->canopy * 0.5f);
+        mesh_draw_ex(&ck->canopy, &cx, NULL, 0, light);
+    }
     for (int i = 0; i < I_COUNT; i++)
         if (ck->inst[i].nv) mesh_draw_ex(&ck->inst[i], plane, g_tex[i], R3D_TEX, inst_light);
 
