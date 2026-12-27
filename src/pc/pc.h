@@ -40,6 +40,7 @@ void pc_stick_defaults(const char *name);   /* button and axis defaults for this
 void pc_settings_load(void);
 void pc_settings_save(void);
 int pc_settings_existed(void);   /* 0 = first run: no pc.ini yet */
+void pc_apply_hud(void);   /* sets the game's screen size from PC.hud_pct */
 
 /* window size in pixels, and where the game's 960x544 screen sits in it */
 extern int pc_win_w, pc_win_h;
@@ -47,8 +48,8 @@ extern float pc_view_x, pc_view_y, pc_view_w, pc_view_h;
 
 /* r3d_gl.c */
 int r3dgl_init(void);          /* after the window's OpenGL is made; 0 if it can't draw */
-const char *r3dgl_info(void);
-int r3dgl_integrated(void);   /* 1 = graphics built into the processor (Intel, AMD Radeon Graphics...) */  /* the graphics card's name and the OpenGL version */
+const char *r3dgl_info(void);   /* the graphics card's name and the OpenGL version */
+int r3dgl_integrated(void);   /* 1 = graphics built into the processor (Intel, AMD Radeon Graphics...) */
 
 /* hotas.c: flight sticks */
 void hotas_init(void);
@@ -60,8 +61,19 @@ int hotas_axes(void), hotas_buttons(void), hotas_hats(void);
 float hotas_axis_raw(int i);                     /* -1..1 as the stick reports it */
 int hotas_button_raw(int i);
 int hotas_hat_raw(int i);                        /* SDL_HAT_* bits */
-const char *ext_cmd_name(int bit);
-float pc_axis_value(int which);                   /* PA_*: after turning round, dead zone and curve */               /* "Gun", "Gear" ... */
+const char *ext_cmd_name(int bit);                /* "Gun", "Gear" ... */
+float pc_axis_value(int which);                   /* PA_*: after turning round, dead zone and curve */
+
+/* plat_pc.c: changes the settings menu makes */
+void pc_set_fullscreen(int on);
+void pc_set_window_size(int w, int h);
+void pc_set_vsync(int on);
+extern float pc_fps;            /* frames a second, smoothed */
+
+/* pc_menu.c: the PC settings screens (display, flight stick, stick buttons) drawn over the game */
+int pc_menu_active(void);
+void pc_menu_input(const Input *in);
+void pc_menu_draw(void);
 
 /* font.c */
 int font_init(void);

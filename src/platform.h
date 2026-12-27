@@ -6,8 +6,17 @@
 
 #include <stdint.h>
 
+#ifdef WARTHOG_PC
+/* the PC can make the HUD and menus smaller by giving them a bigger screen to lay out on
+   (960x544 at 100 %, 1200x680 at 80 %) */
+extern int g_screen_w, g_screen_h;
+#define SCREEN_W g_screen_w
+#define SCREEN_H g_screen_h
+void pc_menu_open(int page);   /* the PC's own settings: 0 display, 1 flight stick and gamepad */
+#else
 #define SCREEN_W 960
 #define SCREEN_H 544
+#endif
 
 typedef uint32_t u32;
 

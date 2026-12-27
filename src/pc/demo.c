@@ -80,5 +80,21 @@ int pc_demo_run(const char *dir)
     printf("stick test: bank %.0f degrees after a second of full right stick, throttle %.2f\n", bank0 * 57.3f, G.ac.throttle);
     g_in.ext_roll = 0;
     shot("05_rolling");
+    /* the PC settings screens, over the pause menu */
+    memset(&g_in, 0, sizeof g_in);
+    G.mode = M_PAUSE;
+    pc_menu_open(0);
+    frames(10);
+    shot("06_pc_display");
+    pc_menu_open(1);
+    frames(10);
+    shot("07_flight_stick");
+    pc_menu_open(2);
+    frames(10);
+    shot("08_stick_buttons");
+    pc_menu_input(&(Input){.pressed = BTN_START});
+    pc_menu_input(&(Input){.pressed = BTN_START});
+    if (pc_menu_active()) { printf("the PC settings did not close\n"); return 1; }
+    if (fabsf(bank0) < 20 / 57.3f) { printf("the stick did not roll the jet\n"); return 1; }
     return 0;
 }

@@ -68,6 +68,16 @@ static void update_view(void)
 
 float pc_text_scale(void) { return pc_view_h / SCREEN_H; }
 
+/* the HUD and menu size: the game lays out on a bigger screen when they should be smaller */
+int g_screen_w = 960, g_screen_h = 544;
+void pc_apply_hud(void)
+{
+    int pct = PC.hud_pct < 60 ? 60 : PC.hud_pct > 110 ? 110 : PC.hud_pct;
+    PC.hud_pct = pct;
+    g_screen_w = (960 * 100 + pct / 2) / pct;
+    g_screen_h = (544 * 100 + pct / 2) / pct;
+}
+
 /* ---------------------------------------------------------------- the 2D batch */
 typedef struct { float x, y, u, v; uint8_t r, g, b, a; } V2;
 #define MAX_V2 (3 * 65536)
@@ -301,6 +311,7 @@ static const char *g_shot_path;
 void gfx_end(void)
 {
     if (!g_drawing) gfx_begin(RGB(0, 0, 0));
+    pc_menu_draw();   /* the PC settings, over everything */
     pc_batch_flush();
     if (g_shot_path) { pc_save_screenshot(g_shot_path); g_shot_path = NULL; }
     SDL_GL_SwapWindow(g_win);
@@ -656,21 +667,49 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
 static void set_fullscreen(int on)
 {
     SDL_SetWindowFullscreen(g_win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-    if (!on) SDL_SetWindowSize(g_win, PC.win_w, PC.win_h);
+    if (!on) { SDL_SetWindowSize(g_win, PC.win_w, PC.win_h); SDL_SetWindowPosition(g_win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED); }
     PC.fullscreen = on;
     pc_settings_save();
     update_view();
+}
+
+void pc_set_fullscreen(int on) { set_fullscreen(on); }
+
+void pc_set_window_size(int w, int h)
+{
+    PC.win_w = w;
+    PC.win_h = h;
+    if (!PC.fullscreen) {
+        SDL_SetWindowSize(g_win, w, h);
+        SDL_SetWindowPosition(g_win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        update_view();
+    }
+}
+
+void pc_set_vsync(int on)
+{
+    PC.vsync = on;
+    if (SDL_GL_SetSwapInterval(on ? -1 : 0) != 0 && on) SDL_GL_SetSwapInterval(1);
+}
+
+float pc_fps = 60;
+
+/* the modes where the game itself is stopped, so the PC settings can open over it */
+static int game_is_still(void)
+{
+    return G.mode == M_TITLE || G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP || G.mode == M_MAP;
 }
 
 /* ---------------------------------------------------------------- start */
 int main(int argc, char **argv)
 {
     const char *shots = NULL;
-    int force_w = 0, force_h = 0, windowed = 0;
+    int force_w = 0, force_h = 0, windowed = 0, force_hud = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--shots") && i + 1 < argc) shots = argv[++i];
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) { sscanf(argv[++i], "%dx%d", &force_w, &force_h); windowed = 1; }
         else if (!strcmp(argv[i], "--window")) windowed = 1;
+        else if (!strcmp(argv[i], "--hud") && i + 1 < argc) force_hud = atoi(argv[++i]);
     }
 #ifdef SDL_HINT_WINDOWS_DPI_AWARENESS
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
@@ -683,6 +722,8 @@ int main(int argc, char **argv)
     pc_settings_load();
     if (force_w > 0 && force_h > 0) { PC.win_w = force_w; PC.win_h = force_h; }
     if (windowed) PC.fullscreen = 0;
+    if (force_hud) PC.hud_pct = force_hud;
+    pc_apply_hud();
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
@@ -727,7 +768,7 @@ int main(int argc, char **argv)
     if (shots) return pc_demo_run(shots);
 
     unsigned prev_btn = 0, prev_ext = 0;
-    int was_touch = 0, running = 1;
+    int was_touch = 0, running = 1, menu_after_pause = 0;
     double last = plat_seconds();
     while (running) {
         SDL_Event e;
@@ -746,6 +787,12 @@ int main(int argc, char **argv)
                 if (e.key.repeat) break;
                 if (e.key.keysym.sym == SDLK_F11 || (e.key.keysym.sym == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))
                     set_fullscreen(!PC.fullscreen);
+                else if (e.key.keysym.sym == SDLK_F10) {
+                    /* the PC settings; while flying or walking, pause first */
+                    if (pc_menu_active()) pc_menu_input(&(Input){.pressed = BTN_START});
+                    else if (game_is_still()) pc_menu_open(0);
+                    else menu_after_pause = 2;
+                }
                 else if (e.key.keysym.sym == SDLK_F12) {
                     static char path[1200];
                     static int n;
@@ -779,7 +826,15 @@ int main(int argc, char **argv)
         Input in;
         memset(&in, 0, sizeof in);
         read_input(&in, dt, &prev_btn, &prev_ext, &was_touch);
+        if (menu_after_pause == 2) { in.pressed |= BTN_START; in.held |= BTN_START; menu_after_pause = 1; }
+        else if (menu_after_pause == 1) { menu_after_pause = 0; if (game_is_still()) pc_menu_open(0); }
+        if (pc_menu_active()) {
+            /* the PC settings take the keys, mouse and pads; the game below only draws */
+            pc_menu_input(&in);
+            memset(&in, 0, sizeof in);
+        }
         game_frame(&in, dt);
+        pc_fps += (1.0f / dt - pc_fps) * 0.05f;
         /* without vsync, keep it under 300 frames a second */
         if (!PC.vsync) {
             double spent = plat_seconds() - now;

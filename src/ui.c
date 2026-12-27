@@ -1412,9 +1412,14 @@ static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
 static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, SET_BUTTONS, 21};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
+#ifdef WARTHOG_PC
+#define TOP_ROWS 6       /* Graphics, Gameplay, PC display, Flight stick, Test log, Back */
+#define TOP_ROW 58
+#else
 #define TOP_ROWS 4       /* Graphics, Gameplay, Test log, Back */
-#define TOP_Y 120
 #define TOP_ROW 64
+#endif
+#define TOP_Y 120
 #define PG_Y 92
 #define PG_ROW 34
 /* a long page squeezes its rows a little so Back still fits above the help line */
@@ -1439,6 +1444,17 @@ static int page_item(int row)
 
 static void settings_top_draw(void)
 {
+#ifdef WARTHOG_PC
+    static const char *names[TOP_ROWS] = {"Graphics", "Gameplay", "PC display", "Flight stick and gamepad", "Test log", "Back"};
+    static const char *about[TOP_ROWS] = {
+        "View distance, trees, clouds, Show FPS",
+        "Flying assist, controls, units, weather, day, sound, buttons",
+        "Full screen, window size, 3D sharpness, smooth edges, HUD and menu size (F10)",
+        "Which axis does what, turned round, dead zones, the stick's buttons",
+        "Speed, memory and crashes, ready to photograph",
+        "",
+    };
+#else
     static const char *names[TOP_ROWS] = {"Graphics", "Gameplay", "Test log", "Back"};
     static const char *about[TOP_ROWS] = {
         "Graphics chip, view distance, trees, clouds, PS1 look, Show FPS",
@@ -1446,6 +1462,7 @@ static void settings_top_draw(void)
         "Speed, memory and crashes on this Vita, ready to photograph",
         "",
     };
+#endif
     menu_box(SCREEN_W / 2 - 300, 14, 600, SCREEN_H - 28, "Settings");
     if (set_top_cursor < 0 || set_top_cursor >= TOP_ROWS) set_top_cursor = 0;
     for (int i = 0; i < TOP_ROWS; i++) {
@@ -1534,7 +1551,13 @@ static void settings_top_input(const Input *in)
     audio_play(SND_CLICK_BUTTON, 0.5f, pick == TOP_ROWS - 1 ? 0.9f : 1.1f);
     if (pick == 0) { set_page = SP_GFX; G.cursor2 = 0; }
     else if (pick == 1) { set_page = SP_PLAY; G.cursor2 = 0; }
+#ifdef WARTHOG_PC
+    else if (pick == 2) pc_menu_open(0);
+    else if (pick == 3) pc_menu_open(1);
+    else if (pick == 4) { log_page = 1; testlog_write(); }
+#else
     else if (pick == 2) { log_page = 1; testlog_write(); }
+#endif
     else { settings_apply(); G.mode = settings_from; }
 }
 
