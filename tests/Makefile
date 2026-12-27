@@ -6,5 +6,12 @@ warthog_test: $(SRC) ../src/*.h
 # the same test with gpu_emul.c standing in for the Vita's graphics chip
 warthog_test_gpu: $(SRC) gpu_emul.c ../src/*.h
 	$(CC) -std=c99 -O2 -g -Wall -Wextra -Wno-format-truncation -I../src -DR3D_GPU -DASSET_DIR='"$(abspath ..)/"' -o $@ $(SRC) gpu_emul.c -lm -lpthread
+# the monkey robot (monkey.c): random play in every part of the game, with the memory checkers on
+MSRC = $(filter-out test_main.c,$(SRC)) monkey.c
+SAN = -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+monkey_asan: $(MSRC) ../src/*.h
+	$(CC) -std=c99 -g $(SAN) -Wall -Wextra -Wno-format-truncation -I../src -DASSET_DIR='"$(abspath ..)/"' -o $@ $(MSRC) -lm -lpthread
+monkey_gpu_asan: $(MSRC) gpu_emul.c ../src/*.h
+	$(CC) -std=c99 -g $(SAN) -Wall -Wextra -Wno-format-truncation -I../src -DR3D_GPU -DASSET_DIR='"$(abspath ..)/"' -o $@ $(MSRC) gpu_emul.c -lm -lpthread
 clean:
-	rm -f warthog_test warthog_test_gpu
+	rm -f warthog_test warthog_test_gpu monkey_asan monkey_gpu_asan

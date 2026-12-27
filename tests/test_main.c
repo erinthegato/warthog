@@ -1616,6 +1616,117 @@ static void threat_test(const Airport *ap)
     CHECK(a->eng_state[0] == SYS_RUN || a->eng_state[0] == SYS_OFF, "engines in a sane state");
 }
 
+/* ---- damaged or half-written save files must never crash the game (bug sweep, v0.31) ---- */
+static long file_get(const char *name, unsigned char *buf, long max)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s%s", plat_data_dir(), name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return -1;
+    long n = (long)fread(buf, 1, max, f);
+    fclose(f);
+    return n;
+}
+static void file_put(const char *name, const unsigned char *buf, long n)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s%s", plat_data_dir(), name);
+    FILE *f = fopen(p, "wb");
+    if (f) { if (n > 0) fwrite(buf, 1, n, f); fclose(f); }
+}
+static void file_gone(const char *name)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s%s", plat_data_dir(), name);
+    remove(p);
+}
+
+static void save_files_test(void)
+{
+    static unsigned char camp[4096], bad[4096], save[65536], set[1024];
+    /* a cell west or south of the map's middle has a negative number: its id must still be unique */
+    CHECK(world_cell_id(-1, 5) != world_cell_id(1, 5) && world_cell_id(-3, -7) != world_cell_id(-3, 7), "cell ids should differ");
+
+    game_save();
+    settings_save();
+    long nc = file_get("campaign.bin", camp, sizeof camp), ns = file_get("save.bin", save, sizeof save), nt = file_get("settings.bin", set, sizeof set);
+    CHECK(nc > 100 && ns > 100 && nt > 8, "the three save files should be there (%ld %ld %ld)", nc, ns, nt);
+    int day = CAMP.day;
+
+    /* saving leaves no .tmp file behind */
+    {
+        unsigned char x[8];
+        CHECK(file_get("save.bin.tmp", x, 8) < 0 && file_get("campaign.bin.tmp", x, 8) < 0, "a finished save should leave no .tmp file");
+    }
+    /* the Vita went off after the old save was taken away but before the new one was put in its place:
+       the whole new one is still there as save.bin.tmp, and it loads */
+    file_put("save.bin.tmp", save, ns);
+    file_gone("save.bin");
+    CHECK(game_load(), "a save left as save.bin.tmp should still load");
+    file_put("save.bin", save, ns);
+    file_gone("save.bin.tmp");
+    /* a save cut short is no save (the title offers a new game), not a crash */
+    file_put("save.bin", save, ns / 2);
+    CHECK(!game_load(), "half a save should not load");
+    /* a save with a jet the game doesn't have */
+    {
+        size_t at = offsetof(Aircraft, type) + 16;   /* magic, version, seed, then the jet (it starts 8-byte aligned) */
+        unsigned char b[65536];
+        memcpy(b, save, ns);
+        int t = 77;
+        memcpy(b + at, &t, sizeof t);
+        file_put("save.bin", b, ns);
+        CHECK(!game_load(), "a save with an unknown plane should not load");
+        file_put("save.bin", save, ns);
+    }
+
+    /* campaign.bin with a mission type that doesn't exist: the offers are made again, the war goes on */
+    memcpy(bad, camp, nc);
+    {
+        /* the file: head, day, axis, front, sorties/wins/losses, score, base cell, then the offers (type first) */
+        size_t off = 8 + 4 + 4 + 4 + 12 + 4 + 8;
+        int t = 1900671690;
+        memcpy(bad + off, &t, sizeof t);
+    }
+    file_put("campaign.bin", bad, nc);
+    campaign_load();
+    CHECK(CAMP.day == day, "a damaged mission offer should keep the war (day %d, was %d)", CAMP.day, day);
+    for (int i = 0; i < CAMP_OFFERS; i++) CHECK(CAMP.offer[i].type >= 0 && CAMP.offer[i].type < MIS_TYPES, "offer %d has type %d", i, CAMP.offer[i].type);
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0;
+    soft_draw = 1; run(0.1f); press(BTN_DOWN); press(BTN_DOWN); soft_draw = 0;
+    G.mode = M_FLY;
+    /* a front line that is not a number: a new war */
+    memcpy(bad, camp, nc);
+    {
+        float nan = NAN;
+        memcpy(bad + 8 + 4 + 4, &nan, 4);
+        size_t sec = 8 + 4 + 4 + 4 + 12 + 4 + 8 + sizeof(Mission) * CAMP_OFFERS;
+        for (int k = 0; k < CAMP_SECTORS; k++) memcpy(bad + sec + k * 4, &nan, 4);
+    }
+    file_put("campaign.bin", bad, nc);
+    campaign_load();
+    CHECK(CAMP.day == 1 && isfinite(CAMP.front_km), "a damaged front should start a new war (day %d, front %.1f)", CAMP.day, CAMP.front_km);
+    file_put("campaign.bin", camp, nc);
+    campaign_load();
+    CHECK(CAMP.day == day, "the good campaign.bin should load again (day %d)", CAMP.day);
+
+    /* settings out of range: back to normal, the settings screen draws */
+    {
+        unsigned char b[1024];
+        memcpy(b, set, nt);
+        for (long i = 4; i + 4 <= nt && i < 4 + (long)offsetof(Settings, btn_job); i += 4) { int v = 1000 + (int)i; memcpy(b + i, &v, 4); }
+        file_put("settings.bin", b, nt);
+        game_init();
+        CHECK(G.set.view_dist >= 0 && G.set.view_dist <= 2 && G.set.hud >= 0 && G.set.hud <= 2 && G.set.sound_vol <= 10 && G.set.weather < WX_COUNT,
+              "damaged settings should go back inside their ranges (%d %d %d %d)", G.set.view_dist, G.set.hud, G.set.sound_vol, G.set.weather);
+        G.mode = M_SETTINGS; G.back_mode = M_TITLE; G.cursor2 = 0;
+        soft_draw = 1; for (int i = 0; i < 24; i++) press(BTN_DOWN); soft_draw = 0;
+        file_put("settings.bin", set, nt);
+        game_init();
+        CHECK(game_load(), "the good save should load again");
+    }
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -2015,6 +2126,7 @@ int main(int argc, char **argv)
     press(BTN_CROSS); run(0.5f);
     CHECK(G.mode == M_FLY && !a->crashed && a->eng_state[0] == SYS_RUN, "recover after a crash with a hot jet");
     snap("51_recovered");
+    save_files_test();
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);

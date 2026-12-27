@@ -211,8 +211,9 @@ void plat_parallel(int count, void (*fn)(int index, void *user), void *user)
 int plat_cores(void) { return par_enabled() ? 1 + SOFT_WORKERS : 1; }
 int plat_want_picture(void) { return soft_draw; }
 
-const char *plat_data_dir(void) { return "/tmp/fs2d_test/"; }
-void plat_make_data_dir(void) { if (system("mkdir -p /tmp/fs2d_test")) {} }
+/* FS2D_DATA_DIR lets two robots run at once without sharing save files */
+const char *plat_data_dir(void) { const char *d = getenv("FS2D_DATA_DIR"); return d ? d : "/tmp/fs2d_test/"; }
+void plat_make_data_dir(void) { char c[300]; snprintf(c, sizeof c, "mkdir -p %s", plat_data_dir()); if (system(c)) {} }
 #ifndef ASSET_DIR
 #define ASSET_DIR "./"
 #endif

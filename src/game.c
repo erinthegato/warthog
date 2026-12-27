@@ -119,6 +119,37 @@ static void path(char *out, int n, const char *file)
     snprintf(out, n, "%s%s", plat_data_dir(), file);
 }
 
+/* saving: the new file is written next to the old one as name.tmp and only swapped in once it is
+ * whole, so a Vita switched off half way through a save still has a good file to load */
+FILE *save_open(const char *path)
+{
+    char t[300];
+    snprintf(t, sizeof t, "%s.tmp", path);
+    return fopen(t, "wb");
+}
+
+int save_close(FILE *f, const char *path)
+{
+    char t[300];
+    snprintf(t, sizeof t, "%s.tmp", path);
+    int ok = !ferror(f);
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) { remove(t); return 0; }
+    remove(path);              /* the Vita won't rename over a file that is there */
+    return rename(t, path) == 0;
+}
+
+/* the file, or the finished .tmp beside it if the Vita went off between taking the old file away
+ * and putting the new one in its place */
+FILE *load_open(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f) return f;
+    char t[300];
+    snprintf(t, sizeof t, "%s.tmp", path);
+    return fopen(t, "rb");
+}
+
 #define SETTINGS_FILE "settings.bin"
 
 void settings_save(void)
@@ -126,12 +157,25 @@ void settings_save(void)
     char p[256];
     plat_make_data_dir();
     path(p, sizeof p, SETTINGS_FILE);
-    FILE *f = fopen(p, "wb");
+    FILE *f = save_open(p);
     if (!f) return;
     unsigned magic = SAVE_MAGIC;
     fwrite(&magic, sizeof magic, 1, f);
     fwrite(&G.set, sizeof G.set, 1, f);
-    fclose(f);
+    save_close(f, p);
+}
+
+/* each setting back inside its range: a damaged settings file must not pick a choice that isn't there */
+static void settings_check(Settings *s)
+{
+    Settings d;
+    settings_default(&d);
+#define FIX(f, hi) if (s->f < 0 || s->f > (hi)) s->f = d.f
+    FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
+    FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
+    FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1);
+#undef FIX
 }
 
 static void settings_load(void)
@@ -139,12 +183,13 @@ static void settings_load(void)
     char p[256];
     settings_default(&G.set);
     path(p, sizeof p, SETTINGS_FILE);
-    FILE *f = fopen(p, "rb");
+    FILE *f = load_open(p);
     if (!f) return;
     unsigned magic = 0;
     Settings s;
     settings_default(&s);
     if (fread(&magic, sizeof magic, 1, f) == 1 && magic == SAVE_MAGIC && fread(&s, 1, sizeof s, f) >= offsetof(Settings, assist)) G.set = s;
+    settings_check(&G.set);
     btn_check(&G.set);
     fclose(f);
 }
@@ -166,7 +211,7 @@ void game_save(void)
     char p[256];
     plat_make_data_dir();
     path(p, sizeof p, "save.bin");
-    FILE *f = fopen(p, "wb");
+    FILE *f = save_open(p);
     if (!f) { toast(RGB(255, 120, 100), "Could not save the game"); return; }
     SaveData d;
     memset(&d, 0, sizeof d);
@@ -174,9 +219,25 @@ void game_save(void)
     d.env_time = G.env.time; d.money = G.money; d.points = G.points; d.deliveries = G.deliveries;
     d.unlocked = G.unlocked; d.job = G.job; d.home_cell = G.home_cell;
     fwrite(&d, sizeof d, 1, f);
-    fclose(f);
+    if (!save_close(f, p)) { toast(RGB(255, 120, 100), "Could not save the game"); return; }
     campaign_save();
     G.has_save = 1;
+}
+
+/* a save whose numbers the game could never have written (a damaged file): treated as no save */
+static int save_ok(const SaveData *d)
+{
+    const Aircraft *a = &d->ac;
+    if (a->type < 0 || a->type >= NUM_PLANES || !isfinite(d->env_time) || d->env_time < 0) return 0;
+    if (!isfinite(a->x) || !isfinite(a->y) || !isfinite(a->z) || fabs(a->x) > 1e8 || fabs(a->z) > 1e8 || fabs(a->y) > 1e6) return 0;
+    for (int k = 0; k < 3; k++) if (!isfinite(a->vel[k]) || !isfinite(a->rate[k])) return 0;
+    for (int k = 0; k < 9; k++) if (!isfinite(a->rot[k])) return 0;
+    if (!isfinite(a->fuel) || !isfinite(a->throttle) || a->flaps < 0 || a->flaps > 2) return 0;
+    if (a->apu_state < SYS_OFF || a->apu_state > SYS_RUN || a->ap_mode < AP_HDG || a->ap_mode > AP_NAV) return 0;
+    for (int e = 0; e < 2; e++) if (a->eng_state[e] < SYS_OFF || a->eng_state[e] > SYS_RUN) return 0;
+    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] > STORE_FUEL) return 0;
+    if (a->cockpit_lt < 0 || a->cockpit_lt > 3) return 0;
+    return 1;
 }
 
 /* 0 = no save, 1 = a save from this version */
@@ -184,12 +245,12 @@ static int read_save(SaveData *d)
 {
     char p[256];
     path(p, sizeof p, "save.bin");
-    FILE *f = fopen(p, "rb");
+    FILE *f = load_open(p);
     if (!f) return 0;
     memset(d, 0, sizeof *d);
     size_t n = fread(d, 1, sizeof *d, f);
     fclose(f);
-    if (n == sizeof *d && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) return 1;
+    if (n == sizeof *d && d->magic == SAVE_MAGIC && d->version == SAVE_VERSION) return save_ok(d);
     /* a save from before v0.25, when the jet had no crossfeed, drop tank feed, bingo or cockpit
      * light settings: the same, with a shorter Aircraft in the middle */
     size_t old_ac = (AC_SAVE_OLD_END + 7) & ~(size_t)7;
@@ -199,7 +260,7 @@ static int read_save(SaveData *d)
         memmove(b + offsetof(SaveData, env_time), b + head + old_ac, tail);
         memset(b + head + AC_SAVE_OLD_END, 0, sizeof(Aircraft) - AC_SAVE_OLD_END);
         ac_systems_defaults(&d->ac);
-        return 1;
+        return save_ok(d);
     }
     return 0;
 }
