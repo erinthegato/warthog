@@ -210,6 +210,8 @@ int weapons_targets(const Target **list) { *list = tg; return ntg; }
 int weapons_targets_alive(void) { return weapons_alive(0, 0); }
 
 void weapons_range_pos(double *x, double *z) { *x = W.range_x; *z = W.range_z; }
+static void spawn_range(void);
+void weapons_range_refill(void) { W.respawn_t = 0; spawn_range(); }
 int weapons_gun_point(double *p) { memcpy(p, W.gun_p, sizeof W.gun_p); return W.gun_ok; }
 void weapons_last_blast(double *p) { memcpy(p, last_blast, sizeof last_blast); }
 int weapons_blasts(void) { return n_blasts; }

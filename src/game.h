@@ -73,7 +73,8 @@ enum {
     M_BRIEF,              /* the campaign briefing: pick a mission */
     M_DEBRIEF,            /* the campaign debrief after landing */
     M_DRIVE,              /* driving the base car around the airfield */
-    M_EJECT               /* ejected: in the seat or under the parachute (eject.c) */
+    M_EJECT,              /* ejected: in the seat or under the parachute (eject.c) */
+    M_TRAIN               /* the list of flying lessons (training.c) */
 };
 
 /* what X would use while walking (G.walk_target) */
@@ -212,6 +213,8 @@ FILE *load_open(const char *path);
 Input input_remap(const Input *in);
 void game_new(void);
 void game_recover(void);
+/* a fresh jet at the start of the home runway, engines running (cold = 1: everything off) */
+void game_place_at_base(int cold);
 /* the weather and the time of day move on (eject.c, while you hang under the chute) */
 void game_env_step(float dt, double x, double z);
 /* the EJECT button shows: the jet is hurt or an engine is out, in the air */

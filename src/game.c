@@ -9,6 +9,7 @@
 #include "eject.h"
 #include "migs.h"
 #include "campaign.h"
+#include "training.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -391,6 +392,7 @@ void game_new(void)
     weapons_reset();
     eject_reset();
     campaign_new();
+    training_stop();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -416,6 +418,7 @@ void game_recover(void)
     if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
     eject_reset();
+    training_stop();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
@@ -423,6 +426,20 @@ void game_recover(void)
     G.tc_idx = 0;
     G.mode = M_FLY;
     game_save();
+}
+
+void game_place_at_base(int cold)
+{
+    Airport ap;
+    if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
+    place_at_airport(&ap, PLANE_A10, 0.8f);
+    eject_reset();
+    G.ac.canopy_open = 0;
+    G.ac.canopy = 0;
+    if (cold) { ac_cold(&G.ac); G.ac.park_brake = 1; }
+    G.autostart = 0;
+    G.tc_idx = 0;
+    G.mode = M_FLY;
 }
 
 /* ------------------------------------------------------------------ jobs */
@@ -1991,6 +2008,7 @@ void game_init(void)
 void game_enter_title(void)
 {
     if (G.mode != M_TITLE) game_save();
+    training_stop();
     G.mode = M_TITLE;
     G.title_cursor = 0;
     SaveData d;
@@ -2064,6 +2082,7 @@ void game_frame(const Input *in, float dt)
         if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE || m == M_EJECT) {
             weapons_update(dt * game_tc());
             campaign_update(dt * game_tc());
+            training_update(dt * game_tc());
         }
         /* back at base after a sortie (or given a new jet after losing one): the debrief */
         if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {
