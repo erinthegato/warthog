@@ -672,7 +672,7 @@ void migs_hud(int cockpit)
     if (n) {
         snprintf(buf, sizeof buf, "BANDITS %d", n);
         /* in the cockpit the top of the screen is the HUD's: put it low in the HUD glass instead */
-        gfx_text_c(SCREEN_W / 2, cockpit ? 196 : 92, cockpit ? 13 : 15, ((int)(G.time_real * 2) & 1) ? BANDIT : RGBA(255, 160, 140, 235), buf);
+        gfx_text_c(SCREEN_W / 2, cockpit ? 178 : 92, cockpit ? 13 : 15, ((int)(G.time_real * 2) & 1) ? BANDIT : RGBA(255, 160, 140, 235), buf);
     }
     /* the gun's air-to-air pipper: where the rounds will be at the range of the MiG near the nose */
     if (weapons_armed() && weapons_gun_rounds() > 0 && jet_flying()) {
@@ -718,7 +718,7 @@ void migs_hud(int cockpit)
             gfx_circle(sx, sy, 2.5f, HUD_G);
             gfx_text_c(sx, sy - 34, 13, HUD_G, "TONE");
         }
-        gfx_text_c(SCREEN_W / 2, cockpit ? 212 : 112, 13, HUD_G, seek == 2 ? "AIM-9  LOCKED - O TO FIRE" : "AIM-9  SEARCHING");
+        gfx_text_c(SCREEN_W / 2, cockpit ? 194 : 112, 13, HUD_G, seek == 2 ? "AIM-9  LOCKED - O TO FIRE" : "AIM-9  SEARCHING");
     }
 }
 
