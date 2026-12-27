@@ -15,6 +15,7 @@
 #include "scene.h"
 #include "mesh.h"
 #include "model.h"
+#include "replay.h"
 
 #define MIG_SPEED 235.0f        /* m/s cruising in (about 460 knots) */
 #define MIG_TURN 0.27f          /* most it turns, radians a second (about 6 G at its speed) */
@@ -282,6 +283,7 @@ static void mig_down(Mig *m, const char *by)
 {
     m->state = MG_DOWN;
     m->state_t = 0;
+    replay_event(RE_KILL, RK_MIG, m->x, m->y, m->z);
     weapons_fx(FX_FLASH, m->x, m->y, m->z, 10);
     play_at(SND_EXPLODE, m->x, m->y, m->z, 1.0f, 12000);
     kills++;
@@ -637,6 +639,46 @@ void migs_draw(void)
         mesh_draw(&m_aim9, &xf);
         if (s->t < 3.0f) model_glow(s->x - f[0] / l * 1.6f, s->y - f[1] / l * 1.6f, s->z - f[2] / l * 1.6f, 1.1f, 255, 220, 140);
     }
+}
+
+/* the replay: the MiGs and AIM-9s in the air now, and drawing one back */
+int migs_replay_objs(RObj *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_MIGS && n < max; i++) {
+        const Mig *m = &mig[i];
+        if (m->state == MG_OFF) continue;
+        RObj *o = &out[n++];
+        o->kind = RO_MIG; o->id = i | (m->state == MG_DOWN ? 0x100 : 0);
+        o->x = m->x; o->y = m->y; o->z = m->z; o->hdg = m->hdg; o->pitch = m->pitch; o->bank = m->bank;
+    }
+    for (int i = 0; i < MAX_AIM9 && n < max; i++) {
+        const Aim9 *s = &aim9[i];
+        if (!s->on) continue;
+        float l = len3(s->v);
+        RObj *o = &out[n++];
+        o->kind = RO_AIM9; o->id = i;
+        o->x = s->x; o->y = s->y; o->z = s->z;
+        o->hdg = atan2f(s->v[0], s->v[2]); o->pitch = l > 1 ? asinf(fmaxf(-1, fminf(1, s->v[1] / l))) : 0; o->bank = 0;
+    }
+    return n;
+}
+
+void migs_replay_draw(const RObj *o, float time)
+{
+    if (!built) build();
+    Xform xf;
+    xf.x = o->x; xf.y = o->y; xf.z = o->z;
+    rot_from_hpb(xf.rot, o->hdg, o->pitch, o->bank);
+    if (o->kind == RO_AIM9) {
+        mesh_draw(&m_aim9, &xf);
+        model_glow(o->x - xf.rot[6] * 1.6f, o->y - xf.rot[7] * 1.6f, o->z - xf.rot[8] * 1.6f, 1.0f, 255, 220, 140);
+        return;
+    }
+    int down = (o->id & 0x100) != 0;
+    if (down) mesh_draw_ex(&m_mig, &xf, NULL, 0, 0.45f);
+    else mesh_draw(&m_mig, &xf);
+    model_glow(o->x - xf.rot[6] * 7.8f, o->y - xf.rot[7] * 7.8f, o->z - xf.rot[8] * 7.8f, down ? 0.6f + 0.3f * sinf(time * 20) : 0.9f, 255, 150, 70);
 }
 
 #define BANDIT RGBA(255, 95, 80, 235)

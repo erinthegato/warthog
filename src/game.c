@@ -14,6 +14,7 @@
 #include "crew.h"
 #include "rooms.h"
 #include "tanker.h"
+#include "replay.h"
 #include "fob.h"
 #include "audio.h"
 #include "noise.h"
@@ -426,6 +427,7 @@ void game_recover(void)
     Airport ap;
     if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
     place_at_airport(&ap, PLANE_A10, 0.8f);
+    replay_end();
     eject_reset();
     training_stop();
     radio_reset();
@@ -2101,6 +2103,9 @@ void game_frame(const Input *in, float dt)
         break;
     case M_EJECT:
         break;   /* eject_update below moves you */
+    case M_REPLAY:
+        replay_update(in, dt);
+        break;
     default:
         ui_input(in);
         /* a menu opened in flight pauses the game */
@@ -2118,6 +2123,7 @@ void game_frame(const Input *in, float dt)
             radio_update(dt);
             crew_update(dt);
             tanker_update(dt * game_tc());
+            replay_tick(dt * game_tc());   /* the sortie, written down for the replay */
         }
         /* back at base after a sortie (or given a new jet after losing one): the debrief */
         if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {

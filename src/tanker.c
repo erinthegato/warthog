@@ -411,6 +411,16 @@ static void frame_from(const float *f, const float *up_hint, float *rot)
     for (int k = 0; k < 3; k++) { rot[k] = r[k]; rot[3 + k] = u[k]; rot[6 + k] = f[k]; }
 }
 
+/* the replay: just the tanker's body, where it was */
+void tanker_draw_at(double x, double y, double z, float hdg)
+{
+    if (!built) build();
+    Xform xf;
+    xf.x = x; xf.y = y; xf.z = z;
+    rot_from_hpb(xf.rot, hdg, 0, 0);
+    mesh_draw(&m_tanker, &xf);
+}
+
 void tanker_draw(void)
 {
     if (!K.on) return;

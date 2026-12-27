@@ -16,6 +16,7 @@
 #include "noise.h"
 #include "fob.h"
 #include "sim.h"
+#include "replay.h"
 
 Campaign CAMP;
 #define C CAMP
@@ -847,6 +848,7 @@ void campaign_start(void)
     else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. Saber 2 is down near grid %s. Jolly 1 is ready to go in for him.", C.m.grid);
     else if (C.m.type == MIS_SPOTTER) radio("Hawg 2", "Warthog, Hawg flight. Three jets with laser bombs, waiting on your marks.");
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
+    replay_begin();   /* from here the sortie is written down for the replay */
     if (C.m.type == MIS_ESCORT) prompt("Take off and fly to the LIFT marker to meet the helicopters");
     else prompt("Take off and fly to the %s marker on the HUD", LAB[C.m.type]);
     toast(RGB(255, 210, 120), "Sortie: %s at grid %s", TYPE_NAME[C.m.type], C.m.grid);
@@ -854,6 +856,7 @@ void campaign_start(void)
 
 void campaign_abort(void)
 {
+    replay_end();
     clear_sortie();
     toast(RGB(200, 230, 255), "Sortie called off");
 }
@@ -1348,6 +1351,7 @@ void campaign_update(float dt)
 /* the jet is parked back at base (or was lost): work out how the sortie went, for the debrief */
 void campaign_debrief_begin(void)
 {
+    replay_end();
     C.killed = C.enemies - weapons_alive(1, 0);
     int done = C.state == CS_DONE;
     C.result = C.state == CS_FAILED || C.state == CS_LOST ? 0 : done ? (C.helos_lost ? 1 : 2) : C.killed > 0 ? 1 : 0;

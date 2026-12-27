@@ -40,7 +40,7 @@ static int fin(double v) { return isfinite(v); }
 static void check(void)
 {
     Aircraft *a = &G.ac;
-    if (G.mode < M_TITLE || G.mode > M_EJECT) BAD("unknown mode");
+    if (G.mode < M_TITLE || G.mode > M_REPLAY) BAD("unknown mode");
     if (!fin(a->x) || !fin(a->y) || !fin(a->z)) BAD("jet position is not a number");
     for (int k = 0; k < 3; k++) if (!fin(a->vel[k]) || !fin(a->rate[k])) { BAD("jet speed or turn rate is not a number"); break; }
     for (int k = 0; k < 9; k++) if (!fin(a->rot[k])) { BAD("jet attitude is not a number"); break; }

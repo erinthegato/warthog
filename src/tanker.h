@@ -19,6 +19,7 @@ int tanker_call(void);
 void tanker_place(double x, double y, double z, float hdg);
 void tanker_update(float dt);
 void tanker_draw(void);
+void tanker_draw_at(double x, double y, double z, float hdg);   /* the replay */
 void tanker_hud(int cockpit);
 void tanker_sounds(float *want, float *pitch);
 

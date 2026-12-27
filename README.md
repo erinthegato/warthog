@@ -98,6 +98,21 @@ camouflage net, and orange panels along the runway edges (dim amber lights at ni
 
 The runway is dirt, so expect a bumpier roll and less grip when braking.
 
+## Mission replay
+
+Every sortie is written down while you fly it, from the moment you pick the mission until the debrief. Then you
+can watch it again from outside the jet: your bombs, rockets and missiles, the MiGs and your AIM-9s, the
+helicopters, your wingman, the tanker, the gun firing, the blasts, and a line of text for each kill.
+
+- **Watch it:** press **Square** on the debrief, or later pause while parked and pick **Watch the last sortie**.
+- **Controls:** X plays and pauses, left and right jump 10 seconds, L and R jump a minute, the left stick winds
+  through it, up and down change the speed (1/4 to 8 times), Square changes the camera (chase, orbit, fly-by,
+  tower, wing, cinema), the right stick turns the chase and orbit cameras, Triangle hides the time bar, and
+  Circle goes back. You can also tap the time bar and the buttons.
+- **Marks on the time bar:** green for a kill, orange for a hit on you, red for a friendly hit.
+- **Only the last one:** the replay is kept until the next sortie starts and isn't saved when you quit. Long
+  sorties still fit: past 30 minutes it keeps fewer samples a second.
+
 ## In trouble
 
 - **Eject:** pull the yellow seat handle twice (look down in the cockpit), tap EJECT twice when the jet
