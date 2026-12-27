@@ -27,6 +27,7 @@
 #include "../src/radio.h"
 #include "../src/crew.h"
 #include "../src/rooms.h"
+#include "../src/tanker.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -2914,6 +2915,183 @@ static void training_test(void)
     weapons_set_armed(0);
 }
 
+/* ---- air refueling: Magic sends Shell 1, you join, the boom goes in, fuel flows ---- */
+static void tk_put(double back, double down, float closing)
+{
+    Aircraft *a = &G.ac;
+    double p[3];
+    float v[3], th;
+    if (!tanker_info(p, v, &th)) return;
+    float s = sinf(th), c = cosf(th);
+    a->x = p[0] - s * back; a->y = p[1] - down; a->z = p[2] - c * back;
+    rot_from_hpb(a->rot, th, 0.04f, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    a->vel[0] = v[0] + s * closing; a->vel[1] = v[1]; a->vel[2] = v[2] + c * closing;
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_hdg = th; a->ap_alt = (float)a->y;
+    G.chase_hdg = th;
+}
+
+/* fly the jet perfectly in the box under the boom for a while */
+static void tk_hold_box(float secs)
+{
+    Aircraft *a = &G.ac;
+    for (int i = 0; i < (int)(secs * 60); i++) {
+        double p[3];
+        float v[3];
+        if (!tanker_contact_spot(p) || !tanker_info(NULL, v, NULL)) return;
+        a->x = p[0]; a->y = p[1]; a->z = p[2];
+        memcpy(a->vel, v, sizeof a->vel);
+        frame();
+    }
+    a->ap_alt = (float)a->y;
+    a->ap_spd = a->ias;
+}
+
+static void tanker_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    printf("air refueling\n");
+    game_recover();
+    migs_reset();
+    weapons_set_armed(0);
+    clear_toasts();
+    for (int i = 0; i < CAMP_RADIO; i++) CAMP.radio[i].t = 0;
+    run(0.3f);
+    CHECK(tanker_state() == TK_OFF, "no tanker after a new jet");
+    CHECK(!radio_call_ok(RS_AWACS, 3, NULL), "no tanker for a jet on the ground");
+    double x, z;
+    airport_point(ap, 9000, 0, &x, &z);
+    fly_at(x, z, 2600, x + sinf(ap->hdg) * 5000, z + cosf(ap->hdg) * 5000, 125);
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.85f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_hdg = ap->hdg; a->ap_alt = (float)a->y; a->ap_spd = 120;
+    a->fuel = 1800;
+    G.mode = M_FLY; G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, 0);
+    run(0.3f);
+    CHECK(radio_call_ok(RS_AWACS, 3, NULL) && !strcmp(radio_call_name(RS_AWACS, 3), "Request tanker"), "Magic offers a tanker in the air");
+    radio_send(RS_AWACS, 3);
+    run(2.5f);
+    double p[3];
+    float v[3], th;
+    CHECK(tanker_state() == TK_FAR && tanker_info(p, v, &th), "Magic sends Shell 1 (state %d)", tanker_state());
+    CHECK(radio_said("Magic", "Shell 1") && radio_said("Magic", "bearing") && radio_said("Magic", "angels"), "Magic says where Shell 1 is (%s)", CAMP.radio[0].text);
+    double d = world_dist(a->x, a->z, p[0], p[2]);
+    CHECK(d > 3500 && d < 7000 && fabs(p[1] - a->y) < 300, "Shell 1 comes up ahead at your height (%.0f m away, %.0f m above)", d, p[1] - a->y);
+    float sp = sqrtf(v[0] * v[0] + v[2] * v[2]);
+    CHECK(sp > 100 && sp < 140, "Shell 1 flies at a speed an A-10 can keep up with (%.0f m/s)", sp);
+    radio_send(RS_AWACS, 3);
+    run(2.5f);
+    CHECK(radio_said("Magic", "still up"), "asking again points to the same tanker (%s)", CAMP.radio[0].text);
+    /* it keeps flying: after a while it has moved on */
+    run(2);
+    double p2[3];
+    tanker_info(p2, NULL, NULL);
+    CHECK(world_dist(p[0], p[2], p2[0], p2[2]) > 400, "Shell 1 flies on (%.0f m)", world_dist(p[0], p[2], p2[0], p2[2]));
+
+    /* joining: from behind and below, in the chase view */
+    tk_put(90, 16, 3);
+    run(0.6f);
+    tk_put(70, 15, 2);
+    CHECK(tanker_state() == TK_NEAR, "close behind is near (state %d)", tanker_state());
+    CHECK(radio_said("Shell 1", "pre-contact"), "Shell 1 clears you to pre-contact (%s)", CAMP.radio[0].text);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    frame();
+    snap("130_tanker_join");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, 0.32f);
+    frame();
+    snap("131_tanker_cockpit_cues");
+
+    /* hold still in the box: the boom goes in */
+    tk_hold_box(2.0f);
+    CHECK(tanker_state() == TK_CONTACT && tanker_contacts() == 1, "holding still in the box brings the boom in (state %d)", tanker_state());
+    CHECK(radio_said("Shell 1", "Contact"), "Shell 1 calls contact (%s)", CAMP.radio[0].text);
+    /* then fly it yourself (the autopilot holds speed and height); the fuel flows */
+    float f0 = a->fuel, g0 = tanker_given();
+    float worst = 0;
+    for (int i = 0; i < 60 * 10 && tanker_state() == TK_CONTACT; i++) {
+        frame();
+        double sp2[3];
+        tanker_contact_spot(sp2);
+        float e = (float)sqrt((sp2[0] - a->x) * (sp2[0] - a->x) + (sp2[1] - a->y) * (sp2[1] - a->y) + (sp2[2] - a->z) * (sp2[2] - a->z));
+        if (e > worst) worst = e;
+    }
+    CHECK(tanker_state() == TK_CONTACT, "a steady jet stays on the boom for 10 s (state %d, drifted up to %.1f m)", tanker_state(), worst);
+    CHECK(tanker_given() - g0 > 250 && a->fuel > f0 + 200, "fuel flows down the boom (%.0f kg given, %.0f -> %.0f)", tanker_given() - g0, f0, a->fuel);
+    printf("  in contact the jet drifted up to %.1f m from the middle of the box\n", worst);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    G.chase_hdg = th - 0.75f;
+    frame();
+    snap("132_tanker_contact");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, 0.35f);
+    frame();
+    snap("133_contact_cockpit");
+    look(0, 0);
+
+    /* dropping back fast: the boom comes out */
+    {
+        float s = sinf(th), c = cosf(th);
+        a->vel[0] -= s * 6; a->vel[2] -= c * 6;
+    }
+    run(0.2f);
+    CHECK(tanker_state() != TK_CONTACT && tanker_disconnects() == 1, "backing off fast disconnects (state %d)", tanker_state());
+    CHECK(radio_said("Shell 1", "Disconnect"), "Shell 1 calls the disconnect (%s)", CAMP.radio[0].text);
+    /* straight after a disconnect the boom waits a moment before going in again */
+    tk_hold_box(1.5f);
+    CHECK(tanker_state() != TK_CONTACT, "no contact straight after a disconnect");
+    /* filling right up: it says you are full and backs out by itself */
+    a->fuel = ac_fuel_max(a) - 40;
+    tk_hold_box(4.0f);
+    CHECK(tanker_contacts() == 2, "the boom goes in again after a pause (%d contacts)", tanker_contacts());
+    run(5);
+    CHECK(fabsf(a->fuel - ac_fuel_max(a)) < 5 && tanker_state() != TK_CONTACT, "full tanks end the contact (%.0f of %.0f, state %d)", a->fuel, ac_fuel_max(a), tanker_state());
+    CHECK(radio_said("Shell 1", "full"), "Shell 1 says you are full (%s)", CAMP.radio[0].text);
+    /* drop tanks fill too, when the jet's own tanks are full */
+    {
+        a->stores[0] = STORE_FUEL;
+        ac_set_ext_feed(a, 0);
+        a->ext_hold = 0;
+        a->fuel = ac_fuel_max(a) - TANK_FUEL_KG - 300;
+        float ext0 = ac_fuel_ext(a);
+        tk_hold_box(5.0f);
+        run(20);
+        CHECK(ac_fuel_ext(a) > ext0 + 200, "the drop tank fills once the jet's own tanks are full (%.0f -> %.0f)", ext0, ac_fuel_ext(a));
+        a->stores[0] = 0;
+        ac_set_ext_feed(a, 1);
+        if (a->fuel > ac_fuel_max(a)) a->fuel = ac_fuel_max(a);
+    }
+
+    /* the lesson */
+    training_start(7);
+    run(0.5f);
+    CHECK(training_lesson() == 7 && tanker_state() != TK_OFF && a->fuel < 2100, "the refueling lesson puts you behind Shell 1 short of fuel (lesson %d, state %d, fuel %.0f)", training_lesson(), tanker_state(), a->fuel);
+    snap("134_lesson_tanker");
+    tk_put(60, 14, 1);
+    run(0.5f);
+    CHECK(training_step() == 1, "closing in moves the lesson on (step %d)", training_step());
+    tk_hold_box(2.0f);
+    CHECK(training_step() == 2, "contact moves the lesson on (step %d)", training_step());
+    for (int i = 0; i < 60 * 25 && training_step() == 2; i++) frame();
+    CHECK(training_step() == 3, "500 kg moves the lesson on (step %d, %.0f kg)", training_step(), tanker_given());
+    {
+        float s = sinf(th), c = cosf(th);
+        tanker_info(NULL, NULL, &th);
+        s = sinf(th); c = cosf(th);
+        a->vel[0] -= s * 6; a->vel[2] -= c * 6;
+    }
+    run(1);
+    CHECK(training_passed(7), "coming off the boom passes the lesson");
+    run(6);
+    /* landing sends Shell 1 home */
+    a->on_ground = 1;
+    run(0.1f);
+    CHECK(tanker_state() == TK_OFF, "Shell 1 goes home once you are down");
+    game_recover();
+    run(0.3f);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -2975,6 +3153,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         radio_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "tanker")) {
+        Airport sap;
+        world_start_airport(&sap);
+        tanker_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -3381,6 +3566,7 @@ int main(int argc, char **argv)
     weather_test(&ap);
     crew_test(&ap);
     rooms_test(&ap);
+    tanker_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

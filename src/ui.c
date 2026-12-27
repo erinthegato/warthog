@@ -13,6 +13,7 @@
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
+#include "tanker.h"
 
 void game_enter_title(void);
 
@@ -473,6 +474,7 @@ static void hud_fly(void)
     training_hud(cockpit);
     radio_draw(cockpit);
     crew_hud(cockpit);
+    tanker_hud(cockpit);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
     if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))

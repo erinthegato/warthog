@@ -7,6 +7,7 @@
 #include "eject.h"
 #include "crew.h"
 #include "rooms.h"
+#include "tanker.h"
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
@@ -568,6 +569,7 @@ void view_draw(void)
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
     if (m != M_TITLE) eject_draw();     /* the seat, the chute and the rescue helicopter */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */
+    if (m != M_TITLE) tanker_draw();    /* Shell 1 and its boom */
     if (m != M_TITLE && G.car_placed && world_dist(c->x, c->z, G.car_x, G.car_z) < 2500) {
         CarPose cp = {G.car_x, G.car_y, G.car_z, G.car_yaw, G.car_pitch, G.car_roll, G.car_steer,
                       m == M_DRIVE && G.car_cam == 0, m == M_DRIVE && G.car_lights};

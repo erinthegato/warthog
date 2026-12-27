@@ -14,6 +14,7 @@
 #include "eject.h"
 #include "training.h"
 #include "env.h"
+#include "tanker.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -197,8 +198,8 @@ enum { T_START, T_TAXI, T_TAKEOFF, T_INBOUND, T_EMERG, T_N };
 static const char *T_NAMES[T_N] = {"Request start-up", "Request taxi", "Ready for take-off", "Inbound for landing", "Declare an emergency"};
 enum { W_ATTACK, W_REJOIN, W_STATUS, W_N };
 static const char *W_NAMES[W_N] = {"Attack my target", "Rejoin on my wing", "Say your status"};
-enum { A_PICTURE, A_HOME, A_TARGET, A_N };
-static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target"};
+enum { A_PICTURE, A_HOME, A_TARGET, A_TANKER, A_N };
+static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target", "Request tanker"};
 enum { M_AGAIN, M_NEXT, M_N };
 static const char *M_NAMES[M_N] = {"Say again", "What's next?"};
 
@@ -279,6 +280,7 @@ int radio_call_ok(int st, int i, const char **why)
         if (i == W_REJOIN && s != WG_ATTACK) w = "Already on your wing";
     } else if (st == RS_AWACS) {
         if (i == A_TARGET && !mission_on()) w = "Not on a mission";
+        if (i == A_TANKER && a->on_ground) w = "Only in the air";
     } else if (st == RS_MISSION) {
         if (i == M_AGAIN && !campaign_last_caller()) w = "Nothing to repeat yet";
         if (i == M_NEXT && !campaign_prompt()) w = "Nothing new";
@@ -401,6 +403,18 @@ static void awacs_call(int i)
         dist_words(world_dist(a->x, a->z, CAMP.m.x, CAMP.m.z), d, sizeof d);
         answer(1.8f, MAGIC, "Warthog 1, Magic, target area grid %s, bearing %03d for %s.", CAMP.m.grid, bearing_deg(a->x, a->z, CAMP.m.x, CAMP.m.z), d);
         break;
+    case A_TANKER: {
+        campaign_say(ME, "Magic, Warthog 1, request tanker.");
+        int r = tanker_call();
+        double p[3];
+        if (!r || !tanker_info(p, NULL, NULL)) { answer(1.8f, MAGIC, "Warthog 1, Magic, unable, no tanker for you on the ground."); break; }
+        dist_words(world_dist(a->x, a->z, p[0], p[2]), d, sizeof d);
+        int angels = (int)lround(p[1] * 3.28084 / 1000.0);
+        if (angels < 1) angels = 1;
+        answer(1.8f, MAGIC, "Warthog 1, Magic, %s is bearing %03d for %s, angels %d. Join on the boom.",
+               r == 2 ? "Shell 1 is still up. It" : "Shell 1, a KC-135,", bearing_deg(a->x, a->z, p[0], p[2]), d, angels);
+        break;
+    }
     }
 }
 
