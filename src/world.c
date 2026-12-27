@@ -92,16 +92,91 @@ AirportSpot airport_spot_tower(const Airport *a)
     return s;
 }
 
-/* the flat area: runway with some room at each end, and the apron on the right */
+int airport_has_base(const Airport *a) { return a->size == AP_INTERNATIONAL; }
+
+/* the base square sits past the apron, level with the terminal's far end */
+void airport_base_square(const Airport *a, double r[4])
+{
+    double c = -a->len / 2 + 350;
+    r[0] = c - 110; r[1] = c + 110;
+    r[2] = airport_apron_far(a) + 140; r[3] = airport_apron_far(a) + 340;
+}
+
+void airport_base_road(const Airport *a, double r[4])
+{
+    double sq[4];
+    airport_base_square(a, sq);
+    double c = (sq[0] + sq[1]) / 2;
+    r[0] = c - 6; r[1] = c + 6;
+    r[2] = airport_apron_far(a) - 2; r[3] = sq[2] + 2;
+}
+
+AirportSpot airport_spot_hq_door(const Airport *a)
+{
+    double sq[4];
+    airport_base_square(a, sq);
+    AirportSpot s = {(sq[0] + sq[1]) / 2, sq[3] - 40 - 9 - 2.4 - 1.5};   /* in front of the porch */
+    return s;
+}
+
+AirportSpot airport_spot_car(const Airport *a)
+{
+    /* on the apron edge by the runway start, a short walk from a jet parked at the threshold */
+    AirportSpot s = {-a->len / 2 + 20, a->width / 2 + 21};
+    return s;
+}
+
+int airport_buildings(const Airport *a, AirportBuilding *out, int max)
+{
+    int n = 0;
+    #define B(AL, AC, LEN, WIDE, H, K) do { if (n < max) { AirportBuilding b = {(float)(AL), (float)(AC), (float)(LEN), (float)(WIDE), (float)(H), K}; out[n++] = b; } } while (0)
+    AirportSpot t = airport_spot_terminal(a), h = airport_spot_hangar(a), tw = airport_spot_tower(a), f = airport_spot_fuel(a);
+    int strip = a->size == AP_STRIP;
+    float tl = strip ? 18 : a->size == AP_REGIONAL ? 70 : 140, th = strip ? 4 : a->size == AP_REGIONAL ? 9 : 14, td = strip ? 10 : 30;
+    float hs = strip ? 18 : 40;
+    B(t.along, t.across + td / 2 - 6, tl, td, th, BB_TERMINAL);
+    B(h.along, h.across, hs, hs * 0.8f, hs * 0.35f, BB_HANGAR);
+    if (!strip) B(tw.along, tw.across, 9, 9, a->size == AP_REGIONAL ? 22 : 36, BB_TOWER);
+    B(f.along, f.across + 14, 4, 5, 3, BB_FUEL_HUT);
+    B(f.along + 8, f.across + 14, 9, 4, 3.5f, BB_FUEL_TANK);
+    if (airport_has_base(a)) {
+        double sq[4];
+        airport_base_square(a, sq);
+        double c = (sq[0] + sq[1]) / 2, x0 = sq[2], x1 = sq[3];
+        B(c, x1 - 40, 36, 18, 9, BB_HQ);                  /* ops building, door toward the road */
+        B(c, x1 - 40 - 9 - 1.2, 6, 2.4f, 3.2f, BB_HQ_PORCH);
+        B(c - 80, x0 + 100, 12, 40, 6, BB_BARRACKS);
+        B(c + 80, x0 + 100, 12, 40, 6, BB_BARRACKS);
+        B(c + 60, x0 + 28, 18, 24, 6, BB_MESS);
+        B(c - 70, x0 + 30, 16, 26, 7, BB_MOTOR_POOL);
+        B(c - 100, x1 - 15, 6, 6, 18, BB_WATER_TOWER);
+        B(c, x0 + 90, 0.6f, 0.6f, 11, BB_FLAGPOLE);
+    }
+    #undef B
+    return n;
+}
+
+/* the flat area: runway with some room at each end, and the apron on the right;
+ * at the big base also the road and the main base past the apron */
+static double rect_dist(double al, double ac, double a0, double a1, double c0, double c1)
+{
+    double da = al < a0 ? a0 - al : al > a1 ? al - a1 : 0;
+    double dc = ac < c0 ? c0 - ac : ac > c1 ? ac - c1 : 0;
+    return sqrt(da * da + dc * dc);
+}
+
 static double zone_dist(const Airport *a, double x, double z)
 {
     double al, ac;
     airport_local(a, x, z, &al, &ac);
-    double a0 = -a->len / 2 - 260, a1 = a->len / 2 + 260;
-    double c0 = -a->width / 2 - 70, c1 = airport_apron_far(a) + 40;
-    double da = al < a0 ? a0 - al : al > a1 ? al - a1 : 0;
-    double dc = ac < c0 ? c0 - ac : ac > c1 ? ac - c1 : 0;
-    return sqrt(da * da + dc * dc);
+    double d = rect_dist(al, ac, -a->len / 2 - 260, a->len / 2 + 260, -a->width / 2 - 70, airport_apron_far(a) + 40);
+    if (airport_has_base(a) && d > 0) {
+        double sq[4];
+        airport_base_square(a, sq);
+        double db = rect_dist(al, ac, sq[0] - 30, sq[1] + 30, airport_apron_far(a), sq[3] + 30);
+        if (db < d) d = db;
+    }
+    return d;
 }
 
 static int airport_compute(int32_t cx, int32_t cz, Airport *a)

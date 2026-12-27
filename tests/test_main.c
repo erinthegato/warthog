@@ -374,6 +374,101 @@ static int count_kind(int kind)
     return c;
 }
 
+/* the base car: walk to it, drive down the road to the main base, get out, open the ops building,
+ * and bump into a building instead of driving through it */
+static void car_test(const Airport *ap)
+{
+    CHECK(G.car_placed, "the base car should be parked once you climb out");
+    double dx, dz;
+    float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
+    dx = G.car_x - cy * 1.45 - sy * 0.3; dz = G.car_z + sy * 1.45 - cy * 0.3;
+    /* a few steps back and to the front, looking at it */
+    G.walk_x = G.car_x - cy * 4.5 + sy * 4.0; G.walk_z = G.car_z + sy * 4.5 + cy * 4.0;
+    G.walk_yaw = atan2f((float)(G.car_x - G.walk_x), (float)(G.car_z - G.walk_z)); G.look_pitch = -0.2f;
+    run(0.2f);
+    snap("20e_car_parked");
+    G.look_pitch = 0;
+    G.walk_x = dx; G.walk_z = dz; G.walk_yaw = G.car_yaw + 1.57f;
+    run(0.3f);
+    CHECK(G.walk_target == WT_CAR, "at the car's door X should drive it (target %d, '%s')", G.walk_target, G.walk_prompt);
+    press(BTN_CROSS);
+    CHECK(G.mode == M_DRIVE, "X at the door should get you in the car (mode %d)", G.mode);
+    double x0 = G.car_x, z0 = G.car_z;
+    in.held |= BTN_R; run(3); in.held &= ~BTN_R;
+    CHECK(G.car_speed > 6, "the car should speed up with R held (%.1f m/s)", G.car_speed);
+    CHECK(world_dist(x0, z0, G.car_x, G.car_z) > 15, "the car should move (%.1f m)", world_dist(x0, z0, G.car_x, G.car_z));
+    snap("20f_car_driving");
+    in.held |= BTN_L;
+    for (int i = 0; i < 60 * 4 && G.car_speed > 0.3f; i++) frame();
+    in.held &= ~BTN_L;
+    CHECK(fabsf(G.car_speed) < 0.5f, "L should stop the car (%.1f m/s)", G.car_speed);
+    /* down the road to the main base */
+    double rd[4], sq[4], x, z;
+    airport_base_road(ap, rd);
+    airport_base_square(ap, sq);
+    airport_point(ap, (rd[0] + rd[1]) / 2, airport_apron_far(ap) - 30, &x, &z);
+    G.car_x = x; G.car_z = z; G.car_yaw = ap->hdg + 1.5708f; G.car_speed = 0;
+    in.held |= BTN_R; run(11); in.held &= ~BTN_R;
+    in.held |= BTN_L;
+    for (int i = 0; i < 60 * 4 && G.car_speed > 0.3f; i++) frame();
+    in.held &= ~BTN_L;
+    double al, ac;
+    airport_local(ap, G.car_x, G.car_z, &al, &ac);
+    CHECK(ac > sq[2] && ac < sq[3], "driving down the road should reach the main base (%.0f m across, base from %.0f)", ac, sq[2]);
+    snap("20g_car_main_base");
+    press(BTN_TRIANGLE); run(0.3f);
+    snap("20h_car_seat");
+    press(BTN_TRIANGLE);
+    /* drive straight at the ops building: the car stops at its wall */
+    AirportSpot door = airport_spot_hq_door(ap);
+    airport_point(ap, door.along, door.across - 30, &x, &z);
+    G.car_x = x; G.car_z = z; G.car_yaw = ap->hdg + 1.5708f; G.car_speed = 0;
+    in.held |= BTN_R; run(6); in.held &= ~BTN_R; run(1);
+    airport_local(ap, G.car_x, G.car_z, &al, &ac);
+    CHECK(ac < door.across + 1.5 - 1.8, "the car should stop at the ops building's porch (%.1f, porch at %.1f)", ac, door.across + 1.5);
+    press(BTN_CROSS);
+    CHECK(G.mode == M_WALK, "X with the car stopped should get you out (mode %d)", G.mode);
+    airport_point(ap, door.along - 14, door.across - 22, &x, &z);
+    G.walk_x = x; G.walk_z = z; G.walk_yaw = ap->hdg + 1.5708f - 0.45f; G.look_pitch = 0.05f;
+    run(0.3f);
+    snap("20i_main_base_ops");
+    airport_point(ap, door.along, door.across - 1.0, &x, &z);
+    G.walk_x = x; G.walk_z = z; G.walk_yaw = ap->hdg + 1.5708f;
+    run(0.3f);
+    CHECK(G.walk_target == WT_HQ, "at the ops building's door X should open it (target %d, '%s')", G.walk_target, G.walk_prompt);
+    if (CAMP.state == CS_NONE) {
+        press(BTN_CROSS);
+        CHECK(G.mode == M_BRIEF, "X at the ops building should open the briefing (mode %d)", G.mode);
+        run(0.2f);
+        snap("20k_ops_briefing");
+        press(BTN_CIRCLE);
+        press(BTN_CIRCLE);
+        CHECK(G.mode == M_WALK, "backing out of the briefing should leave you walking (mode %d)", G.mode);
+    }
+    /* walking into the building is blocked too */
+    in.ly = -1; run(2); in.ly = 0;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac < door.across + 1.5, "walking should stop at the ops building's porch (%.1f)", ac);
+    G.look_pitch = 0;
+    /* night: headlights */
+    double t0 = G.env.time;
+    G.env.time = env_day(&G.env) * 86400.0 + 22.0 * 3600.0;
+    G.walk_x = dx; G.walk_z = dz;
+    sy = sinf(G.car_yaw); cy = cosf(G.car_yaw);
+    G.walk_x = G.car_x - cy * 1.45 - sy * 0.3; G.walk_z = G.car_z + sy * 1.45 - cy * 0.3;
+    run(0.2f);
+    press(BTN_CROSS);
+    press(BTN_SQUARE);
+    airport_point(ap, door.along - 40, door.across - 60, &x, &z);
+    G.car_x = x; G.car_z = z; G.car_yaw = ap->hdg + 1.5708f + 0.5f;
+    run(1.5f);
+    snap("20j_car_night_lights");
+    press(BTN_SQUARE);
+    press(BTN_CROSS);
+    G.env.time = t0;
+    run(0.2f);
+}
+
 static void weapons_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -1673,6 +1768,7 @@ int main(int argc, char **argv)
     G.walk_yaw += 3.14159f; run(0.1f);
     snap("20b_walking_jet");
     listen("walking", 2);
+    car_test(&ap);
 
     G.back_mode = M_FLY; G.mode = M_PAUSE; G.cursor = 0; run(0.2f);
     snap("30_pause");

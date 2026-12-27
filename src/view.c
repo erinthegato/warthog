@@ -134,6 +134,45 @@ static void draw_walker(void)
     model_draw_pilot(&w, &p);
 }
 
+/* driving the base car: from behind it (the right stick swings round), or from the driver's seat */
+static void cam_drive(float dt)
+{
+    static float chase = 0;
+    static int was_driving;
+    float rot[9];
+    rot_from_hpb(rot, G.car_yaw, G.car_pitch, G.car_roll);
+    if (G.car_cam == 1) {
+        float ex = -0.42f, ey = 1.62f, ez = -0.3f;
+        double x = G.car_x + rot[0] * ex + rot[3] * ey + rot[6] * ez;
+        double y = G.car_y + rot[1] * ex + rot[4] * ey + rot[7] * ez;
+        double z = G.car_z + rot[2] * ex + rot[5] * ey + rot[8] * ez;
+        Xform xf;
+        rot_from_hpb(xf.rot, G.car_yaw + G.car_look, G.car_pitch + G.look_pitch, G.car_roll);
+        cam_from_xf(&xf, x, y, z, 1.1f, 0.05f);
+        was_driving = 1;
+        return;
+    }
+    /* the camera trails the way the car points, a little late, so turns show */
+    if (!was_driving) chase = G.car_yaw;
+    was_driving = 1;
+    float d = wrap(G.car_yaw - chase);
+    chase = wrap(chase + d * fminf(1, dt * 3));
+    float yaw = chase + G.car_look;
+    float dist = 7.5f, up = 2.6f + G.look_pitch * -3.0f;
+    /* come in closer rather than through a wall */
+    for (float d = 1.5f; d <= dist; d += 0.5f)
+        if (game_in_building(G.car_x - sinf(yaw) * (d + 0.5f), G.car_z - cosf(yaw) * (d + 0.5f))) {
+            up *= d / dist;
+            dist = d;
+            break;
+        }
+    double ex = G.car_x - sinf(yaw) * dist, ez = G.car_z - cosf(yaw) * dist, ey = G.car_y + up;
+    keep_above_ground(&ex, &ey, &ez);
+    float upv[3] = {0, 1, 0};
+    cam_look_at(ex, ey, ez, G.car_x, G.car_y + 1.2, G.car_z, upv, 1.05f);
+    G.view.znear = 0.2f;
+}
+
 /* boarding, seen from your own eyes the whole way: open the ladder, climb, step in, strap in */
 static void cam_board(const Aircraft *a)
 {
@@ -313,9 +352,9 @@ static void cinema_pick(void)
 static int picture_mode(void)
 {
     int m = G.mode;
-    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD) return m;
+    if (m == M_TITLE || m == M_FLY || m == M_WALK || m == M_CABIN || m == M_CRASH || m == M_BOARD || m == M_DRIVE) return m;
     int b = G.back_mode;
-    if (b == M_WALK || b == M_CABIN) return b;
+    if (b == M_WALK || b == M_CABIN || b == M_DRIVE) return b;
     return M_FLY;
 }
 
@@ -340,6 +379,11 @@ void view_update(const Input *in, float dt)
         float ex = sinf(G.walk_yaw) * nod * 0.18f, ez = cosf(G.walk_yaw) * nod * 0.18f;
         cam_yaw_pitch(G.walk_x + ex, G.walk_y + 1.62 - nod * 0.06f + G.walk_jump + bob, G.walk_z + ez,
                       G.walk_yaw, G.look_pitch, 1.1f, 0.05f);
+        g_fov = G.view.fov_y;
+        return;
+    }
+    if (m == M_DRIVE) {
+        cam_drive(dt);
         g_fov = G.view.fov_y;
         return;
     }
@@ -467,6 +511,11 @@ void view_draw(void)
     r3d_set_camera(c);
     scene_draw(&G.env, &so, G.time_real);
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
+    if (m != M_TITLE && G.car_placed && world_dist(c->x, c->z, G.car_x, G.car_z) < 2500) {
+        CarPose cp = {G.car_x, G.car_y, G.car_z, G.car_yaw, G.car_pitch, G.car_roll, G.car_steer,
+                      m == M_DRIVE && G.car_cam == 0, m == M_DRIVE && G.car_lights};
+        scene_draw_car(&cp);
+    }
 
     Xform xf;
     plane_xf(a, &xf);

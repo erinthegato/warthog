@@ -60,8 +60,12 @@ enum {
     M_BOARD,              /* getting into the A-10: the ladder, the climb, strapping in */
     M_LOADOUT,            /* choosing what hangs on the hardpoints */
     M_BRIEF,              /* the campaign briefing: pick a mission */
-    M_DEBRIEF             /* the campaign debrief after landing */
+    M_DEBRIEF,            /* the campaign debrief after landing */
+    M_DRIVE               /* driving the base car around the airfield */
 };
+
+/* what X would use while walking (G.walk_target) */
+enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ };
 
 /* the steps of boarding (G.board_phase) */
 enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };
@@ -104,6 +108,13 @@ typedef struct {
     float walk_yaw;
     float walk_phase;
     float walk_vy, walk_jump;
+    /* the base car: where it is, its speed (m/s, minus is reverse) and steering (radians) */
+    int car_placed;
+    double car_x, car_y, car_z;
+    float car_yaw, car_pitch, car_roll, car_speed, car_steer;
+    int car_cam;          /* 0 behind the car, 1 from the driver's seat */
+    int car_lights;
+    float car_look;       /* looking around while driving (right stick) */
     /* in the cabin: plane's own space */
     float cab_x, cab_z, cab_yaw;
     /* menus */
@@ -158,6 +169,7 @@ void toast(u32 col, const char *fmt, ...);
 int game_at_airport(Airport *ap);            /* parked and stopped at an airport */
 int game_can_walk(void);
 void game_start_walk(void);
+int game_in_building(double x, double z);    /* inside one of the airfield's buildings (cameras stay out) */
 void game_back_to_cockpit(void);
 void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
 float game_strap_t(void);                    /* 0..1 through strapping in */

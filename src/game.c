@@ -19,7 +19,6 @@ static const int TC_LEVELS[] = {1, 2, 4, 8, 16, 32, 64};
 #define TC_COUNT 7
 #define PI_F 3.14159265f
 
-enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK };
 
 /* ------------------------------------------------------------------ messages */
 
@@ -162,6 +161,7 @@ static void reset_view(void)
     G.spot_ok = 0;
     G.chase_hdg = G.ac.heading;
     G.cam_shown = G.cam;
+    G.car_placed = 0;     /* the car waits at its usual spot again */
     scene_reset();
 }
 
@@ -889,6 +889,61 @@ static void ladder_update(float dt)
     model_set_ladder(G.ladder);
 }
 
+/* ------------------------------------------------------------------ the base car */
+
+/* the car waits on the apron by the runway start, pointing down the flight line */
+static void car_place(void)
+{
+    Airport ap;
+    if (!airport_nearest(G.ac.x, G.ac.z, 1, &ap)) {
+        /* no airfield: leave it beside the jet */
+        G.car_yaw = G.ac.heading;
+        G.car_x = G.ac.x + cosf(G.ac.heading) * 14;
+        G.car_z = G.ac.z - sinf(G.ac.heading) * 14;
+    } else {
+        AirportSpot sp = airport_spot_car(&ap);
+        airport_point(&ap, sp.along, sp.across, &G.car_x, &G.car_z);
+        G.car_yaw = ap.hdg;
+    }
+    G.car_y = scene_ground(G.car_x, G.car_z);
+    G.car_speed = G.car_steer = G.car_pitch = G.car_roll = 0;
+    G.car_placed = 1;
+}
+
+/* the driver's door, on the car's left */
+static void car_door(double *x, double *z)
+{
+    float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
+    *x = G.car_x - cy * 1.45 - sy * 0.3;
+    *z = G.car_z + sy * 1.45 - cy * 0.3;
+}
+
+/* is (x, z) inside one of the airfield's buildings (grown by pad metres)? */
+static int in_building(double x, double z, float pad)
+{
+    Airport ap;
+    if (!airport_at(x, z, &ap)) return 0;
+    AirportBuilding b[16];
+    int n = airport_buildings(&ap, b, 16);
+    double al, ac;
+    airport_local(&ap, x, z, &al, &ac);
+    for (int i = 0; i < n; i++)
+        if (fabs(al - b[i].along) < b[i].len / 2 + pad && fabs(ac - b[i].across) < b[i].wide / 2 + pad) return 1;
+    return 0;
+}
+
+int game_in_building(double x, double z) { return in_building(x, z, 0.3f); }
+
+/* is (x, z) inside the parked car? */
+static int in_car(double x, double z, float pad)
+{
+    if (!G.car_placed) return 0;
+    double dx = x - G.car_x, dz = z - G.car_z;
+    float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
+    double along = dx * sy + dz * cy, across = dx * cy - dz * sy;
+    return fabs(across) < 0.95 + pad && fabs(along) < 2.2 + pad;
+}
+
 void game_start_walk(void)
 {
     Aircraft *a = &G.ac;
@@ -913,6 +968,7 @@ void game_start_walk(void)
         G.walk_jump = 0; G.walk_vy = 0;
         G.ladder = 1;
         set_ladder(0);
+        if (!G.car_placed || world_dist(G.car_x, G.car_z, a->x, a->z) > 3000) car_place();
         a->throttle = 0;
         a->park_brake = 1;
         a->canopy_open = 1;   /* climbing out: the canopy goes up */
@@ -967,7 +1023,28 @@ static void walk_targets(void)
         else
             snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb into the %s", s->name);
     }
-    (void)best;
+    if (G.car_placed) {
+        double dx, dz;
+        car_door(&dx, &dz);
+        double d = world_dist(G.walk_x, G.walk_z, dx, dz);
+        if (d < 2.6 && d < best) {
+            best = d;
+            G.walk_target = WT_CAR;
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Drive the car");
+        }
+    }
+    Airport hq;
+    if (airport_at(G.walk_x, G.walk_z, &hq) && airport_has_base(&hq)) {
+        AirportSpot door = airport_spot_hq_door(&hq);
+        double x, z;
+        airport_point(&hq, door.along, door.across, &x, &z);
+        double d = world_dist(G.walk_x, G.walk_z, x, z);
+        if (d < 4.5 && d < best) {
+            best = d;
+            G.walk_target = WT_HQ;
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Ops building - missions");
+        }
+    }
     return;
     Airport ap;
     if (!airport_at(G.walk_x, G.walk_z, &ap)) return;
@@ -987,6 +1064,132 @@ static void walk_targets(void)
     }
 }
 
+static void car_get_in(void)
+{
+    G.mode = M_DRIVE;
+    G.car_speed = 0;
+    G.car_look = 0;
+    G.look_pitch = 0;
+    audio_play(SND_CLICK, 0.5f, 0.7f);   /* the door */
+}
+
+static void car_get_out(void)
+{
+    /* out of the driver's door, or the other side if that is blocked */
+    float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
+    for (int side = -1; side <= 1; side += 2) {
+        double x = G.car_x + side * cy * 1.6, z = G.car_z - side * sy * 1.6;
+        if (world_is_water(x, z) || in_building(x, z, 0.3f) || inside_plane(x, z, 0.3f)) continue;
+        G.walk_x = x; G.walk_z = z;
+        break;
+    }
+    G.walk_y = scene_ground(G.walk_x, G.walk_z);
+    G.walk_yaw = G.car_yaw;
+    G.walk_jump = G.walk_vy = 0;
+    G.look_pitch = 0;
+    G.car_speed = 0;
+    G.mode = M_WALK;
+    audio_play(SND_CLICK, 0.5f, 0.7f);
+}
+
+/* the ops building: the briefing, when the war has missions for you */
+static void hq_open(void)
+{
+    if (CAMP.state != CS_NONE) { toast(RGB(255, 210, 120), "You're on a sortie already: go and fly it"); return; }
+    if (!G.ac.on_ground || G.ac.crashed || !campaign_at_base()) {
+        toast(RGB(255, 210, 120), "Bring an A-10 back to this base to take missions");
+        return;
+    }
+    G.back_mode = M_WALK;
+    G.mode = M_BRIEF;
+    G.cursor2 = 0;
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+}
+
+/* would the car fit here? its corners and middle must be on the airfield, clear of everything */
+static int car_fits(double x, double z, float yaw)
+{
+    Airport ap;
+    if (!airport_at(x, z, &ap)) return 0;
+    float sy = sinf(yaw), cy = cosf(yaw);
+    static const float P[5][2] = {{0, 0}, {-0.9f, 2.15f}, {0.9f, 2.15f}, {-0.9f, -2.15f}, {0.9f, -2.15f}};
+    for (int i = 0; i < 5; i++) {
+        double px = x + cy * P[i][0] + sy * P[i][1], pz = z - sy * P[i][0] + cy * P[i][1];
+        if (world_is_water(px, pz) || in_building(px, pz, 0.1f) || inside_plane(px, pz, 0.4f)) return 0;
+    }
+    return 1;
+}
+
+static void drive_update(const Input *in, float dt)
+{
+    if (in->pressed & BTN_START) { open_pause(); return; }
+    if (in->tapped) {
+        int b = ui_hud_touch(in->tx, in->ty);
+        if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
+        if (b == HB_WALK) {
+            if (fabsf(G.car_speed) < 3) { car_get_out(); return; }
+            toast(RGB(255, 210, 120), "Slow down to get out");
+        }
+    }
+    if (in->pressed & BTN_CROSS) {
+        if (fabsf(G.car_speed) < 3) { car_get_out(); return; }
+        toast(RGB(255, 210, 120), "Slow down to get out");
+    }
+    if (in->pressed & BTN_TRIANGLE) G.car_cam = !G.car_cam;
+    if (in->pressed & BTN_SQUARE) {
+        G.car_lights = !G.car_lights;
+        audio_play(SND_CLICK, 0.4f, 1.2f);
+    }
+    /* pedals and wheel */
+    float gas = -dead(in->ly, 0.15f);
+    if ((in->held & BTN_R) || (in->held & BTN_UP)) gas = 1;
+    if ((in->held & BTN_L) || (in->held & BTN_DOWN)) gas = -1;
+    float wheel = dead(in->lx, 0.12f);
+    if (in->held & BTN_LEFT) wheel = -1;
+    if (in->held & BTN_RIGHT) wheel = 1;
+    float v = G.car_speed;
+    const float vmax = 24, vrev = 6;
+    if (gas > 0) {
+        if (v < -0.3f) v += 9 * gas * dt;                         /* braking out of reverse */
+        else v += 4.2f * gas * (1 - v / vmax) * dt;
+    } else if (gas < 0) {
+        if (v > 0.3f) v += 9 * gas * dt;                          /* braking */
+        else v += 2.5f * gas * (1 + v / vrev) * dt;               /* reverse */
+    }
+    float roll = (0.25f + fabsf(v) * 0.012f) * dt;                /* tyres and air */
+    if (fabsf(v) <= roll && gas == 0) v = 0;
+    else if (gas == 0) v -= v > 0 ? roll : -roll;
+    /* the wheel turns less at speed, so the car stays easy to hold */
+    float lock = 0.55f / (1 + fabsf(v) / 12);
+    float want = wheel * lock;
+    G.car_steer += (want - G.car_steer) * fminf(1, dt * 6);
+    float yaw = wrap_angle(G.car_yaw + v / 2.7f * tanf(G.car_steer) * dt);
+    double nx = G.car_x + sinf(yaw) * v * dt, nz = G.car_z + cosf(yaw) * v * dt;
+    if (car_fits(nx, nz, yaw)) {
+        G.car_x = nx; G.car_z = nz; G.car_yaw = yaw;
+    } else if (fabsf(v) > 0.5f) {
+        if (fabsf(v) > 4) audio_play(SND_TOUCHDOWN, fminf(0.8f, fabsf(v) * 0.05f), 0.7f);   /* a bump */
+        v = -v * 0.2f;
+    } else v = 0;
+    G.car_speed = v;
+    /* sit on the ground: lean with it front to back and side to side */
+    float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
+    double hf = scene_ground(G.car_x + sy * 1.4, G.car_z + cy * 1.4), hb = scene_ground(G.car_x - sy * 1.4, G.car_z - cy * 1.4);
+    double hr = scene_ground(G.car_x + cy * 0.8, G.car_z - sy * 0.8), hl = scene_ground(G.car_x - cy * 0.8, G.car_z + sy * 0.8);
+    G.car_y += ((hf + hb) / 2 - G.car_y) * fminf(1, dt * 10);
+    G.car_pitch = atanf((float)(hf - hb) / 2.8f);   /* nose up going uphill */
+    G.car_roll = atanf((float)(hl - hr) / 1.6f);    /* right side down when the right is lower */
+    /* looking around: the right stick turns your head (chase camera: swings round the car) */
+    G.car_look = fmaxf(-2.6f, fminf(2.6f, G.car_look + dead(in->rx, 0.15f) * 2.2f * dt));
+    if (fabsf(in->rx) < 0.15f) G.car_look *= 1 - fminf(1, dt * 1.5f);
+    G.look_pitch = fmaxf(-0.9f, fminf(0.6f, G.look_pitch - dead(in->ry, 0.15f) * 1.5f * dt));
+    /* you ride along in the driver's seat */
+    G.walk_x = G.car_x - cy * 0.42; G.walk_z = G.car_z + sy * 0.42;
+    G.walk_y = G.car_y;
+    G.walk_yaw = G.car_yaw;
+    env_update(&G.env, dt * day_rate(), dt, G.walk_x, G.walk_z);
+}
+
 static void walk_update(const Input *in, float dt)
 {
     if (in->pressed & BTN_START) { open_pause(); return; }
@@ -995,6 +1198,8 @@ static void walk_update(const Input *in, float dt)
         if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (G.walk_target == WT_PLANE) game_start_board();
+            else if (G.walk_target == WT_CAR) car_get_in();
+            else if (G.walk_target == WT_HQ) hq_open();
             else toast(RGB(255, 210, 120), "Walk back to your plane to get in");
             return;
         }
@@ -1016,7 +1221,10 @@ static void walk_update(const Input *in, float dt)
     for (int i = 0; i < 3; i++) {
         double nx = G.walk_x + tries[i][0], nz = G.walk_z + tries[i][1];
         if (world_is_water(nx, nz) || inside_plane(nx, nz, 0.3f)) continue;
-        if (world_dist(nx, nz, G.ac.x, G.ac.z) > lim) continue;
+        if (in_building(nx, nz, 0.3f) || in_car(nx, nz, 0.25f)) continue;
+        /* on the airfield and at the main base you can go anywhere; elsewhere stay near the jet */
+        Airport near;
+        if (world_dist(nx, nz, G.ac.x, G.ac.z) > lim && !airport_at(nx, nz, &near)) continue;
         G.walk_x = nx; G.walk_z = nz;
         break;
     }
@@ -1033,6 +1241,8 @@ static void walk_update(const Input *in, float dt)
     if (in->pressed & BTN_CROSS) {
         switch (G.walk_target) {
         case WT_PLANE: game_start_board(); break;
+        case WT_CAR: car_get_in(); break;
+        case WT_HQ: hq_open(); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
         case WT_TERMINAL:
             if (airport_at(G.walk_x, G.walk_z, &ap)) game_make_board(&ap);
@@ -1392,8 +1602,8 @@ static void sounds_update(float dt)
     int title = ui_in_title_menus();
     audio_music(title);
     int m = G.mode;
-    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH || m == M_BOARD;
-    int on_foot = m == M_WALK || (m == M_BOARD && G.board_phase < B_STRAP);
+    int world = m == M_FLY || m == M_CABIN || m == M_WALK || m == M_CRASH || m == M_BOARD || m == M_DRIVE;
+    int on_foot = m == M_WALK || m == M_DRIVE || (m == M_BOARD && G.board_phase < B_STRAP);
     float muffle = world ? 1.0f : 0.25f;          /* menus over the game keep things quiet */
 
     if (!title) {
@@ -1432,6 +1642,14 @@ static void sounds_update(float dt)
             pitch[SND_WIND] = 0.8f;
             want[SND_RAIN] = rain * 0.7f;
             if (at_airport) want[SND_AIRFIELD] = 0.45f;
+            if (m == M_DRIVE) {
+                /* the pickup's diesel revs with speed; the wind and the airfield are softer inside */
+                float rev = fminf(1.0f, fabsf(G.car_speed) / 24.0f);
+                want[SND_CAR] = 0.45f + 0.35f * rev;
+                pitch[SND_CAR] = 1.0f + 1.5f * rev + 0.2f * fabsf(G.car_steer);
+                want[SND_WIND] *= 0.6f + rev;
+                want[SND_AIRFIELD] *= 0.6f;
+            }
         } else if (m == M_CABIN) {
             want[eng] = ev * 0.5f;
             want[SND_WIND] = w * 0.15f;
@@ -1451,7 +1669,7 @@ static void sounds_update(float dt)
         if (m == M_CRASH) { want[SND_WIND] = 0; want[SND_STALL] = 0; }
         /* the APU: a small turbine whine that rises as it spins up */
         if (a->apu_rpm > 0.02f && !a->crashed) {
-            float d = m == M_WALK ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
+            float d = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
             want[SND_APU] = a->apu_rpm * 0.35f * d;
             pitch[SND_APU] = 0.45f + 0.55f * a->apu_rpm;
         }
@@ -1473,7 +1691,7 @@ static void sounds_update(float dt)
             }
             if (prev_ap && !a->ap_on) audio_play(SND_AP_OFF, 0.6f, 1.0f);
             /* engine starter and shutdown, heard less from outside */
-            float ed = m == M_WALK ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
+            float ed = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
             int eng_out = 0;
             for (int e = 0; e < 2; e++) {
                 if (a->eng_state[e] == SYS_STARTING && prev_eng[e] == SYS_OFF) audio_play(SND_ENG_START, 0.55f * ed, 1.0f);
@@ -1610,6 +1828,9 @@ void game_frame(const Input *in, float dt)
     case M_WALK:
         walk_update(in, dt);
         break;
+    case M_DRIVE:
+        drive_update(in, dt);
+        break;
     case M_BOARD:
         board_update(in, dt);
         break;
@@ -1620,7 +1841,7 @@ void game_frame(const Input *in, float dt)
     }
     {
         int m = G.mode;
-        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH) {
+        if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE) {
             weapons_update(dt * game_tc());
             campaign_update(dt * game_tc());
         }

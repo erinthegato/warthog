@@ -1287,7 +1287,7 @@ static void update_threats(float dt)
         TH.beep_t -= dt;
         if (TH.beep_t <= 0) { TH.beep_t = 0.7f; audio_play(SND_CAUTION, 0.6f, 1.3f); }
     } else TH.beep_t = 0;
-    int jet_ok = !a->crashed && !a->on_ground && G.mode != M_WALK;
+    int jet_ok = !a->crashed && !a->on_ground && G.mode != M_WALK && G.mode != M_DRIVE;
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
         if (!t->alive || t->side || t->group != 1) continue;
@@ -1586,7 +1586,7 @@ void weapons_update(float dt)
     if (dt > 0.1f) dt = 0.1f;
     tgp_update(dt);
     if (!a10()) { W.armed = 0; W.firing = 0; }
-    if (W.armed && (G.ac.crashed || G.mode == M_WALK)) { W.armed = 0; W.firing = 0; }
+    if (W.armed && (G.ac.crashed || G.mode == M_WALK || G.mode == M_DRIVE)) { W.armed = 0; W.firing = 0; }
     update_gun(dt);
     update_slugs(dt);
     update_proj(dt);
