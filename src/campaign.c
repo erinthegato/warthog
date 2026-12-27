@@ -16,7 +16,7 @@ Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 1
+#define CAMP_VERSION 2   /* 2: the front in sectors, the pilot record, the wingman setting (1 still loads) */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -77,6 +77,44 @@ static void front_point(double along, double across, double *x, double *z)
     *z = bz + c * along * 1000 - s * across * 1000;
 }
 
+/* the front's distance from base at 'across' km sideways (between the sectors' middles) */
+float campaign_front_at(float across)
+{
+    float f = (across + (CAMP_SECTORS - 1) * CAMP_SECTOR_KM * 0.5f) / CAMP_SECTOR_KM;
+    if (f <= 0) return C.sector[0];
+    if (f >= CAMP_SECTORS - 1) return C.sector[CAMP_SECTORS - 1];
+    int i = (int)f;
+    float u = f - i;
+    return C.sector[i] * (1 - u) + C.sector[i + 1] * u;
+}
+static float front_at_after(float across)
+{
+    float keep[CAMP_SECTORS];
+    memcpy(keep, C.sector, sizeof keep);
+    memcpy(C.sector, C.front_after, sizeof keep);
+    float r = campaign_front_at(across);
+    memcpy(C.sector, keep, sizeof keep);
+    return r;
+}
+static float sector_across(int k) { return (k - (CAMP_SECTORS - 1) * 0.5f) * CAMP_SECTOR_KM; }
+
+/* how far sideways (km) a point is from the line from the base toward the enemy */
+static float across_of(double x, double z)
+{
+    Airport ap;
+    double bx = 0, bz = 0;
+    if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
+    float s = sinf(C.axis), c = cosf(C.axis);
+    return (float)((c * (x - bx) - s * (z - bz)) / 1000.0);
+}
+
+static void front_mean(void)
+{
+    float t = 0;
+    for (int k = 0; k < CAMP_SECTORS; k++) t += C.sector[k];
+    C.front_km = t / CAMP_SECTORS;
+}
+
 /* the way toward the enemy: the direction with the most dry land between 15 and 90 km out */
 static float pick_axis(void)
 {
@@ -103,15 +141,17 @@ static void make_offer(Mission *m, int type)
 {
     memset(m, 0, sizeof *m);
     m->type = type;
-    double along, across = rnd2() * 14;
+    double along, across = rnd2() * 24;
+    if (type == MIS_STRIKE) across *= 1.3;
+    float fr = campaign_front_at((float)across);
     switch (type) {
-    case MIS_CAS:    along = C.front_km - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
-    case MIS_STRIKE: along = C.front_km + 28 + rnd() * 18; across *= 1.4; m->loadout = LO_DEEP; m->threat = 2; m->need = 3; break;
-    case MIS_SAMHUNT: along = C.front_km + 14 + rnd() * 14; m->loadout = LO_TANK; m->threat = 2; m->need = 3; break;
-    case MIS_ESCORT: along = C.front_km + 4; across *= 0.7; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 0; break;
-    case MIS_CSAR:   along = C.front_km + 9 + rnd() * 7; m->loadout = LO_STANDARD; m->threat = 1; m->need = 0; break;
-    case MIS_SPOTTER: along = C.front_km + 5 + rnd() * 6; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
-    default:         along = C.front_km + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
+    case MIS_CAS:    along = fr - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
+    case MIS_STRIKE: along = fr + 28 + rnd() * 18; m->loadout = LO_DEEP; m->threat = 2; m->need = 3; break;
+    case MIS_SAMHUNT: along = fr + 14 + rnd() * 14; m->loadout = LO_TANK; m->threat = 2; m->need = 3; break;
+    case MIS_ESCORT: along = fr + 4; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 0; break;
+    case MIS_CSAR:   along = fr + 9 + rnd() * 7; m->loadout = LO_STANDARD; m->threat = 1; m->need = 0; break;
+    case MIS_SPOTTER: along = fr + 5 + rnd() * 6; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
+    default:         along = fr + 8 + rnd() * 12; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6; break;
     }
     front_point(along, across, &m->x, &m->z);
     weapons_find_site(&m->x, &m->z, 3000);
@@ -391,6 +431,10 @@ static void clear_sortie(void)
     C.blasts0 = weapons_blasts(); C.mark_t = 99;
     weapons_clear_helos();
     weapons_clear_strike();
+    weapons_wing_clear();
+    C.wing_called = C.wing_kills = C.wing_lost = C.crashed = 0;
+    C.sortie_secs = 0;
+    C.rank_up = -1; C.medal_new = 0;
     weapons_clear_group(1);
     weapons_clear_smoke();
     weapons_set_area(0, 0, 0, NULL);
@@ -404,7 +448,8 @@ void campaign_new(void)
     g_rng = hash32((uint32_t)G.seed + 4242u);
     C.day = 1;
     C.axis = pick_axis();
-    C.front_km = 30;
+    for (int k = 0; k < CAMP_SECTORS; k++) C.sector[k] = 30 + rnd2() * 3;
+    front_mean();
     make_offers();
     clear_sortie();
 }
@@ -425,6 +470,9 @@ void campaign_save(void)
     fwrite(&C.score, sizeof C.score, 1, f);
     fwrite(&C.base_cell, sizeof C.base_cell, 1, f);
     fwrite(C.offer, sizeof C.offer, 1, f);
+    fwrite(C.sector, sizeof C.sector, 1, f);
+    fwrite(&C.rec, sizeof C.rec, 1, f);
+    fwrite(&C.wing_off, sizeof C.wing_off, 1, f);
     fclose(f);
 }
 
@@ -436,14 +484,24 @@ void campaign_load(void)
     unsigned head[2] = {0, 0};
     int ok = 0;
     if (f) {
-        ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && head[1] == CAMP_VERSION &&
+        ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] == 1 || head[1] == CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
              fread(&C.front_km, sizeof C.front_km, 1, f) == 1 && fread(&C.sorties, sizeof(int), 3, f) == 3 &&
              fread(&C.score, sizeof C.score, 1, f) == 1 && fread(&C.base_cell, sizeof C.base_cell, 1, f) == 1 &&
              fread(C.offer, sizeof C.offer, 1, f) == 1;
+        if (ok && head[1] >= 2)
+            ok = fread(C.sector, sizeof C.sector, 1, f) == 1 && fread(&C.rec, sizeof C.rec, 1, f) == 1 &&
+                 fread(&C.wing_off, sizeof C.wing_off, 1, f) == 1;
+        else if (ok) {   /* an older war: a straight front, a new pilot record */
+            for (int k = 0; k < CAMP_SECTORS; k++) C.sector[k] = C.front_km;
+            memset(&C.rec, 0, sizeof C.rec);
+            C.rec.landings = C.sorties;
+            C.wing_off = 0;
+        }
         fclose(f);
     }
     if (!ok) { campaign_new(); return; }
+    front_mean();
     clear_sortie();
 }
 
@@ -465,6 +523,7 @@ void campaign_start(void)
     clear_sortie();
     C.state = CS_ACTIVE;
     C.rounds0 = weapons_gun_rounds();
+    weapons_kills_reset();
     for (int w = 0; w < WPN_COUNT && w < 8; w++) C.count0[w] = weapons_count(w);
     g_rng = hash32((uint32_t)G.seed + (uint32_t)C.sorties * 131u + 99u);
     spawn(&C.m);
@@ -823,7 +882,20 @@ void campaign_update(float dt)
     if (C.state == CS_NONE) return;
     Aircraft *a = &G.ac;
     if (!a->on_ground) C.airborne = 1;
+    if (!a->on_ground && !a->crashed) C.sortie_secs += dt;
+    /* your wingman takes off behind you and joins up once you are clear of the ground */
+    if (!C.wing_called && !C.wing_off && C.state == CS_ACTIVE && C.airborne && !a->crashed && a->agl > 150 && G.ac.type == PLANE_A10) {
+        Airport ap;
+        double hx = a->x, hz = a->z;
+        if (base_airport(&ap)) { hx = ap.x; hz = ap.z; }
+        weapons_wing_spawn(hx, hz);
+        C.wing_called = 1;
+        radio("Warthog 2", "Warthog 2 is up, joining on your right wing. Tap WING to send me after targets.");
+    }
+    const char *wm = weapons_wing_msg();
+    if (wm) radio("Warthog 2", "%s", wm);
     if (a->crashed && C.state != CS_FAILED) {
+        C.crashed = 1;
         C.state = CS_FAILED;
         snprintf(C.why, sizeof C.why, "%s", a->crash_reason[0] ? a->crash_reason : "The jet was lost");
         weapons_set_area(0, 0, 0, NULL);
@@ -955,12 +1027,30 @@ void campaign_debrief_begin(void)
     C.killed = C.enemies - weapons_alive(1, 0);
     int done = C.state == CS_DONE;
     C.result = C.state == CS_FAILED || C.state == CS_LOST ? 0 : done ? (C.helos_lost ? 1 : 2) : C.killed > 0 ? 1 : 0;
+    C.wing_kills = weapons_wing_kills();
+    C.wing_lost = weapons_wing_state() == WG_DOWN;
     float ch = C.result == 2 ? 4.0f : C.result == 1 ? 1.0f : -3.0f;
     ch -= C.fr_lost * 1.5f;
-    if (C.front_km + ch < 12) ch = 12 - C.front_km;
-    if (C.front_km + ch > 80) ch = 80 - C.front_km;
-    C.front_change = ch;
-    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200;
+    if (C.wing_lost) ch -= 1.0f;
+    /* the front moves most where the mission was, less further along it */
+    float mac = across_of(C.m.x, C.m.z);
+    for (int k = 0; k < CAMP_SECTORS; k++) {
+        float d = (sector_across(k) - mac) / 13.0f;
+        float v = C.sector[k] + ch * expf(-d * d);
+        C.front_after[k] = v;
+    }
+    /* and the ground war goes on by itself somewhere else */
+    C.war_sector = (int)(rnd() * CAMP_SECTORS) % CAMP_SECTORS;
+    C.war_change = rnd2() * 2.0f;
+    C.front_after[C.war_sector] += C.war_change;
+    for (int k = 0; k < CAMP_SECTORS; k++) {
+        if (C.front_after[k] < 12) C.front_after[k] = 12;
+        if (C.front_after[k] > 80) C.front_after[k] = 80;
+    }
+    C.front_change = front_at_after(mac) - campaign_front_at(mac);
+    for (int k = 0; k < 8 && k < TGT_COUNT; k++) C.my_kills[k] = weapons_kills_of(k);
+    C.gained = C.killed * 100 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200
+             - C.wing_lost * 300;
     C.rounds_used = C.rounds0 - weapons_gun_rounds();
     if (C.rounds_used < 0) C.rounds_used = 0;
     C.stores_used = 0;
@@ -974,12 +1064,38 @@ void campaign_debrief_begin(void)
         C.launches = weapons_launches();
     }
     weapons_set_area(0, 0, 0, NULL);
+    /* medals and promotions */
+    int r0 = campaign_rank(C.score), r1 = campaign_rank(C.score + C.gained);
+    C.rank_up = r1 > r0 ? r1 : -1;
+    const Pilot *p = &C.rec;
+    int tanks = p->kills[TGT_TANK] + C.my_kills[TGT_TANK];
+    unsigned m = 0;
+    if (C.sorties + 1 >= 5) m |= 1u << 0;
+    if (C.result == 2 && C.m.threat == 2) m |= 1u << 1;
+    if (!C.crashed && C.damage >= 40) m |= 1u << 2;
+    if (C.rescued) m |= 1u << 3;
+    if (tanks >= 20) m |= 1u << 4;
+    if (C.wins + (C.result == 2) >= 10) m |= 1u << 5;
+    C.medal_new = m & ~p->medals;
 }
 
 /* the debrief has been read: move the front, make new missions and save */
 void campaign_finish(void)
 {
-    C.front_km += C.front_change;
+    memcpy(C.sector, C.front_after, sizeof C.sector);
+    front_mean();
+    Pilot *p = &C.rec;
+    p->flight_secs += C.sortie_secs;
+    for (int k = 0; k < 8; k++) p->kills[k] += C.my_kills[k];
+    p->wing_kills += C.wing_kills;
+    p->wing_lost += C.wing_lost;
+    p->rescues += C.rescued;
+    p->fr_hits += C.fr_lost;
+    p->helos_home += C.helos_total - C.helos_lost;
+    if (C.crashed) p->crashes++; else p->landings++;
+    p->rounds += C.rounds_used;
+    p->stores += C.stores_used;
+    p->medals |= C.medal_new;
     C.score += C.gained;
     C.sorties++;
     if (C.result == 2) C.wins++;
@@ -1080,7 +1196,7 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
     double x0, z0;
     float pxa = 0, pya = 0, px0 = 0, py0 = 0;
     for (int i = -12; i <= 12; i++) {
-        front_point(C.front_km, i * 10.0, &x0, &z0);
+        front_point(campaign_front_at(i * 5.0f), i * 5.0, &x0, &z0);
         float px, py;
         to_screen(x0, z0, &px, &py);
         if (i > -12 && (i & 1)) gfx_line(pxa, pya, px, py, 3, RGBA(255, 80, 70, 210));
@@ -1089,10 +1205,10 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
     }
     if (hypotf(pxa - px0, pya - py0) > 220) {   /* names only when zoomed in enough to read them */
     float lx, ly;
-    front_point(C.front_km + 6, 0, &x0, &z0);
+    front_point(campaign_front_at(0) + 6, 0, &x0, &z0);
     to_screen(x0, z0, &lx, &ly);
     gfx_text_c(lx, ly, 13, RGBA(255, 120, 110, 230), "KESSAR PACT");
-    front_point(C.front_km - 6, 0, &x0, &z0);
+    front_point(campaign_front_at(0) - 6, 0, &x0, &z0);
     to_screen(x0, z0, &lx, &ly);
     gfx_text_c(lx, ly, 13, RGBA(140, 200, 255, 230), "ALLIED LINES");
     }
@@ -1113,6 +1229,14 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
         gfx_circle(px, py, 5, RGB(120, 200, 255));
         gfx_text_c(px, py + 8, 12, RGB(120, 200, 255), weapons_strike_name());
     }
+    /* your wingman */
+    double wp[4];
+    if (weapons_wing_where(wp) && weapons_wing_state() != WG_DOWN) {
+        float px, py;
+        to_screen(wp[0], wp[2], &px, &py);
+        gfx_circle(px, py, 4, RGB(120, 200, 255));
+        gfx_text_c(px, py + 7, 11, RGB(120, 200, 255), "Warthog 2");
+    }
     /* the target of this sortie */
     if (C.state == CS_ACTIVE) {
         float px, py;
@@ -1120,4 +1244,97 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
         gfx_ring(px, py, 10, 3, RGB(255, 210, 120));
         gfx_text_c(px, py - 28, 13, RGB(255, 210, 120), C.m.grid);
     }
+}
+
+/* ------------------------------------------------------------------ the war map, ranks and medals */
+
+/* a small map of the front: the base at the bottom, the enemy at the top, the offers numbered.
+ * after: also draw where the front will be after this debrief (the old line goes grey) */
+void campaign_war_map(float x, float y, float w, float h, int after, int sel)
+{
+    gfx_rect(x, y, w, h, RGBA(10, 20, 14, 200));
+    gfx_frame(x, y, w, h, 1, RGBA(140, 200, 160, 120));
+    float span = (CAMP_SECTORS - 1) * CAMP_SECTOR_KM + 10;   /* km across the map */
+    float kx = (w - 16) / span, top = 75;                     /* km from base at the top edge */
+    float ky = (h - 26) / top;
+    float bx = x + w / 2, by = y + h - 12;
+    #define WX(across) (bx + (across) * kx)
+    #define WY(along) (by - (along) * ky)
+    /* enemy side tinted red above the front */
+    for (int i = 0; i < 40; i++) {
+        float a0 = -span / 2 + span * i / 40, a1 = -span / 2 + span * (i + 1) / 40;
+        float f = campaign_front_at((a0 + a1) / 2);
+        float yt = y + 2, yb = WY(f);
+        float xa = floorf(WX(a0)), xb = floorf(WX(a1));
+        if (yb > yt) gfx_rect(xa, yt, xb - xa, yb - yt, RGBA(120, 30, 24, 70));
+    }
+    for (int pass = 0; pass < 1 + (after != 0); pass++) {
+        int newer = pass == 1;
+        u32 col = after && !newer ? RGBA(170, 170, 170, 150) : RGB(255, 90, 80);
+        float px = 0, py = 0;
+        for (int i = 0; i <= 32; i++) {
+            float ac = -span / 2 + span * i / 32;
+            float f = newer ? front_at_after(ac) : campaign_front_at(ac);
+            float qx = WX(ac), qy = WY(f);
+            if (i) gfx_line(px, py, qx, qy, newer || !after ? 2.5f : 1.5f, col);
+            px = qx; py = qy;
+        }
+    }
+    /* the base and the missions on offer (or this sortie's target) */
+    gfx_rect(bx - 4, by - 4, 8, 8, RGB(140, 200, 255));
+    gfx_text_c(bx, by - 18, 11, RGB(140, 200, 255), "BASE");
+    Airport ap;
+    double bxx = 0, bzz = 0;
+    if (base_airport(&ap)) { bxx = ap.x; bzz = ap.z; }
+    float sn = sinf(C.axis), cs = cosf(C.axis);
+    int n = after ? 1 : CAMP_OFFERS;
+    for (int i = 0; i < n; i++) {
+        const Mission *m = after ? &C.m : &C.offer[i];
+        double dx = m->x - bxx, dz = m->z - bzz;
+        float along = (float)((sn * dx + cs * dz) / 1000.0), ac = (float)((cs * dx - sn * dz) / 1000.0);
+        if (along > top) along = top;
+        float mx = WX(ac), my = WY(along);
+        if (mx < x + 6) mx = x + 6;
+        if (mx > x + w - 6) mx = x + w - 6;
+        int on = after || i == sel;
+        gfx_ring(mx, my, on ? 7 : 5, 2, on ? RGB(255, 210, 120) : RGBA(255, 220, 160, 150));
+        if (!after) {
+            char t[4];
+            snprintf(t, sizeof t, "%d", i + 1);
+            gfx_text_c(mx + 11, my - 7, 12, on ? RGB(255, 210, 120) : RGBA(255, 220, 160, 170), t);
+        }
+    }
+    gfx_text(x + 6, y + 4, 11, RGBA(255, 130, 120, 200), "KESSAR PACT");
+    #undef WX
+    #undef WY
+}
+
+static const char *RANK_NAME[CAMP_RANKS] = {"Second Lieutenant", "First Lieutenant", "Captain", "Major", "Lieutenant Colonel", "Colonel"};
+static const char *RANK_SHORT[CAMP_RANKS] = {"2nd Lt.", "1st Lt.", "Capt.", "Maj.", "Lt. Col.", "Col."};
+static const int RANK_SCORE[CAMP_RANKS] = {0, 1500, 4000, 8000, 14000, 22000};
+
+int campaign_rank(int score)
+{
+    int r = 0;
+    while (r + 1 < CAMP_RANKS && score >= RANK_SCORE[r + 1]) r++;
+    return r;
+}
+const char *campaign_rank_name(int r) { return RANK_NAME[r < 0 ? 0 : r >= CAMP_RANKS ? CAMP_RANKS - 1 : r]; }
+const char *campaign_rank_short(int r) { return RANK_SHORT[r < 0 ? 0 : r >= CAMP_RANKS ? CAMP_RANKS - 1 : r]; }
+int campaign_rank_score(int r) { return RANK_SCORE[r < 0 ? 0 : r >= CAMP_RANKS ? CAMP_RANKS - 1 : r]; }
+
+static const struct { const char *name, *why; u32 col; } MEDAL[CAMP_MEDALS] = {
+    {"Air Medal", "Fly 5 sorties", 0},
+    {"Flying Cross", "Win a heavy mission", 0},
+    {"Purple Heart", "Get home 40% damaged", 0},
+    {"Silver Star", "Rescue a downed pilot", 0},
+    {"Tank Killer", "Destroy 20 tanks", 0},
+    {"Gold Wings", "Finish 10 missions", 0},
+};
+const char *campaign_medal_name(int i) { return i >= 0 && i < CAMP_MEDALS ? MEDAL[i].name : ""; }
+const char *campaign_medal_why(int i) { return i >= 0 && i < CAMP_MEDALS ? MEDAL[i].why : ""; }
+u32 campaign_medal_colour(int i)
+{
+    static const u32 c[CAMP_MEDALS] = {RGB(230, 150, 40), RGB(70, 110, 200), RGB(150, 60, 170), RGB(200, 200, 210), RGB(90, 140, 70), RGB(235, 200, 70)};
+    return i >= 0 && i < CAMP_MEDALS ? c[i] : RGB(128, 128, 128);
 }

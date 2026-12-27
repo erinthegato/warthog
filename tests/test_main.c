@@ -849,6 +849,18 @@ static void campaign_test(const Airport *ap)
         if (CAMP.step == 2 && !shot) { run(0.5f); snap("83_jtac_radio"); shot = 1; }
     }
     CHECK(CAMP.step >= 4, "the JTAC should mark the target and clear us hot (step %d)", CAMP.step);
+    /* the wingman joined up after take-off and holds formation on the right */
+    CHECK(weapons_wing_up() && weapons_wing_state() == WG_FORM, "Warthog 2 should be flying with us (state %d)", weapons_wing_state());
+    {
+        double wp[4];
+        weapons_wing_where(wp);
+        double d = sqrt((wp[0] - a->x) * (wp[0] - a->x) + (wp[1] - a->y) * (wp[1] - a->y) + (wp[2] - a->z) * (wp[2] - a->z));
+        printf("  wingman %.0f m away\n", d);
+        CHECK(d < 160, "Warthog 2 should have closed up into formation (%.0f m)", d);
+        G.look_yaw = 1.8f; G.look_pitch = 0.05f;   /* a look out to the right, a little back */
+        snap("83b_wingman_formation");
+        G.look_yaw = 0; G.look_pitch = 0;
+    }
     {
         const Target *t;
         int n = weapons_targets(&t), marked = 0;
@@ -877,6 +889,44 @@ static void campaign_test(const Airport *ap)
         G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     }
 
+    /* send the wingman in: it makes gun runs on the marked enemies */
+    {
+        int fr0 = CAMP.fr_lost;
+        weapons_wing_order(1);
+        run(0.1f);
+        CHECK(weapons_wing_state() == WG_ATTACK, "the WING order should send Warthog 2 in (state %d)", weapons_wing_state());
+        CHECK(strstr(CAMP.radio[0].text, "going after"), "Warthog 2 should say what it is going after (%s)", CAMP.radio[0].text);
+        int shot = 0;
+        for (int i = 0; i < 60 * 90 && weapons_wing_kills() < 1 && !a->crashed; i++) {
+            steer(0.0f, 0.15f);   /* orbit overhead */
+            if (a->y - world_height(a->x, a->z) < 700) steer(0.1f, 0.15f);
+            frame();
+            if (!shot && weapons_wing_rounds() < 1150) {
+                /* a look at it on its gun run, from just behind it */
+                double wp[4], sx = a->x, sy = a->y, sz = a->z;
+                float sr[9], sv[3];
+                memcpy(sr, a->rot, sizeof sr); memcpy(sv, a->vel, sizeof sv);
+                weapons_wing_where(wp);
+                a->x = wp[0] - sinf((float)wp[3]) * 110 - cosf((float)wp[3]) * 25; a->z = wp[2] - cosf((float)wp[3]) * 110 + sinf((float)wp[3]) * 25; a->y = wp[1] + 25;
+                rot_from_hpb(a->rot, (float)wp[3], -0.3f, 0);
+                G.chase_hdg = (float)wp[3];
+                G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+                snap("85c_wingman_gun_run");
+                G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+                a->x = sx; a->y = sy; a->z = sz;
+                memcpy(a->rot, sr, sizeof sr); memcpy(a->vel, sv, sizeof sv);
+                shot = 1;
+            }
+        }
+        printf("  wingman: %d killed, %d rounds left, hp %.0f\n", weapons_wing_kills(), weapons_wing_rounds(), weapons_wing_hp());
+        CHECK(weapons_wing_rounds() < 1150, "Warthog 2 should have fired its gun");
+        CHECK(weapons_wing_kills() >= 1, "Warthog 2 should destroy something with its gun runs (%d)", weapons_wing_kills());
+        CHECK(CAMP.fr_lost == fr0, "Warthog 2 should not hit friendlies (%d)", CAMP.fr_lost - fr0);
+        weapons_wing_order(0);
+        run(0.1f);
+        CHECK(weapons_wing_state() == WG_FORM, "REJOIN should bring Warthog 2 back (state %d)", weapons_wing_state());
+    }
+
     /* a friendly gets hit: the JTAC calls cease fire */
     {
         const Target *t;
@@ -900,13 +950,36 @@ static void campaign_test(const Airport *ap)
     run(0.3f);
     CHECK(G.mode == M_DEBRIEF, "parking at base after the sortie should open the debrief (mode %d)", G.mode);
     CHECK(CAMP.result == 2 && CAMP.killed == 6, "the debrief should show a finished mission (result %d, %d killed)", CAMP.result, CAMP.killed);
+    CHECK(CAMP.wing_kills >= 1 && !CAMP.wing_lost, "the debrief should count the wingman's kills (%d, lost %d)", CAMP.wing_kills, CAMP.wing_lost);
+    CHECK(CAMP.rank_up < 0 || CAMP.rank_up == 1, "the first sortie can only promote to first lieutenant (%d)", CAMP.rank_up);
     snap("88_debrief");
     press(BTN_CROSS); run(0.2f);
     CHECK(G.mode == M_FLY && CAMP.state == CS_NONE && CAMP.sorties == 1 && CAMP.day == 2, "after the debrief: day 2, one sortie (mode %d day %d)", G.mode, CAMP.day);
     CHECK(CAMP.front_km > front0, "a good sortie should push the front back (%.1f -> %.1f)", front0, CAMP.front_km);
     float front1 = CAMP.front_km;
+    {
+        float lo = 1e9f, hi = -1e9f;
+        for (int k = 0; k < CAMP_SECTORS; k++) { lo = fminf(lo, CAMP.sector[k]); hi = fmaxf(hi, CAMP.sector[k]); }
+        printf("  front %.1f to %.1f km\n", lo, hi);
+        CHECK(hi - lo > 0.5f, "the front should bend where the fighting was (%.1f to %.1f km)", lo, hi);
+    }
+    int my = 0;
+    for (int k = 0; k < 8; k++) my += CAMP.rec.kills[k];
+    CHECK(CAMP.rec.landings == 1 && my >= 1 && CAMP.rec.flight_secs > 20, "the pilot record should count the sortie (%d landings, %d kills, %.0f s)", CAMP.rec.landings, my, CAMP.rec.flight_secs);
     campaign_load();
     CHECK(CAMP.day == 2 && fabsf(CAMP.front_km - front1) < 0.01f, "the war should be saved and load again (day %d)", CAMP.day);
+    CHECK(CAMP.rec.landings == 1, "the pilot record should be saved too (%d)", CAMP.rec.landings);
+    /* the briefing's war map shows the bent front; triangle opens the pilot record, square the wingman */
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0; run(0.2f);
+    snap("88b_briefing_war_map");
+    press(BTN_TRIANGLE); run(0.2f);
+    snap("88c_pilot_record");
+    press(BTN_TRIANGLE); run(0.1f);
+    press(BTN_SQUARE); run(0.1f);
+    CHECK(CAMP.wing_off == 1, "square in the briefing should leave the wingman at home");
+    press(BTN_SQUARE); run(0.1f);
+    CHECK(CAMP.wing_off == 0, "square again should bring the wingman back");
+    G.mode = M_FLY;
 
     /* the other two kinds put down what they should */
     for (int k = 0; k < CAMP_OFFERS; k++) {

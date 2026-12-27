@@ -745,6 +745,10 @@ static int hud_button(int b)
         toast(G.nvg ? RGB(150, 255, 150) : RGB(200, 230, 255), G.nvg ? "Night vision on" : "Night vision off");
         return 1;
     case HB_ARM: weapons_set_armed(!weapons_armed()); return 1;
+    case HB_WING:
+        weapons_wing_order(weapons_wing_state() != WG_ATTACK);
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.2f);
+        return 1;
     }
     return 0;
 }

@@ -4,6 +4,7 @@
  * Everything here is kept cheap to draw: bullets are flown in small batches (one per frame),
  * only every 5th round is a tracer, and smoke, fire and dust are flat squares that face the camera,
  * all drawn in two calls. Nothing here is saved except what hangs on the hardpoints (Aircraft.stores). */
+#include <stdarg.h>
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
@@ -56,7 +57,7 @@ static const Blast BLAST[WPN_COUNT] = {
 static const char *WPN_NAME[WPN_COUNT] = {"MK-82", "GBU-12", "ROCKETS", "MAVERICK"};
 static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_AGM65};
 
-typedef struct { int on, n, tracer; double x, y, z; float v[3], life; } Slug;
+typedef struct { int on, n, tracer, wing; double x, y, z; float v[3], life; } Slug;   /* wing: fired by your wingman */
 typedef struct { int on, wpn, target, strike; double x, y, z; float v[3], t; double ax, az; } Proj;   /* strike: dropped by the strike flight at (ax, az) */
 enum { PK_DUST, PK_SPARK, PK_FIRE, PK_SMOKE, PK_FLASH, PK_TRAIL, PK_SMOKE_G, PK_SMOKE_R, PK_SMOKE_W, PK_SMOKE_O, PK_FLARE };
 typedef struct { int on, kind; double x, y, z; float vy, size, grow, life, max; } Part;
@@ -79,6 +80,9 @@ static struct {
 static Slug slugs[MAX_SLUGS];
 static double last_blast[3];
 static int n_blasts, strike_blast, strike_kills;   /* your blasts (for marking), and what the strike flight destroyed */
+static int wing_hit;                  /* the hit being worked out is your wingman's */
+static int kills_by[TGT_COUNT];       /* mission enemies you destroyed, by kind (for the pilot record) */
+static void wing_killed(int kind);
 static Proj proj[MAX_PROJ];
 static Part parts[MAX_PARTS];
 static Target tg[MAX_TARGETS];
@@ -205,6 +209,8 @@ int weapons_gun_point(double *p) { memcpy(p, W.gun_p, sizeof W.gun_p); return W.
 void weapons_last_blast(double *p) { memcpy(p, last_blast, sizeof last_blast); }
 int weapons_blasts(void) { return n_blasts; }
 int weapons_strike_kills(void) { return strike_kills; }
+void weapons_kills_reset(void) { memset(kills_by, 0, sizeof kills_by); }
+int weapons_kills_of(int kind) { return kind >= 0 && kind < TGT_COUNT ? kills_by[kind] : 0; }
 int weapons_drop_point(double *p) { memcpy(p, W.drop_p, sizeof W.drop_p); return W.drop_ok; }
 
 int weapons_find_site(double *px, double *pz, double radius)
@@ -292,10 +298,13 @@ static void target_killed(int i)
     t->speed = 0;
     if (W.lock == i) W.lock = -1;
     if (strike_blast && !t->side) strike_kills++;
+    if (wing_hit && !t->side) wing_killed(t->kind);
+    else if (!strike_blast && !t->side && t->group == 1) kills_by[t->kind]++;
     for (int k = 0; k < 5; k++) part_add(PK_FIRE, t->x + srand1() * 2, t->y + 1.5f, t->z + srand1() * 2, 3 + frand() * 2, 4, 0.8f + frand() * 0.4f, 3);
     part_add(PK_FLASH, t->x, t->y + 2, t->z, 8, 10, 0.35f, 0);
     play_at(SND_EXPLODE, t->x, t->y, t->z, 0.8f, 7000);
-    if (t->side) toast(RGB(255, 110, 90), "Friendly %s hit!", TK[t->kind].name);
+    if (t->side) toast(RGB(255, 110, 90), wing_hit ? "Warthog 2 hit a friendly %s!" : "Friendly %s hit!", TK[t->kind].name);
+    else if (wing_hit) toast(RGB(120, 200, 255), "Warthog 2: %s destroyed", TK[t->kind].name);
     else toast(RGB(140, 240, 160), "%s destroyed", TK[t->kind].name);
     if (t->group == 0 && weapons_targets_alive() == 0) {
         toast(RGB(140, 240, 160), "Range cleared! New targets in a minute");
@@ -737,7 +746,7 @@ static void update_gun(float dt)
     for (int i = 0; i < MAX_SLUGS; i++) {
         if (slugs[i].on) continue;
         Slug *s = &slugs[i];
-        s->on = 1; s->n = n; s->tracer = tracer; s->life = 3.5f;
+        s->on = 1; s->n = n; s->tracer = tracer; s->life = 3.5f; s->wing = 0;
         s->x = p[0]; s->y = p[1]; s->z = p[2];
         /* a spread of about 5 milliradians */
         float sx = srand1() * 0.004f, sy = srand1() * 0.004f;
@@ -799,7 +808,9 @@ static void update_slugs(float dt)
             if (!tg[t].alive) continue;
             float u;
             if (seg_hits(a, b, tg[t].x, tg[t].y + TK[tg[t].kind].height * 0.5f, tg[t].z, TK[tg[t].kind].radius, &u)) {
+                wing_hit = s->wing;
                 gun_impact(s, a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u);
+                wing_hit = 0;
                 hit = 1;
             }
         }
@@ -811,7 +822,9 @@ static void update_slugs(float dt)
                 double ha = a[1] - ga, hb = b[1] - g;
                 float u = ha - hb > 1e-6 ? (float)(ha / (ha - hb)) : 1;
                 double x = a[0] + (b[0] - a[0]) * u, z = a[2] + (b[2] - a[2]) * u;
+                wing_hit = s->wing;
                 gun_impact(s, x, ground_at(x, z), z);
+                wing_hit = 0;
                 hit = 1;
             }
         }
@@ -1450,6 +1463,336 @@ static void update_strike(float dt)
     strk.z += cosf(strk.hdg) * sp * dt;
 }
 
+/* ---- your wingman ----
+ * Warthog 2 joins you after take-off on a campaign sortie and holds formation off your right wing.
+ * Tell it to attack (the WING button) and it goes after the target you have locked, or the nearest
+ * enemy it can see near you, with gun runs: set up about 2.6 km out, dive in, fire, pull off, again.
+ * The enemy's guns and missiles can hurt it (worked out roughly, not round by round); badly hurt it
+ * heads home, and it can be shot down. It leaves to land when you land. */
+#define WING_ROUNDS 1150
+static struct {
+    int on, state, target, phase, rounds, kills, firing, round_count;
+    double x, y, z, home_x, home_z;
+    float v[3], hdg, pitch, bank, hp, t, fire_t, fire_acc, danger_t, flak_t, said_t, off_t;
+    int msg_new;
+    char msg[100];
+    Aircraft look;
+} WG;
+
+static void wing_say(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(WG.msg, sizeof WG.msg, fmt, ap);
+    va_end(ap);
+    WG.msg_new = 1;
+}
+
+static void wing_killed(int kind)
+{
+    WG.kills++;
+    (void)kind;
+}
+
+static float wpi(float a)
+{
+    while (a > 3.14159f) a -= 6.28318f;
+    while (a < -3.14159f) a += 6.28318f;
+    return a;
+}
+
+void weapons_wing_spawn(double home_x, double home_z)
+{
+    Aircraft *a = &G.ac;
+    memset(&WG, 0, sizeof WG);
+    WG.on = 1;
+    WG.state = WG_FORM;
+    WG.hp = 100;
+    WG.rounds = WING_ROUNDS;
+    WG.target = -1;
+    WG.home_x = home_x; WG.home_z = home_z;
+    float h = atan2f(a->vel[0], a->vel[2]);
+    if (hypotf(a->vel[0], a->vel[2]) < 20) h = atan2f(a->rot[6], a->rot[8]);
+    /* coming up from behind and to the right */
+    WG.x = a->x - sinf(h) * 450 + cosf(h) * 90;
+    WG.z = a->z - cosf(h) * 450 - sinf(h) * 90;
+    WG.y = fmax(a->y, ground_at(WG.x, WG.z) + 80);
+    for (int k = 0; k < 3; k++) WG.v[k] = a->vel[k];
+    float sp = len3(WG.v);
+    if (sp < 120) { WG.v[0] = sinf(h) * 130; WG.v[1] = 0; WG.v[2] = cosf(h) * 130; }
+    WG.hdg = h;
+    WG.look.type = PLANE_A10;
+    loadout_apply(&WG.look, LO_STANDARD);
+}
+
+void weapons_wing_clear(void) { memset(&WG, 0, sizeof WG); WG.target = -1; }
+int weapons_wing_state(void) { return WG.state; }
+int weapons_wing_up(void) { return WG.on && (WG.state == WG_FORM || WG.state == WG_ATTACK); }
+int weapons_wing_kills(void) { return WG.kills; }
+int weapons_wing_rounds(void) { return WG.rounds; }
+float weapons_wing_hp(void) { return WG.hp; }
+int weapons_wing_where(double *p) { if (!WG.on) return 0; p[0] = WG.x; p[1] = WG.y; p[2] = WG.z; p[3] = WG.hdg; return 1; }
+const char *weapons_wing_msg(void)
+{
+    if (!WG.msg_new) return NULL;
+    WG.msg_new = 0;
+    return WG.msg;
+}
+
+/* the best enemy for the wingman: your locked target, else one marked near you, else the nearest it sees */
+static int wing_pick(void)
+{
+    Aircraft *a = &G.ac;
+    if (W.lock >= 0 && W.lock < ntg && tg[W.lock].alive && !tg[W.lock].side && tg[W.lock].group == 1) return W.lock;
+    int best = -1;
+    double bd = 1e18;
+    for (int i = 0; i < ntg; i++) {
+        const Target *t = &tg[i];
+        if (!t->alive || t->side || t->group != 1 || t->hidden || t->kind == TGT_PILOT) continue;
+        double dx = t->x - a->x, dz = t->z - a->z;
+        double d = dx * dx + dz * dz;
+        if (d > 7000.0 * 7000.0) continue;
+        /* guns and missiles first: they are what keeps you both from working */
+        if (t->kind == TGT_AAA || t->kind == TGT_MANPADS || t->kind == TGT_SAM) d *= 0.5;
+        if (t->marked) d *= 0.7;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+void weapons_wing_order(int attack)
+{
+    if (!weapons_wing_up()) return;
+    if (!attack) {
+        if (WG.state == WG_ATTACK) wing_say("Copy, rejoining on your right wing.");
+        WG.state = WG_FORM;
+        WG.target = -1;
+        return;
+    }
+    if (WG.rounds <= 0) { wing_say("I'm Winchester, no rounds left. Staying with you."); return; }
+    int t = wing_pick();
+    if (t < 0) { wing_say("No targets in sight from here. Staying on your wing."); return; }
+    WG.state = WG_ATTACK;
+    WG.target = t;
+    WG.phase = 0;
+    WG.t = 0;
+    wing_say("Copy, going after the %s. Covering you.", TK[tg[t].kind].name);
+}
+
+/* steer the wingman's velocity toward 'want' (m/s), turning at about 3 G at most */
+static void wing_steer(const float *want, float dt)
+{
+    float d[3] = {want[0] - WG.v[0], want[1] - WG.v[1], want[2] - WG.v[2]};
+    float m = len3(d), lim = 30 * dt;
+    if (m > lim) for (int k = 0; k < 3; k++) d[k] *= lim / m;
+    for (int k = 0; k < 3; k++) WG.v[k] += d[k];
+    float sp = len3(WG.v);
+    if (sp < 75) for (int k = 0; k < 3; k++) WG.v[k] *= 75 / sp;
+    if (sp > 240) for (int k = 0; k < 3; k++) WG.v[k] *= 240 / sp;
+}
+
+/* a velocity toward a point at a speed */
+static void toward(double x, double y, double z, float speed, float *out)
+{
+    float d[3] = {(float)(x - WG.x), (float)(y - WG.y), (float)(z - WG.z)};
+    float m = len3(d);
+    if (m < 1) m = 1;
+    for (int k = 0; k < 3; k++) out[k] = d[k] / m * speed;
+}
+
+static void wing_gun(float dt, const Target *t)
+{
+    WG.fire_acc += 65 * dt;   /* about 3,900 rounds a minute, like yours */
+    int n = (int)WG.fire_acc;
+    if (n > WG.rounds) n = WG.rounds;
+    if (n <= 0) return;
+    WG.fire_acc -= n;
+    WG.rounds -= n;
+    int tracer = (WG.round_count / 5) != ((WG.round_count + n) / 5);
+    WG.round_count += n;
+    /* aim at the target, leading it a little for its speed */
+    double tx = t->x, ty = t->y + 1.2, tz = t->z;
+    float dist = (float)sqrt((tx - WG.x) * (tx - WG.x) + (ty - WG.y) * (ty - WG.y) + (tz - WG.z) * (tz - WG.z));
+    float tof = dist / GUN_SPEED;
+    tx += sinf(t->hdg) * t->speed * tof; tz += cosf(t->hdg) * t->speed * tof;
+    ty += 0.5f * GRAVITY * tof * tof;   /* the rounds drop on the way */
+    float dir[3];
+    toward(tx, ty, tz, 1, dir);
+    for (int i = 0; i < MAX_SLUGS; i++) {
+        if (slugs[i].on) continue;
+        Slug *s = &slugs[i];
+        s->on = 1; s->n = n; s->tracer = tracer; s->life = 3.5f; s->wing = 1;
+        s->x = WG.x + dir[0] * 9; s->y = WG.y + dir[1] * 9 - 0.6; s->z = WG.z + dir[2] * 9;
+        float sx = srand1() * 0.006f, sy = srand1() * 0.006f;
+        s->v[0] = WG.v[0] + (dir[0] + sx) * GUN_SPEED;
+        s->v[1] = WG.v[1] + (dir[1] + sy) * GUN_SPEED;
+        s->v[2] = WG.v[2] + (dir[2] - sx) * GUN_SPEED;
+        break;
+    }
+    WG.firing = 1;
+}
+
+/* the enemy's guns and missiles against the wingman, worked out once a second */
+static void wing_danger(float dt)
+{
+    WG.danger_t += dt;
+    WG.flak_t -= dt;
+    if (WG.danger_t < 1) return;
+    WG.danger_t -= 1;
+    double agl = WG.y - ground_at(WG.x, WG.z);
+    float mul = WG.state == WG_ATTACK && WG.phase == 1 ? 1.0f : 0.45f;   /* diving in at a gun is riskiest */
+    for (int i = 0; i < ntg; i++) {
+        const Target *t = &tg[i];
+        if (!t->alive || t->side || t->group != 1) continue;
+        double dx = t->x - WG.x, dy = t->y - WG.y, dz = t->z - WG.z;
+        double d = sqrt(dx * dx + dy * dy + dz * dz);
+        float p = 0, dmg = 0;
+        if (t->kind == TGT_AAA && d < 2200) { p = 0.07f; dmg = 14; }
+        else if (t->kind == TGT_MANPADS && d < 3500 && agl > 30) { p = 0.025f; dmg = 40; }
+        else if (t->kind == TGT_SAM && d < 8000 && agl > 100) { p = 0.02f; dmg = 55; }
+        if (p <= 0) continue;
+        if (t->kind == TGT_AAA && cam_dist(WG.x, WG.y, WG.z) < 5000)   /* flak bursting around it */
+            for (int k = 0; k < 2; k++) part_add(PK_SMOKE, WG.x + srand1() * 60, WG.y + srand1() * 30, WG.z + srand1() * 60, 1.5f, 2.5f, 2.0f, 0);
+        if (t->kind != TGT_AAA && frand() < p * 3 * mul) {   /* a missile comes up: flares */
+            for (int k = -1; k <= 1; k += 2) part_add(PK_FLARE, WG.x + k * 3, WG.y - 1, WG.z, 1.1f, 0, 3.0f, -4);
+        }
+        if (frand() >= p * mul) continue;
+        WG.hp -= dmg * (0.6f + frand() * 0.6f);
+        part_add(PK_FLASH, WG.x, WG.y, WG.z, 5, 8, 0.3f, 0);
+        play_at(SND_EXPLODE, WG.x, WG.y, WG.z, 0.5f, 6000);
+        if (WG.hp <= 0) {
+            WG.state = WG_DOWN;
+            WG.on = 1;
+            wing_say("I'm hit bad, I can't hold it! Warthog 2 ejecting!");
+            return;
+        }
+        if (WG.hp < 35) {
+            WG.state = WG_RTB;
+            wing_say("Warthog 2 is hit, too much damage. Heading home.");
+            return;
+        }
+        wing_say("Warthog 2, I'm hit by %s, still flying.", t->kind == TGT_AAA ? "flak" : "a missile");
+    }
+}
+
+static void update_wing(float dt)
+{
+    if (!WG.on) return;
+    Aircraft *a = &G.ac;
+    WG.t += dt;
+    WG.firing = 0;
+    double gy = ground_at(WG.x, WG.z);
+    float want[3] = {WG.v[0], WG.v[1], WG.v[2]};
+    float ph = atan2f(a->vel[0], a->vel[2]);
+    float psp = hypotf(a->vel[0], a->vel[2]);
+    if (psp < 20) ph = atan2f(a->rot[6], a->rot[8]);
+    /* you landed, crashed or got out: it goes home too */
+    if ((WG.state == WG_FORM || WG.state == WG_ATTACK) && (a->crashed || a->on_ground || G.mode == M_WALK || G.mode == M_DRIVE ||
+        (a->agl < 70 && psp < 95 && a->gear_down))) {
+        WG.state = WG_LEAVE;
+        WG.off_t = 0;
+        if (!a->crashed) wing_say("Warthog 2, landing after you. Nice flying.");
+    }
+    switch (WG.state) {
+    case WG_FORM: {
+        /* 45 m off your right wing, 15 m back, a little higher */
+        float s = sinf(ph), c = cosf(ph);
+        double px = a->x + c * 45 - s * 15, pz = a->z - s * 45 - c * 15, py = a->y + 5;
+        if (py < ground_at(px, pz) + 60) py = ground_at(px, pz) + 60;
+        float err[3] = {(float)(px - WG.x), (float)(py - WG.y), (float)(pz - WG.z)};
+        float k = 0.35f, m = len3(err) * k;
+        float lim = 70;
+        for (int i = 0; i < 3; i++) want[i] = a->vel[i] + err[i] * k * (m > lim ? lim / m : 1);
+        if (psp < 70) { want[0] = s * 120 + err[0] * 0.2f; want[2] = c * 120 + err[2] * 0.2f; }
+        break;
+    }
+    case WG_ATTACK: {
+        if (WG.target < 0 || WG.target >= ntg || !tg[WG.target].alive) {
+            if (WG.phase == 1) WG.phase = 2, WG.t = 0;
+            if (WG.phase != 2) {
+                int t = wing_pick();
+                if (t < 0) { wing_say("Target area looks clear. Rejoining."); WG.state = WG_FORM; break; }
+                WG.target = t; WG.phase = 0;
+                wing_say("Next, the %s.", TK[tg[t].kind].name);
+            }
+        }
+        const Target *t = WG.target >= 0 ? &tg[WG.target] : NULL;
+        if (!t) { toward(WG.x + WG.v[0], gy + 600, WG.z + WG.v[2], 190, want); break; }
+        double dx = t->x - WG.x, dz = t->z - WG.z, hd = sqrt(dx * dx + dz * dz);
+        if (WG.phase == 0) {
+            /* set up 2.6 km out on our side of it, 650 m up */
+            double ax = WG.x - t->x, az = WG.z - t->z, am = sqrt(ax * ax + az * az);
+            if (am < 1) { ax = 1; am = 1; }
+            double sx = t->x + ax / am * 2600, sz = t->z + az / am * 2600;
+            toward(sx, ground_at(sx, sz) + 650, sz, 190, want);
+            double ex = sx - WG.x, ez = sz - WG.z;
+            if (ex * ex + ez * ez < 600.0 * 600.0 || (hd > 2300 && hd < 3200 && WG.t > 6)) { WG.phase = 1; WG.t = 0; WG.fire_t = 0; }
+        } else if (WG.phase == 1) {
+            /* the dive at it */
+            toward(t->x, t->y + 2, t->z, 205, want);
+            float dir[3];
+            toward(t->x, t->y + 2, t->z, 1, dir);
+            float sp = len3(WG.v), aim = (WG.v[0] * dir[0] + WG.v[1] * dir[1] + WG.v[2] * dir[2]) / sp;
+            if (hd < 1500 && aim > 0.97f && WG.rounds > 0 && WG.fire_t < 2.0f) { wing_gun(dt, t); WG.fire_t += dt; }
+            if (hd < 650 || WG.fire_t >= 2.0f || WG.t > 25 || WG.y - gy < 90) {
+                WG.phase = 2; WG.t = 0;
+                if (WG.rounds <= 0) { wing_say("Winchester, out of rounds. Rejoining."); WG.state = WG_FORM; WG.target = -1; }
+            }
+        } else {
+            /* pull off to the side and climb away */
+            float s = sinf(WG.hdg + 0.9f), c = cosf(WG.hdg + 0.9f);
+            want[0] = s * 200; want[2] = c * 200; want[1] = 35;
+            if (WG.t > 7) { WG.phase = 0; WG.t = 0; }
+        }
+        break;
+    }
+    case WG_RTB: case WG_LEAVE: {
+        double hx = WG.home_x, hz = WG.home_z;
+        if (WG.state == WG_LEAVE) { hx = WG.x + WG.v[0] * 10; hz = WG.z + WG.v[2] * 10; }
+        toward(hx, ground_at(hx, hz) + 500, hz, 180, want);
+        WG.off_t += dt;
+        if (WG.off_t > 20 && cam_dist(WG.x, WG.y, WG.z) > 5000) { WG.on = 0; return; }
+        if (WG.off_t > 240) { WG.on = 0; return; }
+        break;
+    }
+    case WG_DOWN: {
+        /* out of control, smoking, into the ground */
+        WG.v[1] -= 9.8f * dt;
+        WG.bank += 1.5f * dt;
+        if (frand() < dt * 30 && cam_dist(WG.x, WG.y, WG.z) < 9000) part_add(PK_SMOKE, WG.x, WG.y, WG.z, 2.0f, 4, 4.0f, 1);
+        WG.x += WG.v[0] * dt; WG.y += WG.v[1] * dt; WG.z += WG.v[2] * dt;
+        if (WG.y <= ground_at(WG.x, WG.z)) {
+            WG.y = ground_at(WG.x, WG.z);
+            part_add(PK_FLASH, WG.x, WG.y + 3, WG.z, 16, 20, 0.5f, 0);
+            for (int k = 0; k < 7; k++) part_add(PK_FIRE, WG.x + srand1() * 8, WG.y + 2, WG.z + srand1() * 8, 4, 6, 1.0f, 3);
+            play_at(SND_EXPLODE, WG.x, WG.y, WG.z, 1.0f, 12000);
+            WG.on = 0;
+        }
+        return;
+    }
+    }
+    if (!WG.on) return;
+    /* keep clear of the ground */
+    double ahead_x = WG.x + WG.v[0] * 3, ahead_z = WG.z + WG.v[2] * 3;
+    double floor_y = fmax(gy, ground_at(ahead_x, ahead_z)) + (WG.state == WG_ATTACK && WG.phase == 1 ? 60 : 70);
+    if (WG.y + WG.v[1] * 2 < floor_y) want[1] = fmaxf(want[1], (float)(floor_y - WG.y) * 0.8f + 15);
+    float oh = WG.hdg;
+    wing_steer(want, dt);
+    WG.x += WG.v[0] * dt; WG.y += WG.v[1] * dt; WG.z += WG.v[2] * dt;
+    if (WG.y < gy + 15) WG.y = gy + 15;
+    float sp = len3(WG.v);
+    WG.hdg = atan2f(WG.v[0], WG.v[2]);
+    WG.pitch = asinf(WG.v[1] / sp);
+    float rate = dt > 0 ? wpi(WG.hdg - oh) / dt : 0;
+    float bank = atanf(rate * sp / 9.8f);
+    if (bank > 1.2f) bank = 1.2f;
+    if (bank < -1.2f) bank = -1.2f;
+    WG.bank += (bank - WG.bank) * fminf(1, dt * 3);
+    if (WG.firing) play_at(SND_GUN, WG.x, WG.y, WG.z, 0.5f, 5000);
+    if (WG.state != WG_DOWN) wing_danger(dt);
+    if (WG.hp < 60 && frand() < dt * 10 && cam_dist(WG.x, WG.y, WG.z) < 8000) part_add(PK_SMOKE, WG.x, WG.y + 1, WG.z, 1.2f, 3, 3.0f, 1);
+}
+
 static float wrap_pi(float a)
 {
     while (a > 3.14159f) a -= 6.28318f;
@@ -1594,6 +1937,7 @@ void weapons_update(float dt)
     update_threats(dt);
     update_helos(dt);
     update_strike(dt);
+    update_wing(dt);
     update_parts(dt);
     if (W.lock >= 0 && (W.lock >= ntg || !tg[W.lock].alive)) W.lock = -1;
     if (W.lock >= 0) {
@@ -1877,6 +2221,16 @@ void weapons_draw(void)
             model_draw_plane(&strk.look, &xf, 0, G.time_real);
         }
     }
+    /* your wingman */
+    if (WG.on) {
+        double dx = WG.x - cam->x, dz = WG.z - cam->z;
+        if (dx * dx + dz * dz < 12000.0 * 12000.0) {
+            Xform xf;
+            xf.x = WG.x; xf.y = WG.y; xf.z = WG.z;
+            rot_from_hpb(xf.rot, WG.hdg, WG.pitch, WG.bank);
+            model_draw_plane(&WG.look, &xf, 0, G.time_real);
+        }
+    }
     /* bombs, rockets and missiles */
     for (int i = 0; i < MAX_PROJ; i++) {
         Proj *p = &proj[i];
@@ -2068,6 +2422,17 @@ void weapons_hud(int cockpit, int level)
             char hb[32];
             fmt_km(buf, sizeof buf, d);
             snprintf(hb, sizeof hb, "%s %s", strk.name, buf);
+            gfx_text_c(sx, sy - 16, 11, RGBA(120, 200, 255, 230), hb);
+        }
+    }
+    /* your wingman: its callsign in blue, and what it is doing */
+    if (WG.on && WG.state != WG_DOWN) {
+        double dx = WG.x - a->x, dy = WG.y - a->y, dz = WG.z - a->z;
+        double d = sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 120 && d < 15000 && to_screen(WG.x, WG.y + 3, WG.z, &sx, &sy)) {
+            char hb[40];
+            fmt_km(buf, sizeof buf, d);
+            snprintf(hb, sizeof hb, "Warthog 2 %s", buf);
             gfx_text_c(sx, sy - 16, 11, RGBA(120, 200, 255, 230), hb);
         }
     }

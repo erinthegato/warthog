@@ -147,6 +147,24 @@ const char *weapons_strike_name(void);
 int weapons_strike_where(double *p);  /* x, y, z and heading into p[0..3]; 0 when none is flying */
 int weapons_strike_kills(void);      /* enemies its bombs destroyed */
 void weapons_clear_strike(void);
+/* ---- your wingman (campaign sorties) ----
+ * Warthog 2 holds formation off your right wing. weapons_wing_order(1) sends it after your locked
+ * target (or the nearest enemy near you) with gun runs, 0 calls it back. It can be hit, go home hurt
+ * or be shot down, and it heads off to land when you land. */
+enum { WG_OFF, WG_FORM, WG_ATTACK, WG_RTB, WG_LEAVE, WG_DOWN };
+void weapons_wing_spawn(double home_x, double home_z);
+void weapons_wing_clear(void);
+void weapons_wing_order(int attack);
+int weapons_wing_state(void);        /* WG_* (WG_DOWN stays after the crash, until cleared) */
+int weapons_wing_up(void);           /* flying with you and taking orders */
+int weapons_wing_kills(void);
+int weapons_wing_rounds(void);
+float weapons_wing_hp(void);
+int weapons_wing_where(double *p);   /* x, y, z, heading; 0 when it isn't flying */
+const char *weapons_wing_msg(void);  /* a new radio call from it (once), or NULL */
+/* mission enemies you destroyed yourself (not your wingman or the strike flight), by TGT_* kind */
+void weapons_kills_reset(void);
+int weapons_kills_of(int kind);
 int weapons_blasts(void);            /* counts your own bomb, rocket and missile blasts (a new one = a mark) */
 
 /* ---- the loadout ---- */
