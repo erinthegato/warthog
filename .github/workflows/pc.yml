@@ -45,7 +45,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+        # only the 64-bit C compiler, and no manual-page rebuild: the full mingw-w64 install takes 15 minutes
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
       - name: SDL2 for Windows
         run: |
           curl -sSL -o sdl.tgz https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VER/SDL2-devel-$SDL2_VER-mingw.tar.gz
@@ -68,6 +71,9 @@ jobs:
           cp pc/README-PC.txt $d/README.txt
           zip -qr Warthog-PC.zip $d
           ls -la Warthog-PC.zip
+          for f in Warthog.exe SDL2.dll pc/DejaVuSans-Bold.ttf README.txt snd/; do
+            unzip -l Warthog-PC.zip | grep -q "$d/$f" || { echo "missing $f"; exit 1; }
+          done
       - uses: actions/upload-artifact@v6
         with:
           name: warthog-pc-zip
