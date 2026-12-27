@@ -36,7 +36,18 @@ typedef struct {
     int look_spring;      /* 0/1: the view in the cockpit goes back to the front when you let go */
     int assist;           /* 0 Easy (the plane won't stall, start hints), 1 Normal */
     int gpu;              /* 0/1: draw the 3D on the graphics chip (Vita) */
+    /* button remapping: for each job (the X, O, square, triangle, L, R and SELECT jobs), the bit number
+     * of the button that does it now. Always a reshuffle of the usual buttons, so no job is lost. */
+    unsigned char btn_job[8];
 } Settings;
+
+/* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
+#define NUM_JOBS 7
+extern const unsigned char JOB_DEFAULT[NUM_JOBS];   /* each job's usual button, as a bit number */
+const char *btn_label(int bit);                      /* "X", "O", "Square", ... */
+/* swaps two jobs' buttons so job j is done by the button with bit number b */
+void btn_assign(int j, int b);
+void btn_reset(void);
 
 enum { JOB_PAX, JOB_CARGO, JOB_MAIL };
 
@@ -189,6 +200,8 @@ int job_check(const Job *j, int type, char *why, int why_len);  /* 1 = this plan
 void game_save(void);
 int game_load(void);
 void settings_save(void);
+/* the pad as the game sees it while you play: the buttons swapped as set in Settings > Buttons */
+Input input_remap(const Input *in);
 void game_new(void);
 void game_recover(void);
 float fuel_price(const Airport *ap);

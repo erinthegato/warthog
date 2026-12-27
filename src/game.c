@@ -60,6 +60,58 @@ static void settings_default(Settings *s)
     s->look_spring = 1;
     s->assist = 0;
     s->gpu = 1;
+    for (int j = 0; j < NUM_JOBS; j++) s->btn_job[j] = JOB_DEFAULT[j];
+}
+
+/* ---- button remapping ---- */
+
+const unsigned char JOB_DEFAULT[NUM_JOBS] = {4, 5, 6, 7, 8, 9, 11};   /* X O square triangle L R SELECT */
+
+const char *btn_label(int bit)
+{
+    static const char *N[12] = {"Up", "Down", "Left", "Right", "X", "O", "Square", "Triangle", "L", "R", "START", "SELECT"};
+    return bit >= 0 && bit < 12 ? N[bit] : "?";
+}
+
+/* a map that isn't a reshuffle of the usual buttons (an old or damaged settings file) goes back to normal */
+static void btn_check(Settings *s)
+{
+    unsigned seen = 0, want = 0;
+    for (int j = 0; j < NUM_JOBS; j++) {
+        want |= 1u << JOB_DEFAULT[j];
+        if (s->btn_job[j] < 12) seen |= 1u << s->btn_job[j];
+    }
+    if (seen != want)
+        for (int j = 0; j < NUM_JOBS; j++) s->btn_job[j] = JOB_DEFAULT[j];
+}
+
+void btn_assign(int j, int b)
+{
+    if (j < 0 || j >= NUM_JOBS) return;
+    for (int k = 0; k < NUM_JOBS; k++)
+        if (G.set.btn_job[k] == b) { G.set.btn_job[k] = G.set.btn_job[j]; break; }
+    G.set.btn_job[j] = (unsigned char)b;
+    btn_check(&G.set);
+}
+
+void btn_reset(void)
+{
+    for (int j = 0; j < NUM_JOBS; j++) G.set.btn_job[j] = JOB_DEFAULT[j];
+}
+
+Input input_remap(const Input *in)
+{
+    Input o = *in;
+    unsigned mask = 0;
+    for (int j = 0; j < NUM_JOBS; j++) mask |= 1u << JOB_DEFAULT[j];
+    o.held = in->held & ~mask;
+    o.pressed = in->pressed & ~mask;
+    for (int j = 0; j < NUM_JOBS; j++) {
+        unsigned phys = 1u << G.set.btn_job[j], job = 1u << JOB_DEFAULT[j];
+        if (in->held & phys) o.held |= job;
+        if (in->pressed & phys) o.pressed |= job;
+    }
+    return o;
 }
 
 static void path(char *out, int n, const char *file)
@@ -93,6 +145,7 @@ static void settings_load(void)
     Settings s;
     settings_default(&s);
     if (fread(&magic, sizeof magic, 1, f) == 1 && magic == SAVE_MAGIC && fread(&s, 1, sizeof s, f) >= offsetof(Settings, assist)) G.set = s;
+    btn_check(&G.set);
     fclose(f);
 }
 
@@ -1842,6 +1895,8 @@ void game_frame(const Input *in, float dt)
     if (G.tc_msg_t > 0) G.tc_msg_t -= dt;
     if (G.cam_msg_t > 0) G.cam_msg_t -= dt;
     G.env.mode = G.mode == M_TITLE ? WX_DYNAMIC : G.set.weather;
+    /* while you fly, walk or drive, the buttons do the jobs set in Settings > Buttons; menus keep the usual ones */
+    Input pin = input_remap(in);
 
     switch (G.mode) {
     case M_TITLE:
@@ -1849,7 +1904,7 @@ void game_frame(const Input *in, float dt)
         ui_input(in);
         break;
     case M_FLY:
-        fly_input(in, dt);
+        fly_input(&pin, dt);
         autostart_update(dt);
         if (G.mode == M_FLY || G.mode == M_CABIN) {
             sim_run(dt);
@@ -1857,17 +1912,17 @@ void game_frame(const Input *in, float dt)
         }
         break;
     case M_CABIN:
-        cabin_update(in, dt);
+        cabin_update(&pin, dt);
         if (G.mode == M_CABIN || G.mode == M_FLY) {
             sim_run(dt);
             flight_events();
         }
         break;
     case M_WALK:
-        walk_update(in, dt);
+        walk_update(&pin, dt);
         break;
     case M_DRIVE:
-        drive_update(in, dt);
+        drive_update(&pin, dt);
         break;
     case M_BOARD:
         board_update(in, dt);

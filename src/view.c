@@ -22,6 +22,11 @@ static float g_fov = 1.05f;
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static float deadz(float v, float d) { return fabsf(v) < d ? 0 : (v - (v > 0 ? d : -d)) / (1 - d); }
+
+/* a finger that lands on nothing in particular drags the view around */
+static int g_drag;
+static float g_drag_x, g_drag_y;
+
 static float wrap(float a)
 {
     while (a > PI_V) a -= 2 * PI_V;
@@ -424,17 +429,25 @@ void view_update(const Input *in, float dt)
         G.cam_shown = G.cam;
     }
 
-    /* the right stick looks around (cockpit), or turns the camera (chase, orbit) */
+    /* the right stick looks around (cockpit), or turns the camera (chase, orbit). So does dragging a
+     * finger across the screen where there's no switch or button: the view follows the finger. */
     if (live && m == M_FLY && in) {
         float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
+        float tdx = 0, tdy = 0;
+        int dragging = g_drag && in->touching;
+        if (!in->touching) g_drag = 0;
+        if (dragging) {
+            tdx = in->tx - g_drag_x; tdy = in->ty - g_drag_y;
+            g_drag_x = in->tx; g_drag_y = in->ty;
+        }
         int cs = G.cam_shown;
         int zs = cockpit_mfd_zoomed();
         if (cs == CAM_COCKPIT && zs >= 0 && cockpit_mfd_page(zs) == PG_TGP) {
             /* the pod's screen is up: the right stick turns the pod */
             tgp_slew(rx * dt * 0.5f, ry * dt * 0.5f);
         } else if (cs == CAM_COCKPIT || cs == CAM_CHASE) {
-            G.look_yaw += rx * 2.2f * dt;
-            G.look_pitch -= ry * 1.6f * dt;
+            G.look_yaw += rx * 2.2f * dt - tdx * 0.005f;
+            G.look_pitch -= ry * 1.6f * dt - tdy * 0.004f;
             if (cs == CAM_COCKPIT) {
                 G.look_yaw = clampf(G.look_yaw, -2.6f, 2.6f);
                 G.look_pitch = clampf(G.look_pitch, -0.9f, 1.3f);
@@ -442,14 +455,14 @@ void view_update(const Input *in, float dt)
                 G.look_yaw = wrap(G.look_yaw);
                 G.look_pitch = clampf(G.look_pitch, -0.12f, 1.2f);
             }
-            if (G.set.look_spring && rx == 0 && ry == 0) {
+            if (G.set.look_spring && rx == 0 && ry == 0 && !dragging) {
                 float back = 1.0f - expf(-dt * 3.0f);
                 G.look_yaw -= G.look_yaw * back;
                 G.look_pitch -= G.look_pitch * back;
             }
         } else if (cs == CAM_ORBIT) {
-            G.orbit_yaw += rx * 1.5f * dt;
-            G.orbit_pitch = clampf(G.orbit_pitch - ry * 1.0f * dt, -0.3f, 1.3f);
+            G.orbit_yaw += rx * 1.5f * dt - tdx * 0.005f;
+            G.orbit_pitch = clampf(G.orbit_pitch - ry * 1.0f * dt + tdy * 0.004f, -0.3f, 1.3f);
         }
     }
 
@@ -482,6 +495,12 @@ void view_cockpit_input(const Input *in, float dt)
         act = in->tapped ? cockpit_mfd_touch(in->tx, in->ty, &delta) : ACT_NONE;
     } else if (view_in_cockpit()) act = cockpit_touch(in->tapped, in->touching, in->tx, in->ty, dt, &delta);
     else act = cockpit_touch(0, 0, 0, 0, dt, &delta);
+    if (in->tapped) {
+        g_drag = act == ACT_NONE && !cockpit_touch_held() && cockpit_mfd_zoomed() < 0 &&
+                 (G.cam_shown == CAM_COCKPIT || G.cam_shown == CAM_CHASE || G.cam_shown == CAM_ORBIT);
+        g_drag_x = in->tx; g_drag_y = in->ty;
+    }
+    if (!in->touching) g_drag = 0;
     if (act != ACT_NONE) game_action(act, delta);
 }
 
