@@ -14,6 +14,7 @@
 #include "scene.h"
 #include "mesh.h"
 #include "model.h"
+#include "tgp.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -438,6 +439,7 @@ void weapons_reset(void)
     W.spin = 0;
     W.firing = 0;
     W.respawn_t = 0;
+    tgp_reset();
     weapons_rearm();
     find_range();
     spawn_range();
@@ -475,6 +477,19 @@ int weapons_select(int wpn)
     return 1;
 }
 int weapons_lock(void) { return W.lock; }
+void weapons_set_lock(int i) { W.lock = i >= 0 && i < ntg && tg[i].alive && !tg[i].side ? i : -1; }
+void weapons_target_size(int kind, float *radius, float *height)
+{
+    if (kind < 0 || kind >= TGT_COUNT) kind = 0;
+    *radius = TK[kind].radius; *height = TK[kind].height;
+}
+/* the jet's own GBU-12s still falling (the pod lights the spot for them) */
+int weapons_gbu_falling(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_PROJ; i++) if (proj[i].on && proj[i].wpn == WPN_GBU12 && !proj[i].strike) n++;
+    return n;
+}
 const char *weapons_name(int w) { return w >= 0 && w < WPN_COUNT ? WPN_NAME[w] : ""; }
 
 int weapons_count(int wpn)
@@ -653,6 +668,8 @@ static void release(void)
         a->stores[st] = STORE_NONE;
         if (wpn == WPN_MAVERICK) play_at(SND_MISSILE, a->x, a->y, a->z, 0.9f, 3000);
         else audio_play(SND_RELEASE, 0.8f, 1.0f);
+        if (wpn == WPN_GBU12 && !tgp_have()) toast(RGB(255, 200, 90), "No targeting pod: the GBU-12 falls like a plain bomb");
+        else if (wpn == WPN_GBU12 && !tgp_laser_armed()) toast(RGB(255, 200, 90), "Laser is SAFE (pod page): the GBU-12 falls like a plain bomb");
     }
     if (weapons_count(wpn) == 0) {
         for (int k = 1; k < WPN_COUNT; k++) {
@@ -812,6 +829,7 @@ static void update_proj(float dt)
         float sp = len3(p->v);
         float acc[3] = {0, -GRAVITY, 0};
         Target *t = p->target >= 0 && p->target < ntg && tg[p->target].alive ? &tg[p->target] : NULL;
+        double spot[3];
         if (p->strike) {
             /* the strike flight's guided bombs fly to their aim point */
             for (int k = 0; k < 3; k++) acc[k] -= BOMB_DRAG * sp * p->v[k];
@@ -824,12 +842,12 @@ static void update_proj(float dt)
                 if (cl > 40) for (int k = 0; k < 3; k++) c[k] *= 40 / cl;
                 for (int k = 0; k < 3; k++) acc[k] += c[k];
             }
-        } else if (p->wpn == WPN_MK82 || (p->wpn == WPN_GBU12 && !t)) {
+        } else if (p->wpn == WPN_MK82 || (p->wpn == WPN_GBU12 && !tgp_spot(spot))) {
             for (int k = 0; k < 3; k++) acc[k] -= BOMB_DRAG * sp * p->v[k];
         } else if (p->wpn == WPN_GBU12) {
-            /* steers its fins toward the laser spot on the target (the targeting pod keeps it lit) */
+            /* steers its fins toward the laser spot (the targeting pod keeps it lit while it falls) */
             for (int k = 0; k < 3; k++) acc[k] -= BOMB_DRAG * sp * p->v[k];
-            double dx = t->x - p->x, dy = t->y + 1 - p->y, dz = t->z - p->z;
+            double dx = spot[0] - p->x, dy = spot[1] - p->y, dz = spot[2] - p->z;
             float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
             if (d > 1) {
                 float want[3] = {(float)(dx / d) * sp, (float)(dy / d) * sp, (float)(dz / d) * sp};
@@ -1566,6 +1584,7 @@ void weapons_update(float dt)
 {
     if (dt <= 0) return;
     if (dt > 0.1f) dt = 0.1f;
+    tgp_update(dt);
     if (!a10()) { W.armed = 0; W.firing = 0; }
     if (W.armed && (G.ac.crashed || G.mode == M_WALK)) { W.armed = 0; W.firing = 0; }
     update_gun(dt);
@@ -1971,6 +1990,16 @@ void weapons_hud(int cockpit, int level)
     if (!a10() || a->crashed) return;
     char buf[64];
     float sx, sy;
+    /* where the targeting pod looks: a small square (a cross in it while the laser shines) */
+    if (tgp_have() && !a->on_ground) {
+        double tp[3];
+        tgp_point(tp);
+        if (to_screen(tp[0], tp[1], tp[2], &sx, &sy)) {
+            u32 c = tgp_masked() ? HUD_G2 : HUD_G;
+            gfx_frame(sx - 6, sy - 6, 12, 12, 1.4f, c);
+            if (tgp_lasing() && ((int)(G.time_real * 4) & 1)) { gfx_line(sx - 4, sy, sx + 4, sy, 1.4f, c); gfx_line(sx, sy - 4, sx, sy + 4, 1.4f, c); }
+        }
+    }
     /* boxes on the targets you can see (armed only, so the range isn't marked all the time) */
     if (W.armed) {
         for (int i = 0; i < ntg; i++) {

@@ -771,6 +771,8 @@ static void spotter_update(float dt, Aircraft *a, double dist)
         if (t[i].group != 1 || t[i].side || t[i].marked || !t[i].alive) continue;
         if (world_dist(a->x, a->z, t[i].x, t[i].z) < 2500) { weapons_target(i)->marked = 1; newly++; }
     }
+    if (!C.found)   /* (the targeting pod may have found them first) */
+        for (int i = 0; i < n && !newly; i++) if (t[i].group == 1 && !t[i].side && t[i].marked && t[i].alive) newly = 1;
     if (newly && !C.found) {
         C.found = 1;
         radio(HAWG[0], "You have eyes on them? Put a rocket right on them and we'll bomb your smoke.");

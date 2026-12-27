@@ -85,7 +85,10 @@ int weapons_selected(void);
 void weapons_next(void);         /* pick the next weapon that has some left */
 int weapons_select(int wpn);     /* pick a weapon; 0 if none is loaded */
 const char *weapons_name(int wpn);
-int weapons_lock(void);          /* locked target number, or -1 */
+int weapons_lock(void);
+void weapons_set_lock(int i);    /* the targeting pod locks a target (-1 lets go) */
+void weapons_target_size(int kind, float *radius, float *height);
+int weapons_gbu_falling(void);   /* your GBU-12s in the air */          /* locked target number, or -1 */
 /* where the gun and the chosen bomb or rocket would land now (0 = nowhere in reach) */
 int weapons_gun_point(double *p);
 int weapons_drop_point(double *p);

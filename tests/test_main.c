@@ -18,6 +18,7 @@
 #include "../src/r3d_gpu.h"
 #endif
 #include "../src/weapons.h"
+#include "../src/tgp.h"
 #include "../src/campaign.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
@@ -520,6 +521,62 @@ static void weapons_test(const Airport *ap)
             if (i == 60 * 2 && !shot) { snap("67_maverick_away"); shot = 1; }
         }
         CHECK(!t[locked].alive, "the Maverick should destroy the %s it was locked on", locked >= 0 ? "target" : "?");
+    }
+
+    /* the targeting pod: open it on the left screen, tap the tank in its picture to lock it,
+     * then a GBU-12 from level flight rides the laser down onto it */
+    if (weapons_count(WPN_GBU12) > 0) {
+        while (weapons_selected() != WPN_GBU12) press(BTN_TRIANGLE);
+        int ti = -1;
+        { const Target *t; int n = weapons_targets(&t);
+          for (int i = 0; i < n; i++) if (t[i].alive && t[i].group == 0 && (t[i].kind == TGT_TANK || t[i].kind == TGT_TRUCK)) { ti = i; break; } }
+        CHECK(ti >= 0, "a range vehicle left for the GBU-12");
+        if (ti >= 0) {
+            setup_run(ti, 0.6f, 6500, 1500, 150);
+            rot_from_hpb(a->rot, 0.6f, 0, 0);
+            for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 150;
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            weapons_set_lock(-1);
+            look(0, 0);
+            for (int i = 0; i < 20; i++) { steer(0, 0); frame(); }
+            tgp_bore();
+            CHECK(tap_action(ACT_MFD_L), "left screen on view in flight");
+            tap_osb(3);
+            CHECK(cockpit_mfd_page(0) == PG_TGP, "the TGP button should show the pod page (%d)", cockpit_mfd_page(0));
+            const Target *t; weapons_targets(&t);
+            /* tap where the tank shows, twice: the first turns the pod there, the second locks it */
+            for (int k = 0; k < 3 && tgp_track() != ti; k++) {
+                float u, v;
+                if (!tgp_project(t[ti].x, t[ti].y + 1, t[ti].z, &u, &v, NULL)) break;
+                u = clampf(u, -0.95f, 0.95f); v = clampf(v, -0.7f, 0.7f);
+                float k6 = 6.75f * 0.6f, ox = 264 + 32 * 6.75f * 0.4f, oy = 56 + 32 * 6.75f * 0.4f;
+                soft_draw = 1; tap(ox + (8 + 24 + u * 24) * k6, oy + (3 + 23 + v * 24) * k6); soft_draw = 0;
+            }
+            CHECK(tgp_track() == ti, "tapping the tank in the pod picture should lock it (%d, want %d)", tgp_track(), ti);
+            CHECK(weapons_lock() == ti, "the pod lock should be the weapons lock too");
+            tap_osb(7);
+            CHECK(tgp_fov_idx() == TGP_ZOOM, "ZOOM should narrow the pod picture");
+            snap("66b_tgp_zoom");
+            tap(60, 300);
+            int g0 = weapons_count(WPN_GBU12), dropped = 0, lased = 0;
+            for (int i = 0; i < 60 * 60 && !a->crashed && t[ti].alive; i++) {
+                steer(0, 0);
+                if (!dropped) {
+                    /* keep the tank dead ahead, drop about 3 km out */
+                    double dx = t[ti].x - a->x, dz = t[ti].z - a->z;
+                    float want = atan2f((float)dx, (float)dz);
+                    in.lx = clampf(wrapf(want - a->heading) * 3.0f - a->bank * 2.0f, -0.4f, 0.4f);
+                    if (sqrt(dx * dx + dz * dz) < 3000) { press(BTN_CIRCLE); dropped = 1; continue; }
+                }
+                frame();
+                if (tgp_lasing()) lased = lased ? lased : 1;
+                if (dropped && i % 120 == 0 && lased == 1) { snap("66c_tgp_lasing"); lased = 2; }
+            }
+            CHECK(dropped && weapons_count(WPN_GBU12) == g0 - 1, "a GBU-12 should drop");
+            CHECK(lased, "the pod should lase while the GBU-12 falls");
+            { double bp[3]; weapons_last_blast(bp); printf("  GBU-12: went off %.1f m from the target\n", world_dist(bp[0], bp[2], t[ti].x, t[ti].z)); }
+            CHECK(!t[ti].alive, "the lased GBU-12 should destroy the target (hp %.0f)", t[ti].hp);
+        }
     }
 
     /* rockets: two pairs at an AA gun */

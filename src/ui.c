@@ -401,8 +401,7 @@ static void hud_fly(void)
     }
     if (cockpit) {
         draw_hud(a);
-        if (cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
-        else if (level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
+        if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
     }
     /* the next step of the engine start, while the jet is cold */
     if (level < 2 && G.set.assist == 0) {
@@ -423,12 +422,6 @@ static void hud_fly(void)
         prompt_box(buf);
     }
 
-    /* warnings */
-    float blink = fmodf(G.time_real, 0.6f) < 0.35f;
-    if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
-    else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
-        gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
-    else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
 
     /* bottom: nearest airport (not over the cockpit panel) */
     if (!cockpit && level == 0) {
@@ -447,6 +440,13 @@ static void hud_fly(void)
     }
     weapons_hud(cockpit, level);
     campaign_hud(cockpit);
+    /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
+    if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
+    float blink = fmodf(G.time_real, 0.6f) < 0.35f;
+    if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
+    else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
+        gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
+    else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
     int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }

@@ -44,7 +44,7 @@ enum {
 unsigned cockpit_cautions(const Aircraft *a);
 
 /* the two side screens (MFCDs): pages, zoom and the 20 buttons round a zoomed screen */
-enum { PG_TAD, PG_WPN, PG_ENG, PG_COUNT };
+enum { PG_TAD, PG_WPN, PG_ENG, PG_TGP, PG_COUNT };
 void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, -1 close */
 int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
 int cockpit_mfd_page(int side);
