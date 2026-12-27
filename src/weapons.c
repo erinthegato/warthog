@@ -2303,7 +2303,9 @@ void weapons_draw(void)
         Xform xf;
         xf_heading(&xf, t->x, t->y, t->z, t->hdg + (t->road_dir < 0 ? 3.14159f : 0));
         if (t->alive) {
-            mesh_draw(&m_tgt[t->kind], &xf);
+            /* the pod's heat camera: engines and crews glow white */
+            if (r3d_opt.nvg_grey) mesh_draw_ex(&m_tgt[t->kind], &xf, m_tgt[t->kind].tex, m_tgt[t->kind].flags, 3.2f);
+            else mesh_draw(&m_tgt[t->kind], &xf);
             if (t->side && t->kind != TGT_PILOT) {   /* orange recognition panel on the roof */
                 static const float roof[TGT_COUNT] = {2.48f, 2.04f, 1.78f, 2.97f, 2.4f, 1.9f, 0};
                 Xform px;
@@ -2311,7 +2313,7 @@ void weapons_draw(void)
                 mesh_draw(&m_panel, &px);
             }
         } else {
-            mesh_draw_ex(&m_tgt[t->kind], &xf, NULL, 0, 0.28f);
+            mesh_draw_ex(&m_tgt[t->kind], &xf, NULL, 0, r3d_opt.nvg_grey && t->burn_t < 120 ? 2.2f : 0.28f);
             if (t->burn_t < 120) {
                 float fl = 0.7f + 0.3f * sinf(G.time_real * 17 + i * 3.1f);
                 model_glow(t->x, t->y + 1.6, t->z, 2.6f * fl, (int)(200 * fl), (int)(90 * fl), 20);

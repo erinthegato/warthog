@@ -22,6 +22,12 @@ Work in progress. The first flyable version is being built on a branch.
 - **Gun:** a small ring with four ticks shows where your rounds will be at the MiG's range. Put it on
   the MiG and hold X.
 
+## Targeting pod
+
+- With a Maverick or a GBU-12 picked, tap the TGP screen in the cockpit to zoom it: it shows the pod's live picture, a grey heat camera where running vehicles glow white.
+- Tap a vehicle in the picture to lock it, or turn the pod with the right stick. WIDE, NAR and ZOOM change the lens.
+- With other weapons the pod screen shows its simple map picture, as before.
+
 ## The 3D model
 
 The A-10 is in Blender: see [models/README.md](models/README.md) for how to open

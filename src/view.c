@@ -9,6 +9,7 @@
 #include "model.h"
 #include "cockpit.h"
 #include "tgp.h"
+#include "tex.h"
 #include "noise.h"
 
 #define PI_V 3.14159265f
@@ -542,11 +543,23 @@ void view_draw(void)
     so.stars = G.set.stars;
     so.lights = G.set.lights;
 
+    /* the pod's live picture (zoomed pod screen, a Maverick or a GBU-12 picked): the 3D view is drawn
+     * from the pod instead, in the grey of its heat camera; the zoomed screen covers the rest */
+    R3DCam pod;
+    float lx, ly, lw;
+    int live = m == M_FLY && cockpit_tgp_live(&lx, &ly, &lw);
+    r3d_opt.nvg_grey = 0;
+    if (live) {
+        tgp_camera(&pod, lw / SCREEN_W);
+        c = &pod;
+    }
     scene_light(&G.env, c->x, c->z, c->y);
     /* night vision: brighter the darker it is; on the title screen it stays off */
     r3d_opt.nvg = (G.nvg && m != M_TITLE) ? 1.1f + 2.8f * SL.night : 0;
+    if (live) { r3d_opt.nvg = 0.8f + 2.4f * SL.night; r3d_opt.nvg_grey = 1; }
     r3d_begin(0);
     r3d_set_camera(c);
+    if (live) tex_thermal(1);
     scene_draw(&G.env, &so, G.time_real);
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
     if (m != M_TITLE) eject_draw();     /* the seat, the chute and the rescue helicopter */
@@ -558,7 +571,10 @@ void view_draw(void)
 
     Xform xf;
     plane_xf(a, &xf);
-    if (m == M_CABIN) {
+    if (live) {
+        /* no jet and no cockpit in the pod's picture */
+        tex_thermal(0);
+    } else if (m == M_CABIN) {
         r3d_flush();
         model_draw_plane(a, &xf, 1, G.time_real);
         r3d_flush();

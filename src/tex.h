@@ -36,5 +36,8 @@ void tex_init(void);
 R3DTex *tex_a10_skin(void);   /* the A-10 paint texture, loaded on first use */
 /* the painted number at the end of a runway, e.g. 9 or 27; made when first needed */
 const R3DTex *tex_runway_number(int number);
+/* the targeting pod's heat camera: 1 swaps every texture in TEX for a grey copy (made the first time),
+ * 0 puts the colour ones back */
+void tex_thermal(int on);
 
 #endif

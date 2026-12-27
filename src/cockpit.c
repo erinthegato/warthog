@@ -473,6 +473,7 @@ static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
     static const char *FN[TGP_FOVS] = {"WIDE", "NAR", "ZOOM"}, *FS[TGP_FOVS] = {"W", "N", "Z"};
     pn_text(&sm, TX0 + 1, TY0 + 1, MG, p->t ? FS[tgp_fov_idx()] : FN[tgp_fov_idx()]);
     pn_text_r(&sm, TX0 + TW - 1, TY0 + 1, MG, trk >= 0 ? (p->t ? "PT" : "POINT") : (p->t ? "" : "AREA"));
+    if (p->t && tgp_live_weapon() && fmodf(g_tgp_blink, 1.0f) < 0.7f) pn_text_c(&sm, 32, TY0 + 1, MG, "LIVE");
     /* the bottom row: range, the laser, and what is wrong */
     char b[16];
     if (in->metric) snprintf(b, sizeof b, "%.1fK", range / 1000);
@@ -565,7 +566,13 @@ int cockpit_mfd_touch(float tx, float ty, int *osb)
         if (fabsf(ZX + x * ZS - tx) < 34 && fabsf(ZY + y * ZS - ty) < 34) { *osb = i; return ACT_MFD_OSB; }
     }
     /* the pod's picture: a tap there turns the pod to that spot (or locks the vehicle there) */
-    if (g_page[g_zoom] == PG_TGP) {
+    float lx, ly, lw;
+    if (cockpit_tgp_live(&lx, &ly, &lw)) {
+        if (tx >= lx && tx <= lx + lw && ty >= ly && ty <= ly + lw) {
+            tgp_tap((tx - lx - lw / 2) / (lw / 2), (ty - ly - lw / 2) / (lw / 2));
+            return ACT_NONE;
+        }
+    } else if (g_page[g_zoom] == PG_TGP) {
         tgp_box(1);
         float s = ZS * ZK, ox = ZX + 32 * ZS * (1 - ZK), oy = ZY + 32 * ZS * (1 - ZK);
         float qx = (tx - ox) / s, qy = (ty - oy) / s;
@@ -608,20 +615,10 @@ int cockpit_mfd_osb(int i)
     return ACT_NONE;
 }
 
-void cockpit_mfd_draw_zoom(const Aircraft *a)
+/* the 20 buttons round the zoomed screen and their words (on a dark patch over the live picture) */
+static void draw_osbs(int side, int backing)
 {
-    if (g_zoom < 0) return;
-    int side = g_zoom;
-    float x0 = ZX, y0 = ZY, w = 64 * ZS;
-    gfx_rect(0, 0, 960, 544, RGBA(0, 0, 0, 110));
-    gfx_rect(x0, y0, w, w, RGB(30, 31, 33));
-    gfx_frame(x0, y0, w, w, 2, RGB(70, 72, 76));
-    gfx_rect(x0 + 5 * ZS, y0 + 5 * ZS, 54 * ZS, 54 * ZS, RGB(4, 8, 6));
-    /* the page itself, a bit smaller than the screen so the buttons' words fit round it */
-    float k = ZK;
-    Pen pg = {NULL, x0 + 32 * ZS * (1 - k), y0 + 32 * ZS * (1 - k), ZS * k, 5.5f};
-    mfd_page(&pg, g_page[side], a, &g_info, 0);
-    /* the buttons and their words */
+    float x0 = ZX, y0 = ZY;
     Pen lb = {NULL, x0, y0, ZS, 3.0f};
     for (int i = 0; i < 20; i++) {
         float x, y;
@@ -636,9 +633,120 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
         float tw = pn_tw(&lb, s);
         float lx = i / 5 == 1 ? 58 - tw : i / 5 == 3 ? 6 : x - tw / 2;
         float ly = i / 5 == 0 ? 6 : i / 5 == 2 ? 54 : y - 3.5f;
+        if (backing && !lit) pn_rect(&lb, lx - 0.8f, ly + 0.8f, tw + 1.6f, 5.2f, RGBA(0, 0, 0, 150));
         if (lit) pn_rect(&lb, lx - 0.6f, ly + 1.2f, tw + 1.2f, 4.6f, MG);
         pn_text(&lb, lx, ly, c, s);
     }
+}
+
+/* the live picture fills the zoomed screen's glass: 54 squares across, in the middle of the screen */
+#define LV_W (54 * ZS)
+#define LV_X (ZX + 5 * ZS)
+#define LV_Y (ZY + 5 * ZS)
+
+int cockpit_tgp_live(float *x, float *y, float *w)
+{
+    if (g_zoom < 0 || g_page[g_zoom] != PG_TGP || !tgp_live_weapon() || !view_in_cockpit()) return 0;
+    if (x) *x = LV_X;
+    if (y) *y = LV_Y;
+    if (w) *w = LV_W;
+    return 1;
+}
+
+/* the marks over the live picture: the cross, the lens, the lock's corners and the bottom row */
+static void draw_tgp_live(void)
+{
+    float x0 = LV_X, y0 = LV_Y, w = LV_W, cx = x0 + w / 2, cy = y0 + w / 2, h = w / 2;
+    (void)y0;
+    u32 mk = RGB(20, 24, 22), lt = RGB(235, 240, 236);
+    int masked = tgp_masked();
+    u32 cc = masked ? RGB(140, 140, 140) : mk;
+    /* the cross, with a gap in the middle (black, with a light edge so it shows on dark ground too) */
+    for (int k = 0; k < 2; k++) {
+        float lw = k ? 1.6f : 3.6f;
+        u32 c = k ? cc : RGBA(235, 240, 236, 120);
+        gfx_line(x0 + 4, cy, cx - 14, cy, lw, c); gfx_line(cx + 14, cy, x0 + w - 4, cy, lw, c);
+        gfx_line(cx, y0 + 4, cx, cy - 14, lw, c); gfx_line(cx, cy + 14, cx, y0 + w - 4, lw, c);
+    }
+    /* the vehicle it follows: corner brackets */
+    int trk = tgp_track();
+    const Target *t;
+    int n = weapons_targets(&t);
+    if (trk >= 0 && trk < n) {
+        float u, v, dist, rad, hgt;
+        if (tgp_project(t[trk].x, t[trk].y + 1, t[trk].z, &u, &v, &dist)) {
+            weapons_target_size(t[trk].kind, &rad, &hgt);
+            float bx = cx + u * h, by = cy + v * h;
+            float s = fmaxf(10, fminf(80, rad * 1.6f / dist / tanf(tgp_fov() * 0.5f) * h)) + 6, k = s * 0.45f;
+            if (fabsf(u) < 1.1f && fabsf(v) < 1.1f)
+                for (int i = 0; i < 4; i++) {
+                    float sx = i & 1 ? 1 : -1, sy = i & 2 ? 1 : -1, px = bx + sx * s, py = by + sy * s;
+                    gfx_line(px, py, px - sx * k, py, 2.2f, lt); gfx_line(px, py, px, py - sy * k, 2.2f, lt);
+                }
+        }
+    }
+    /* top (under the page buttons): the weapon it is for and what it follows; bottom: range, the
+     * laser, ARM or SAFE */
+    int sel = weapons_selected();
+    float ty = ZY + 12.8f * ZS, by = ZY + 47.5f * ZS;
+    char b[40];
+    snprintf(b, sizeof b, "%s   %s", sel == WPN_MAVERICK ? "MAV" : "GBU-12", trk >= 0 ? "POINT" : "AREA");
+    float tw = gfx_text_width(15, b);
+    gfx_rect(cx - tw / 2 - 6, ty - 3, tw + 12, 21, RGBA(0, 0, 0, 140));
+    gfx_text_c(cx, ty, 15, lt, b);
+    float r = tgp_range();
+    char rb[16];
+    if (g_info.metric) snprintf(rb, sizeof rb, "%.1f KM", r / 1000);
+    else snprintf(rb, sizeof rb, "%.1f NM", r / 1852);
+    const char *ls = tgp_laser_armed() ? "LASER ARM" : "LASER SAFE";
+    int lon = tgp_lasing() && fmodf(g_tgp_blink, 0.5f) < 0.3f;
+    snprintf(b, sizeof b, "%s   %s   %s", rb, masked ? "MASK" : lon ? "L" : " ", ls);
+    tw = gfx_text_width(15, b);
+    gfx_rect(cx - tw / 2 - 6, by - 3, tw + 12, 21, RGBA(0, 0, 0, 140));
+    float bx = cx - tw / 2;
+    gfx_text(bx, by, 15, lt, rb);
+    bx += gfx_text_width(15, rb) + gfx_text_width(15, "   ");
+    if (masked) gfx_text(bx, by, 15, RGB(255, 190, 70), "MASK");
+    else if (lon) gfx_text(bx, by, 15, RGB(255, 80, 60), "L");
+    gfx_text_r(cx + tw / 2, by, 15, tgp_laser_armed() ? lt : RGB(255, 190, 70), ls);
+}
+
+void cockpit_mfd_draw_zoom(const Aircraft *a)
+{
+    if (g_zoom < 0) return;
+    if (cockpit_tgp_live(NULL, NULL, NULL)) {
+        /* the live picture is the 3D view under this: cover the rest of the screen, not the glass */
+        int side = g_zoom;
+        float x0 = ZX, y0 = ZY, w = 64 * ZS;
+        g_tgp_blink += 1 / 60.0f;
+        gfx_rect(0, 0, 960, y0, RGB(8, 9, 10));
+        gfx_rect(0, y0 + w, 960, 544 - y0 - w, RGB(8, 9, 10));
+        gfx_rect(0, y0, x0, w, RGB(8, 9, 10));
+        gfx_rect(x0 + w, y0, 960 - x0 - w, w, RGB(8, 9, 10));
+        u32 bz = RGB(30, 31, 33);
+        gfx_rect(x0, y0, w, LV_Y - y0, bz);
+        gfx_rect(x0, LV_Y + LV_W, w, y0 + w - LV_Y - LV_W, bz);
+        gfx_rect(x0, LV_Y, LV_X - x0, LV_W, bz);
+        gfx_rect(LV_X + LV_W, LV_Y, x0 + w - LV_X - LV_W, LV_W, bz);
+        gfx_frame(x0, y0, w, w, 2, RGB(70, 72, 76));
+        gfx_frame(LV_X - 1, LV_Y - 1, LV_W + 2, LV_W + 2, 1, RGB(12, 14, 12));
+        draw_tgp_live();
+        draw_osbs(side, 1);
+        gfx_text_c(480, y0 + w + 4 > 530 ? 530 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
+        (void)a;
+        return;
+    }
+    int side = g_zoom;
+    float x0 = ZX, y0 = ZY, w = 64 * ZS;
+    gfx_rect(0, 0, 960, 544, RGBA(0, 0, 0, 110));
+    gfx_rect(x0, y0, w, w, RGB(30, 31, 33));
+    gfx_frame(x0, y0, w, w, 2, RGB(70, 72, 76));
+    gfx_rect(x0 + 5 * ZS, y0 + 5 * ZS, 54 * ZS, 54 * ZS, RGB(4, 8, 6));
+    /* the page itself, a bit smaller than the screen so the buttons' words fit round it */
+    float k = ZK;
+    Pen pg = {NULL, x0 + 32 * ZS * (1 - k), y0 + 32 * ZS * (1 - k), ZS * k, 5.5f};
+    mfd_page(&pg, g_page[side], a, &g_info, 0);
+    draw_osbs(side, 0);
     gfx_text_c(480, y0 + w + 4 > 530 ? 530 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
 }
 

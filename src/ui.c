@@ -417,7 +417,10 @@ static void hud_fly(void)
     } else if (cockpit && level < 2 && a->park_brake) {
         gfx_text_r(SCREEN_W - 12, 52, 16, C_WARN, "PARK BRAKE");
     }
-    if (cockpit) {
+    /* the pod's live picture is up: the 3D view is the pod's, so the HUD's marks would be in the wrong
+     * places (the zoomed screen covers the rest anyway) */
+    int pod_live = cockpit && cockpit_tgp_live(NULL, NULL, NULL);
+    if (cockpit && !pod_live) {
         draw_hud(a);
         if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
     }
@@ -456,8 +459,10 @@ static void hud_fly(void)
             gfx_text(22, SCREEN_H - 38, 16, here ? C_GOOD : C_TEXT, buf);
         }
     }
-    weapons_hud(cockpit, level);
-    campaign_hud(cockpit);
+    if (!pod_live) {
+        weapons_hud(cockpit, level);
+        campaign_hud(cockpit);
+    }
     /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
@@ -1313,6 +1318,7 @@ static void help_draw(void)
         "Armed, in the air: X (hold) fires the gun, Circle drops a bomb or fires a rocket pair or Maverick",
         "Triangle: next weapon    Square: lock the next target (Mavericks need a lock, GBU-12s steer to it)",
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
+        "Pod: with a Maverick or GBU-12, zoom the TGP screen for its live heat camera. Tap a vehicle to lock it.",
         "MiGs: choose AIM-9, put the MiG in the circle, wait for the tone, then Circle. Gun: put the small ring on it.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
