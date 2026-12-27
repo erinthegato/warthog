@@ -15,6 +15,9 @@ enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_S
 enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED, CS_LOST };
 
 #define CAMP_OFFERS 3
+/* when a sortie flies and in what weather */
+enum { WHEN_DAY, WHEN_DAWN, WHEN_DUSK, WHEN_NIGHT, WHEN_COUNT };
+enum { SKY_CLEAR, SKY_CLOUDY, SKY_RAIN, SKY_FOG, SKY_COUNT };
 #define CAMP_RADIO 3          /* radio lines kept on screen */
 
 typedef struct {
@@ -54,6 +57,7 @@ typedef struct {
     float sector[CAMP_SECTORS];   /* how far the front is from the base in each sector (km) */
     Pilot rec;                
     int wing_off;             /* fly without a wingman */
+    unsigned char offer_when[CAMP_OFFERS], offer_sky[CAMP_OFFERS];   /* each offer's time of day and weather */
     /* ---- this sortie (not kept) ---- */
     float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
     int war_sector;           /* where the ground war moved the front by itself today */
@@ -65,6 +69,7 @@ typedef struct {
     unsigned medal_new;
     int state;                /* CS_* */
     Mission m;
+    int m_when, m_sky;        /* this sortie's time of day and weather */
     int airborne;             /* took off since the sortie started */
     int enemies, friendlies;  /* how many were put down */
     int fr_lost;              /* friendlies hit by you */
@@ -116,7 +121,12 @@ void campaign_abort(void);         /* give up this sortie (no debrief) */
 int campaign_want_debrief(void);   /* the sortie is over and the jet is parked at base */
 void campaign_debrief_begin(void); /* work out the results for the debrief screen */
 void campaign_finish(void);        /* after the debrief: move the front, new offers, save */
-void campaign_set_offer(int i, int type);   /* make offer i a mission of this type (the tests use it) */
+void campaign_set_offer(int i, int type);   /* make offer i a mission of this type (the tests use it): day, clear */
+void campaign_set_conditions(int i, int when, int sky);   /* the tests: offer i's time of day and weather */
+const char *campaign_when_name(int when);  /* "Dusk" */
+const char *campaign_sky_name(int sky);    /* "Rain" */
+float campaign_when_hour(int when);
+int campaign_weather(int setting);         /* the sky's weather mode: the sortie's while one is on, else setting */        /* the hour a sortie at that time of day takes off */
 /* the front line and the target on the world map */
 void campaign_map(void (*to_screen)(double x, double z, float *px, float *py));
 const char *campaign_dir_word(float ang);   /* "north-east" */

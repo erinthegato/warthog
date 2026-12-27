@@ -808,6 +808,7 @@ void scene_draw(const Env *env, const SceneOptions *opt, float time_real)
     float end = range * 0.92f * (1 - 0.8f * fog);
     float rain = env_rain(env, cam->x, cam->z);
     end *= 1 - 0.45f * rain;
+    if (env->mode == WX_FOG) end = fminf(end, 2600.0f);   /* a fog mission: the ground fades out past a couple of km */
     SL.fog_end = end;
     SL.fog_start = end * (0.25f + 0.2f * (1 - fog));
     r3d_set_fog(SL.fog_r, SL.fog_g, SL.fog_b, SL.fog_start, SL.fog_end);

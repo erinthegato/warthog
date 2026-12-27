@@ -1687,6 +1687,15 @@ static void pilot_draw(void)
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "triangle or O: back to the missions");
 }
 
+/* "Dusk, rain" */
+static void brief_conditions(int i, char *buf, size_t n)
+{
+    char sky[16];
+    snprintf(sky, sizeof sky, "%s", campaign_sky_name(CAMP.offer_sky[i]));
+    sky[0] = (char)(sky[0] - 'A' + 'a');
+    snprintf(buf, n, "%s, %s", campaign_when_name(CAMP.offer_when[i]), sky);
+}
+
 static void brief_draw(void)
 {
     char buf[160];
@@ -1703,8 +1712,9 @@ static void brief_draw(void)
         else gfx_rect(48, y, 300, 56, RGBA(255, 255, 255, 18));
         gfx_text(60, y + 7, 19, C_TEXT, campaign_type_name(m->type));
         static const char *thr[3] = {"light threat", "medium threat", "heavy threat"};
-        snprintf(buf, sizeof buf, "grid %s   %s", m->grid, thr[m->threat]);
-        gfx_text(60, y + 33, 13, m->threat == 2 ? C_WARN : C_DIM, buf);
+        gfx_text(60, y + 33, 13, m->threat == 2 ? C_WARN : C_DIM, thr[m->threat]);
+        brief_conditions(i, buf, sizeof buf);
+        gfx_text_r(340, y + 33, 13, CAMP.offer_when[i] == WHEN_DAY && CAMP.offer_sky[i] == SKY_CLEAR ? C_DIM : C_ACC, buf);
     }
     int rk = campaign_rank(CAMP.score);
     snprintf(buf, sizeof buf, "%s Warthog  %d", campaign_rank_short(rk), CAMP.score);
@@ -1720,6 +1730,8 @@ static void brief_draw(void)
     int n = campaign_brief(m, lines, 8);
     gfx_panel(366, 96, SCREEN_W - 416, 300);
     gfx_text(382, 106, 19, C_ACC, campaign_type_name(m->type));
+    brief_conditions(G.cursor2 < CAMP_OFFERS ? G.cursor2 : 0, buf, sizeof buf);
+    gfx_text_r(SCREEN_W - 66, 110, 15, C_TEXT, buf);
     for (int i = 0; i < n; i++) {
         float sz = 14, w = gfx_text_width(sz, lines[i]), room = SCREEN_W - 416 - 32;
         if (w > room) sz *= room / w;

@@ -1393,6 +1393,8 @@ static void update_threats(float dt)
         if (TH.beep_t <= 0) { TH.beep_t = 0.7f; audio_play(SND_CAUTION, 0.6f, 1.3f); }
     } else TH.beep_t = 0;
     int jet_ok = !a->crashed && !a->on_ground && G.mode != M_WALK && G.mode != M_DRIVE;
+    /* guns and missile teams aim by eye: in thick fog they see the jet later (the SAM's radar doesn't care) */
+    float eye = 1 - 0.45f * env_fog(&G.env, a->x, a->z);
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
         if (!t->alive || t->side || t->group != 1) continue;
@@ -1411,7 +1413,8 @@ static void update_threats(float dt)
         if (jet_ok) {
             double dx = a->x - t->x, dy = a->y - t->y, dz = a->z - t->z;
             double d = sqrt(dx * dx + dy * dy + dz * dz);
-            int reach = d <= sh->range && dy <= sh->max_up && a->agl >= sh->min_agl;   /* min_agl: under the radar */
+            float rng = t->kind == TGT_SAM ? sh->range : sh->range * eye;
+            int reach = d <= rng && dy <= sh->max_up && a->agl >= sh->min_agl;   /* min_agl: under the radar */
             if (t->kind == TGT_SAM && reach) {
                 /* the radar looks twice a second, and the jet's warning shows while it can see you */
                 t->burst -= dt;
