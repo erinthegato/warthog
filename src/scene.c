@@ -497,6 +497,9 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
 
 static const R3DTex *g_tex;
 static int g_flags;
+static int g_indoor;       /* box(): lit by the lamps inside, not the sun */
+static unsigned g_open;    /* 1 << BB_*: buildings you are near enough to walk into (rooms.c draws their walls) */
+static int64_t g_open_cell;   /* ... at this airport */
 
 /* a flat rectangle on the ground in airport space (x across, z along) */
 static void ground_rect(float x0, float z0, float x1, float z1, float y, float u0, float v0, float u1, float v1, const uint8_t *c)
@@ -528,7 +531,12 @@ static void box(float x, float y, float z, float sx, float h, float sz, int wall
                       N[f][0] * g_ap_rot[2] + N[f][1] * g_ap_rot[5] + N[f][2] * g_ap_rot[8]};
         int t = f == 4 ? roof_tex : wall_tex;
         uint8_t c[3];
-        if (t >= 0) scene_shade(n, 128, 128, 128, c);
+        if (g_indoor) {
+            /* lit by the lamps inside: the same day and night, tops brightest */
+            float k = f == 4 ? 1.0f : f < 2 ? 0.86f : 0.74f;
+            int rr = t >= 0 ? 128 : r, gg = t >= 0 ? 128 : g, bb = t >= 0 ? 128 : b;
+            c[0] = (uint8_t)fminf(255, rr * k); c[1] = (uint8_t)fminf(255, gg * k); c[2] = (uint8_t)fminf(255, bb * k);
+        } else if (t >= 0) scene_shade(n, 128, 128, 128, c);
         else scene_shade(n, r, g, b, c);
         float us = W[f] / tex_m, vs = f == 4 ? sz / tex_m : h / tex_m;
         if (t == T_TERMINAL || t == T_TOWER_CAB) vs = 1;
@@ -541,6 +549,35 @@ static void box(float x, float y, float z, float sx, float h, float sz, int wall
 }
 
 float g_ap_rot[9];
+
+/* ---- for rooms.c: the buildings you can walk into are drawn there, wall by wall ---- */
+void scene_open_buildings(int64_t cell, unsigned mask) { g_open_cell = cell; g_open = mask; }
+static unsigned open_at(const Airport *a) { return a->cell == g_open_cell ? g_open : 0; }
+
+void scene_airport_frame(const Airport *a)
+{
+    rot_from_hpb(g_ap_rot, a->hdg, 0, 0);
+    r3d_set_model(a->x, a->elev, a->z, g_ap_rot, 1);
+}
+
+void scene_box(float across, float y, float along, float wide, float h, float len, int wall_tex, int roof_tex, u32 col, float tex_m, int indoor)
+{
+    g_indoor = indoor;
+    box(across, y, along, wide, h, len, wall_tex, roof_tex, COL_R(col), (int)((col >> 8) & 255u), (int)((col >> 16) & 255u), tex_m);
+    g_indoor = 0;
+}
+
+void scene_flat(float x0, float z0, float x1, float z1, float y, u32 col, int down)
+{
+    uint8_t c[3] = {(uint8_t)COL_R(col), (uint8_t)((col >> 8) & 255u), (uint8_t)((col >> 16) & 255u)};
+    if (down) {
+        R3DVert q[4] = {vtx(x0, y, z0, 0, 0, c), vtx(x1, y, z0, 0, 0, c), vtx(x1, y, z1, 0, 0, c), vtx(x0, y, z1, 0, 0, c)};
+        r3d_quad(&q[0], &q[1], &q[2], &q[3], NULL, 0);
+    } else {
+        R3DVert q[4] = {vtx(x0, y, z0, 0, 0, c), vtx(x0, y, z1, 0, 0, c), vtx(x1, y, z1, 0, 0, c), vtx(x1, y, z0, 0, 0, c)};
+        r3d_quad(&q[0], &q[1], &q[2], &q[3], NULL, R3D_DECAL);
+    }
+}
 
 static void light_dot(float x, float y, float z, float s, int r, int g, int b)
 {
@@ -626,10 +663,11 @@ static void draw_base(const Airport *a, float dist, const SceneOptions *opt)
         float x = b[i].across, z = b[i].along, w = b[i].wide, l = b[i].len, h = b[i].h;
         switch (b[i].kind) {
         case BB_HQ:
-            box(x, 0, z, w, h, l, T_BRICK, T_ROOF, 0, 0, 0, 4);
+            if (!(open_at(a) & (1u << BB_HQ))) box(x, 0, z, w, h, l, T_BRICK, T_ROOF, 0, 0, 0, 4);
             break;
-        case BB_HQ_PORCH:
-            box(x, 0, z, w, h, l, -1, -1, 70, 72, 60, 4);
+        case BB_HQ_PORCH:   /* a roof on two posts over the door */
+            box(x - w / 2 + 0.2f, 0, z - l / 2 + 0.2f, 0.25f, h, 0.25f, -1, -1, 70, 72, 60, 4);
+            box(x - w / 2 + 0.2f, 0, z + l / 2 - 0.2f, 0.25f, h, 0.25f, -1, -1, 70, 72, 60, 4);
             box(x - 0.1f, h, z, w + 0.4f, 0.3f, l + 1, -1, -1, 150, 150, 140, 4);
             if (opt->lights && SL.night > 0.3f) light_dot(x - w / 2 - 0.3f, h - 0.3f, z, 0.4f, k, k * 8 / 10, k / 2);
             break;
@@ -639,7 +677,7 @@ static void draw_base(const Airport *a, float dist, const SceneOptions *opt)
             if (opt->lights && SL.night > 0.3f) light_dot(x, h - 1.4f, z + (z < sq[0] + 110 ? l / 2 + 0.3f : -l / 2 - 0.3f), 0.5f, k, k * 8 / 10, k / 2);
             break;
         case BB_MESS:
-            box(x, 0, z, w, h, l, -1, -1, 196, 186, 160, 4);
+            if (!(open_at(a) & (1u << BB_MESS))) box(x, 0, z, w, h, l, -1, -1, 196, 186, 160, 4);
             box(x, h, z, w + 0.6f, 0.5f, l + 0.6f, -1, -1, 120, 60, 50, 4);
             break;
         case BB_MOTOR_POOL:
@@ -716,7 +754,7 @@ static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
     float td = a->size == AP_STRIP ? 10 : 30;
     box((float)t.across + td / 2 - 6, 0, (float)t.along, td, th, tl, a->size == AP_STRIP ? T_BRICK : T_TERMINAL, T_ROOF, 0, 0, 0, a->size == AP_STRIP ? 4 : 16);
     float hs = a->size == AP_STRIP ? 18 : 40;
-    box((float)h.across, 0, (float)h.along, hs * 0.8f, hs * 0.35f, hs, T_HANGAR, T_ROOF, 0, 0, 0, 8);
+    if (!(open_at(a) & (1u << BB_HANGAR))) box((float)h.across, 0, (float)h.along, hs * 0.8f, hs * 0.35f, hs, T_HANGAR, T_ROOF, 0, 0, 0, 8);
     if (a->size != AP_STRIP) {
         float tht = a->size == AP_REGIONAL ? 18 : 32;
         box((float)tw.across, 0, (float)tw.along, 5, tht, 5, -1, -1, 190, 188, 180, 8);

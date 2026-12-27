@@ -79,7 +79,8 @@ enum {
 };
 
 /* what X would use while walking (G.walk_target) */
-enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO };
+enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO,
+       WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD };   /* the last five: inside the rooms (rooms.c) */
 
 /* the steps of boarding (G.board_phase) */
 enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };

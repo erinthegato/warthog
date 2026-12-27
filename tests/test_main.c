@@ -26,6 +26,7 @@
 #include "../src/training.h"
 #include "../src/radio.h"
 #include "../src/crew.h"
+#include "../src/rooms.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 
@@ -439,23 +440,35 @@ static void car_test(const Airport *ap)
     G.walk_x = x; G.walk_z = z; G.walk_yaw = ap->hdg + 1.5708f - 0.45f; G.look_pitch = 0.05f;
     run(0.3f);
     snap("20i_main_base_ops");
+    /* walk in through the door, up the aisle of the briefing room */
+    double hq_wall = door.across + 1.5 + 2.4;
+    double keep_cx = G.car_x, keep_cz = G.car_z;   /* the car is parked at the porch: move it out of the way */
+    airport_point(ap, door.along - 30, door.across - 30, &G.car_x, &G.car_z);
     airport_point(ap, door.along, door.across - 1.0, &x, &z);
     G.walk_x = x; G.walk_z = z; G.walk_yaw = ap->hdg + 1.5708f;
+    in.ly = -1; run(3.5f); in.ly = 0;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac > hq_wall + 1.0 && fabs(al - door.along) < 1.0, "walking through the ops building's door should take you inside (%.1f across, wall at %.1f)", ac, hq_wall);
+    rooms_spot(ap, 0, &x, &z);
+    G.walk_x = x; G.walk_z = z;
     run(0.3f);
-    CHECK(G.walk_target == WT_HQ, "at the ops building's door X should open it (target %d, '%s')", G.walk_target, G.walk_prompt);
+    CHECK(G.walk_target == WT_HQ, "at the front of the briefing room X should open the briefing (target %d, '%s')", G.walk_target, G.walk_prompt);
     if (CAMP.state == CS_NONE) {
         press(BTN_CROSS);
-        CHECK(G.mode == M_BRIEF, "X at the ops building should open the briefing (mode %d)", G.mode);
+        CHECK(G.mode == M_BRIEF, "X in the briefing room should open the briefing (mode %d)", G.mode);
         run(0.2f);
         snap("20k_ops_briefing");
         press(BTN_CIRCLE);
         press(BTN_CIRCLE);
         CHECK(G.mode == M_WALK, "backing out of the briefing should leave you walking (mode %d)", G.mode);
     }
-    /* walking into the building is blocked too */
+    /* the walls beside the door still stop you */
+    airport_point(ap, door.along + 6, door.across, &x, &z);
+    G.walk_x = x; G.walk_z = z; G.walk_yaw = ap->hdg + 1.5708f;
     in.ly = -1; run(2); in.ly = 0;
     airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
-    CHECK(ac < door.across + 1.5, "walking should stop at the ops building's porch (%.1f)", ac);
+    CHECK(ac < hq_wall, "walking into the ops building's wall should stop you (%.1f, wall at %.1f)", ac, hq_wall);
+    G.car_x = keep_cx; G.car_z = keep_cz;
     G.look_pitch = 0;
     /* night: headlights */
     double t0 = G.env.time;
@@ -2240,6 +2253,128 @@ static int find_pause(const char *what)
     return 0;
 }
 
+/* the rooms: walk into the briefing room, the mess hall and the hangar; use what's inside */
+static int toast_has(const char *what)
+{
+    for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0 && strstr(G.toast[i].text, what)) return 1;
+    return 0;
+}
+
+static int room_of(const Airport *ap, int kind, AirportBuilding *out)
+{
+    AirportBuilding b[16];
+    int n = airport_buildings(ap, b, 16);
+    for (int i = 0; i < n; i++) if (b[i].kind == kind) { *out = b[i]; return 1; }
+    return 0;
+}
+
+static void walk_at(const Airport *ap, double along, double across, float face, float pitch)
+{
+    double x, z;
+    airport_point(ap, along, across, &x, &z);
+    G.mode = M_WALK;
+    G.walk_x = x; G.walk_z = z; G.walk_y = scene_ground(x, z);
+    G.walk_yaw = (float)ap->hdg + face; G.look_pitch = pitch;
+    run(0.3f);
+}
+
+static int inside_room(const Airport *ap, const AirportBuilding *b)
+{
+    double al, ac;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    return fabs(al - b->along) < b->len / 2 - 0.3 && fabs(ac - b->across) < b->wide / 2 - 0.3;
+}
+
+static void rooms_test(const Airport *ap)
+{
+    campaign_abort();
+    crew_reset();
+    G.set.weather = WX_CLEAR;
+    G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 13.0 * 3600.0;
+    park_at(ap);
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    const float FWD = 1.5708f;   /* facing +across, away from the runway */
+    AirportBuilding hq, mess, hangar;
+    CHECK(room_of(ap, BB_HQ, &hq) && room_of(ap, BB_MESS, &mess) && room_of(ap, BB_HANGAR, &hangar), "the base has its ops building, mess hall and hangar");
+    double x, z, al, ac;
+
+    /* the briefing room, from the back by the door */
+    walk_at(ap, hq.along + 0.3, hq.across - hq.wide / 2 + 1.2, FWD, -0.08f);
+    snap("124_briefing_room");
+    walk_at(ap, hq.along - 6, hq.across - 5, FWD + 1.1f, -0.2f);
+    snap("125_map_table");
+    rooms_spot(ap, 3, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_MAPTABLE, "at the map table X should open the world map (target %d, '%s')", G.walk_target, G.walk_prompt);
+    press(BTN_CROSS);
+    CHECK(G.mode == M_MAP, "X at the map table opens the map (mode %d)", G.mode);
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_WALK, "closing the map leaves you in the briefing room (mode %d)", G.mode);
+    rooms_spot(ap, 5, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_RECORD, "at the duty desk X should read out your record (target %d)", G.walk_target);
+    press(BTN_CROSS);
+    CHECK(toast_has("Duty officer"), "the duty officer tells you your record");
+    /* the benches are in the way, the aisle is not */
+    walk_at(ap, hq.along + 3.6, hq.across - 6.5, FWD, 0);
+    in.ly = -1; run(1.5f); in.ly = 0;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac < hq.across - 4.6 - 0.2, "a bench should stop you (%.1f, bench at %.1f)", ac - hq.across, -4.6);
+
+    /* the mess hall: in through its door */
+    walk_at(ap, mess.along, mess.across - mess.wide / 2 - 3, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    CHECK(inside_room(ap, &mess), "walking through the mess hall door takes you inside");
+    walk_at(ap, mess.along - 1.2, mess.across - mess.wide / 2 + 1.0, FWD + 0.15f, -0.1f);
+    snap("126_mess_hall");
+    rooms_spot(ap, 1, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_MEAL, "at the counter X gets you a meal (target %d)", G.walk_target);
+    press(BTN_CROSS);
+    CHECK(toast_has("Cook:"), "the cook tells you what's for food");
+    rooms_spot(ap, 4, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_NEWS, "at the news board X reads it (target %d)", G.walk_target);
+    press(BTN_CROSS);
+    CHECK(toast_has("News"), "the news board tells you how the war is going");
+
+    /* the hangar: the spare jet inside, seen through the big door */
+    walk_at(ap, hangar.along - 4, hangar.across - hangar.wide / 2 - 14, FWD, 0.05f);
+    snap("127_hangar_door");
+    walk_at(ap, hangar.along, hangar.across - hangar.wide / 2 - 3, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    CHECK(inside_room(ap, &hangar), "walking through the hangar door takes you inside");
+    rooms_spot(ap, 2, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_CHIEF, "at the crew chief's desk X asks about your jet (target %d)", G.walk_target);
+    press(BTN_CROSS);
+    CHECK(toast_has("Crew chief"), "the crew chief tells you how your jet is");
+    walk_at(ap, hangar.along + 14, hangar.across + 8, -FWD - 0.7f, -0.1f);
+    snap("128_hangar_inside");
+    /* the car fits through the hangar's door, but the walls still stop it */
+    airport_point(ap, hangar.along, hangar.across - hangar.wide / 2 - 12, &x, &z);
+    G.car_placed = 1; G.car_x = x; G.car_z = z; G.car_y = scene_ground(x, z);
+    G.car_yaw = (float)ap->hdg + FWD - 0.0f; G.car_speed = 0;
+    G.mode = M_DRIVE;
+    in.held |= BTN_R; run(3); in.held &= ~BTN_R;
+    for (int i = 0; i < 60 * 4 && G.car_speed > 0.3f; i++) frame();
+    airport_local(ap, G.car_x, G.car_z, &al, &ac);
+    CHECK(ac > hangar.across - hangar.wide / 2 + 2, "the car can drive into the hangar (%.1f, door at %.1f)", ac - hangar.across, -hangar.wide / 2);
+    G.mode = M_WALK;
+    airport_point(ap, hangar.along - 60, hangar.across - 40, &x, &z);
+    G.car_x = x; G.car_z = z;
+
+    /* at night the rooms keep their lamps on */
+    G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;
+    walk_at(ap, hq.along + 0.3, hq.across - hq.wide / 2 + 1.2, FWD, -0.08f);
+    snap("129_briefing_night");
+    G.env.time = env_day(&G.env) * 86400.0 + 13.0 * 3600.0;
+    park_at(ap);
+    G.mode = M_FLY;
+    run(0.2f);
+}
+
 /* the ground crew: a fuel truck, two weapons loaders with a lift cart and the crew chief do the work
  * in front of you, one pylon at a time, and SKIP or taxiing away finishes it at once */
 static void crew_cam(float yaw, float pitch, float dist)
@@ -2843,6 +2978,13 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "rooms")) {
+        Airport sap;
+        world_start_airport(&sap);
+        rooms_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "crew")) {
         Airport sap;
         world_start_airport(&sap);
@@ -3238,6 +3380,7 @@ int main(int argc, char **argv)
     radio_test(&ap);
     weather_test(&ap);
     crew_test(&ap);
+    rooms_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);
