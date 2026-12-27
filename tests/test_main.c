@@ -3542,6 +3542,38 @@ int main(int argc, char **argv)
         CHECK(files >= SND_COUNT, "only %d sound files found", files);
     }
 
+    /* the main menu: Training and Free flight start from here and never touch the campaign save */
+    {
+        int had_save = G.has_save;
+        int tr = ui_title_row("Training"), fr = ui_title_row("Free flight");
+        CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
+              "the main menu should list Training, Free flight, Settings and Controls");
+        CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
+        tap(SCREEN_W / 2, 172 + tr * 48 + 24);
+        CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
+        snap("01b_training_from_menu");
+        press(BTN_CIRCLE);
+        CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
+        tap(SCREEN_W / 2, 172 + fr * 48 + 24);
+        run(2);
+        CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
+        CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
+        CHECK(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN, "Free flight should start with the engines running");
+        snap("01c_free_flight");
+        press(BTN_START);
+        int quit = -1;
+        for (int i = 0; i < 22; i++) {
+            if (!strcmp(ui_pause_label(i), "Quit to the main menu")) quit = i;
+            CHECK(strcmp(ui_pause_label(i), "Save game") && strcmp(ui_pause_label(i), "Missions (the war)"),
+                  "Free flight's pause menu should not offer %s", ui_pause_label(i));
+        }
+        CHECK(quit >= 0, "Free flight's pause menu should offer Quit to the main menu");
+        G.cursor = quit;
+        press(BTN_CROSS);
+        CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "Quit should go back to the main menu (mode %d)", G.mode);
+        CHECK(G.has_save == had_save, "Free flight should not write a campaign save");
+    }
+
     /* a new game: same world every run. The jet starts cold, canopy open */
     G.time_real = 1.25f;
     game_new();

@@ -150,6 +150,7 @@ typedef struct {
     float d3_ms, d3_acc;     /* the part of work_ms spent on the 3D picture */ /* how long the Vita spends working on each frame (Show FPS) */
     struct { char text[96]; float t; u32 col; } toast[MAX_TOASTS];
     int has_save;
+    int practice;           /* PR_*: Training or Free flight from the main menu, which never touch the campaign save */
     float chat_t;
     char chat[64];
     int low_fuel_warned;
@@ -213,6 +214,9 @@ FILE *load_open(const char *path);
 /* the pad as the game sees it while you play: the buttons swapped as set in Settings > Gameplay > Buttons */
 Input input_remap(const Input *in);
 void game_new(void);
+/* Training or Free flight from the main menu: the same world as the campaign, no war and nothing saved */
+enum { PR_NONE, PR_TRAIN, PR_FREE };
+void game_practice(int kind);
 void game_recover(void);
 /* a fresh jet at the start of the home runway, engines running (cold = 1: everything off) */
 void game_place_at_base(int cold);
@@ -234,6 +238,7 @@ void ui_hud(void);
 void ui_draw_mode(void);
 void ui_input(const Input *in);
 const char *ui_pause_label(int i);         /* a pause menu line, for the tests */
+int ui_title_row(const char *label);        /* the main menu row with this label, or -1, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */
 void ui_map_image(void);                     /* draw the map picture (instead of the 3D one) */
 void fmt_speed(char *buf, int n, float ms);

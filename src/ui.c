@@ -624,46 +624,77 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_TRAIN, T_FREE, T_SETTINGS, T_HELP };
 
-static int title_items(Item *it)
+/* the main menu: rows from TITLE_Y, TITLE_RH apart */
+#define TITLE_Y 172
+#define TITLE_RH 48
+
+static int title_items(Item *it, const char **about)
 {
     int n = 0;
-    if (G.has_save) { it[n].id = T_CONTINUE; strcpy(it[n].label, "Continue"); it[n++].enabled = 1; }
-    it[n].id = T_NEW; strcpy(it[n].label, "New game"); it[n++].enabled = 1;
-    it[n].id = T_SETTINGS; strcpy(it[n].label, "Settings"); it[n++].enabled = 1;
-    it[n].id = T_HELP; strcpy(it[n].label, "Controls"); it[n++].enabled = 1;
+    #define ADD(ID, TXT, ABOUT) do { it[n].id = ID; strcpy(it[n].label, TXT); it[n].enabled = 1; about[n++] = ABOUT; } while (0)
+    if (G.has_save) ADD(T_CONTINUE, "Continue the campaign", "Back to the war where you left it");
+    ADD(T_NEW, G.has_save ? "New campaign" : "Campaign", "A new war: start the jet at the main base");
+    ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
+    ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
+    ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
+    ADD(T_HELP, "Controls", "What every button and touch does");
+    #undef ADD
     return n;
 }
 
 static void title_draw(void)
 {
     gfx_rect_vgrad(0, 0, SCREEN_W, 170, RGBA(0, 0, 0, 150), RGBA(0, 0, 0, 0));
-    gfx_text_c(SCREEN_W / 2, 40, 64, RGB(255, 255, 255), "WARTHOG");
-    gfx_text_c(SCREEN_W / 2, 112, 22, RGB(200, 230, 255), "an A-10 flight sim for PS Vita");
-    Item it[6];
-    int n = title_items(it);
-    gfx_panel(SCREEN_W / 2 - 160, 300, 320, n * 44 + 20);
-    draw_items(it, n, G.title_cursor, SCREEN_W / 2 - 150, 310, 300, 44);
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 14, RGBA(255, 255, 255, 170), "X: choose   up/down: move   v" GAME_VERSION);
+    gfx_text_c(SCREEN_W / 2, 26, 64, RGB(255, 255, 255), "WARTHOG");
+    gfx_text_c(SCREEN_W / 2, 98, 22, RGB(200, 230, 255), "an A-10 flight sim for PS Vita");
+    Item it[8];
+    const char *about[8];
+    int n = title_items(it, about);
+    gfx_panel(SCREEN_W / 2 - 200, TITLE_Y - 10, 400, n * TITLE_RH + 20);
+    draw_items(it, n, G.title_cursor, SCREEN_W / 2 - 190, TITLE_Y, 380, TITLE_RH);
+    if (G.title_cursor >= 0 && G.title_cursor < n) {
+        float y = TITLE_Y + n * TITLE_RH + 16;
+        float w = gfx_text_width(16, about[G.title_cursor]) + 30;
+        gfx_rect(SCREEN_W / 2 - w / 2, y, w, 30, RGBA(8, 14, 24, 170));
+        gfx_text_c(SCREEN_W / 2, y + 6, 16, RGB(200, 225, 245), about[G.title_cursor]);
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 14, RGBA(255, 255, 255, 170), "X or tap: choose   up/down: move   v" GAME_VERSION);
 }
+
+static int train_from_title;   /* the lesson list was opened from the main menu: O goes back there */
 
 static void title_input(const Input *in)
 {
-    Item it[6];
-    int n = title_items(it);
+    Item it[8];
+    const char *about[8];
+    int n = title_items(it, about);
     G.title_cursor = move_cursor(in, G.title_cursor, n);
     if (in->tapped) {
-        for (int i = 0; i < n; i++) if (in->ty >= 310 + i * 44 && in->ty < 354 + i * 44 && fabsf(in->tx - SCREEN_W / 2) < 160) { G.title_cursor = i; goto choose; }
+        for (int i = 0; i < n; i++) if (in->ty >= TITLE_Y + i * TITLE_RH && in->ty < TITLE_Y + (i + 1) * TITLE_RH && fabsf(in->tx - SCREEN_W / 2) < 200) { G.title_cursor = i; goto choose; }
     }
     if (!(in->pressed & BTN_CROSS)) return;
 choose:
+    audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
     switch (it[G.title_cursor].id) {
     case T_CONTINUE: if (!game_load()) toast(C_BAD, "Could not load the save"); break;
     case T_NEW: if (G.has_save) { G.mode = M_CONFIRM_NEW; G.cursor = 1; } else game_new(); break;
+    case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
+    case T_FREE: game_practice(PR_FREE); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }
+}
+
+/* the main menu row with this label (-1 if it isn't there), for the tests */
+int ui_title_row(const char *label)
+{
+    Item it[8];
+    const char *about[8];
+    int n = title_items(it, about);
+    for (int i = 0; i < n; i++) if (strcmp(it[i].label, label) == 0) return i;
+    return -1;
 }
 
 /* ---- pause ---- */
@@ -679,7 +710,7 @@ static int pause_items(Item *it)
     int at = game_at_airport(&ap);
     #define ADD(ID, TXT, EN) do { it[n].id = ID; snprintf(it[n].label, sizeof it[n].label, "%s", TXT); it[n++].enabled = EN; } while (0)
     ADD(P_RESUME, "Resume", 1);
-    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active())
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active() && !G.practice)
         ADD(P_MISSIONS, "Missions (the war)", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && replay_available() && !training_active())
         ADD(P_REPLAY, "Watch the last sortie", 1);
@@ -702,8 +733,8 @@ static int pause_items(Item *it)
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
-    ADD(P_SAVE, "Save game", !G.ac.crashed && !eject_active());
-    ADD(P_TITLE, "Save and quit to title", 1);
+    if (!G.practice) ADD(P_SAVE, "Save game", !G.ac.crashed && !eject_active());
+    ADD(P_TITLE, G.practice ? "Quit to the main menu" : "Save and quit to the main menu", 1);
     #undef ADD
     return n;
 }
@@ -768,7 +799,7 @@ static void pause_input(const Input *in)
     case P_PICKUP: eject_board(); break;
     case P_NEWJET: game_recover(); break;
     case P_MIGS: G.mode = G.back_mode; migs_practice(); break;
-    case P_TRAIN: G.mode = M_TRAIN; G.cursor2 = training_lesson() >= 0 ? training_lesson() : 0; break;
+    case P_TRAIN: train_from_title = 0; G.mode = M_TRAIN; G.cursor2 = training_lesson() >= 0 ? training_lesson() : 0; break;
     case P_REPLAY: replay_play(M_PAUSE); break;
     case P_TRAIN_STOP: training_stop(); G.mode = G.back_mode; toast(C_DIM, "Lesson stopped"); break;
     }
@@ -849,10 +880,14 @@ static void train_input(const Input *in)
     }
     if (go) {
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+        train_from_title = 0;
         training_start(G.cursor2);
         return;
     }
-    if (in->pressed & (BTN_CIRCLE | BTN_START)) { G.mode = M_PAUSE; G.cursor = 0; }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) {
+        if (train_from_title) { train_from_title = 0; game_enter_title(); return; }
+        G.mode = M_PAUSE; G.cursor = 0;
+    }
 }
 
 /* the screens below can be opened from the pause menu or while walking; O goes back */
