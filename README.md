@@ -12,6 +12,16 @@ Work in progress. The first flyable version is being built on a branch.
 - **Belly landing:** touch down with the gear up, gently, and the jet slides to a stop on its belly.
   You walk away, and a new jet waits at the base. Too fast and it's a crash.
 
+## Enemy jets
+
+- **MiGs:** on some missions a pair of enemy MiGs comes at you, and AWACS (Magic) calls them out.
+  They fire heat-seekers (your flares go out by themselves) and their cannon. To practise, pause in
+  the air and pick "Practice: MiGs attack".
+- **AIM-9:** press Triangle until AIM-9 is chosen, put a MiG inside the big circle, wait for the tone,
+  and press Circle. The standard loadout carries two.
+- **Gun:** a small ring with four ticks shows where your rounds will be at the MiG's range. Put it on
+  the MiG and hold X.
+
 ## The 3D model
 
 The A-10 is in Blender: see [models/README.md](models/README.md) for how to open

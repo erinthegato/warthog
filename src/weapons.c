@@ -16,6 +16,7 @@
 #include "mesh.h"
 #include "model.h"
 #include "tgp.h"
+#include "migs.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -53,9 +54,10 @@ static const Blast BLAST[WPN_COUNT] = {
     {700, 12, 45, 18},   /* GBU-12 */
     {150, 4, 14, 6},     /* rocket */
     {900, 4, 14, 9},     /* Maverick */
+    {0, 0, 0, 0},        /* AIM-9 (flown by migs.c) */
 };
-static const char *WPN_NAME[WPN_COUNT] = {"MK-82", "GBU-12", "ROCKETS", "MAVERICK"};
-static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_AGM65};
+static const char *WPN_NAME[WPN_COUNT] = {"MK-82", "GBU-12", "ROCKETS", "MAVERICK", "AIM-9"};
+static const int WPN_STORE[WPN_COUNT] = {STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_AGM65, STORE_AIM9X2};
 
 typedef struct { int on, n, tracer, wing; double x, y, z; float v[3], life; } Slug;   /* wing: fired by your wingman */
 typedef struct { int on, wpn, target, strike; double x, y, z; float v[3], t; double ax, az; } Proj;   /* strike: dropped by the strike flight at (ax, az) */
@@ -67,6 +69,7 @@ static struct {
     int gun_rounds, firing, round_count;
     float spin, fire_acc, barrel;
     unsigned char rockets[AC_STATIONS];
+    unsigned char aim9[AC_STATIONS];   /* AIM-9s left on each wing-tip rail */
     int side;                  /* which wing drops next */
     double range_x, range_z;
     int range_ok;
@@ -126,6 +129,8 @@ static void part_add(int kind, double x, double y, double z, float size, float g
     int i = next++ % MAX_PARTS;
     parts[i] = (Part){1, kind, x, y, z, vy, size, grow, life, life};
 }
+
+static int to_screen(double x, double y, double z, float *sx, float *sy);
 
 /* the world position of a point on the jet (plane space) */
 static void jet_point(const float *p, double *x, double *y, double *z)
@@ -431,7 +436,10 @@ void weapons_rearm(void)
 {
     weapons_repair();
     W.gun_rounds = GUN_ROUNDS;
-    for (int i = 0; i < AC_STATIONS; i++) W.rockets[i] = G.ac.stores[i] == STORE_LAU68 ? 7 : 0;
+    for (int i = 0; i < AC_STATIONS; i++) {
+        W.rockets[i] = G.ac.stores[i] == STORE_LAU68 ? 7 : 0;
+        W.aim9[i] = G.ac.stores[i] == STORE_AIM9X2 ? 2 : 0;
+    }
     W.lock = -1;
     if (weapons_count(W.sel) == 0)
         for (int k = 0; k < WPN_COUNT; k++) if (weapons_count(k) > 0) { W.sel = k; break; }
@@ -443,6 +451,7 @@ void weapons_reset(void)
     memset(proj, 0, sizeof proj);
     memset(parts, 0, sizeof parts);
     threats_clear();
+    migs_reset();
     weapons_clear_smoke();
     W.armed = 0;
     W.spin = 0;
@@ -507,6 +516,7 @@ int weapons_count(int wpn)
     int n = 0;
     for (int i = 0; i < AC_STATIONS; i++) {
         if (wpn == WPN_ROCKETS) n += W.rockets[i];
+        else if (wpn == WPN_AIM9) n += G.ac.stores[i] == STORE_AIM9X2 ? W.aim9[i] : 0;
         else if (G.ac.stores[i] == WPN_STORE[wpn]) n++;
     }
     return n;
@@ -569,7 +579,7 @@ static void update_aim(void)
     muzzle(p);
     float v[3] = {a->vel[0] + a->rot[6] * GUN_SPEED, a->vel[1] + a->rot[7] * GUN_SPEED, a->vel[2] + a->rot[8] * GUN_SPEED};
     W.gun_ok = fly_path(0, p, v, W.gun_p, NULL);
-    if (weapons_count(W.sel) == 0 || W.sel == WPN_MAVERICK) return;
+    if (weapons_count(W.sel) == 0 || W.sel == WPN_MAVERICK || W.sel == WPN_AIM9) return;
     double q[3];
     float bv[3] = {a->vel[0], a->vel[1] - 2, a->vel[2]};
     /* from the hardpoint it will leave (the next one along) */
@@ -615,7 +625,8 @@ static int pick_station(int store, int want_side)
 {
     int lo = -1, hi = -1;
     for (int i = 0; i < AC_STATIONS; i++) {
-        int ok = store == STORE_LAU68 ? (G.ac.stores[i] == STORE_LAU68 && W.rockets[i] > 0) : G.ac.stores[i] == store;
+        int ok = store == STORE_LAU68 ? (G.ac.stores[i] == STORE_LAU68 && W.rockets[i] > 0)
+               : store == STORE_AIM9X2 ? (G.ac.stores[i] == STORE_AIM9X2 && W.aim9[i] > 0) : G.ac.stores[i] == store;
         if (!ok) continue;
         if (lo < 0) lo = i;
         hi = i;
@@ -659,6 +670,22 @@ static void release(void)
             else { toast(RGB(140, 240, 160), "Locked %s. Press O again to fire", TK[tg[W.lock].kind].name); audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
             return;
         }
+    }
+    if (wpn == WPN_AIM9) {
+        int st = pick_station(STORE_AIM9X2, W.side);
+        if (st < 0) return;
+        if (migs_seeker() != 2) {
+            toast(RGB(255, 200, 90), migs_alive() ? "AIM-9: no tone yet. Put the MiG inside the circle" : "AIM-9: no enemy jets to shoot at");
+            return;
+        }
+        double x, y, z;
+        jet_point(A10_STATIONS[st], &x, &y, &z);
+        if (!migs_fire_aim9(x, y - 0.3, z)) return;
+        W.side ^= 1;
+        W.aim9[st]--;
+        toast(RGB(140, 240, 160), "Fox two! AIM-9 away");
+        if (weapons_count(WPN_AIM9) == 0) toast(RGB(255, 200, 90), "No AIM-9s left: the gun is all you have against fighters");
+        return;   /* stays on the AIM-9 for the next shot, or for the gun's sake */
     }
     int st = pick_station(WPN_STORE[wpn], W.side);
     if (st < 0) return;
@@ -802,8 +829,8 @@ static void update_slugs(float dt)
         double a[3] = {s->x, s->y, s->z};
         double b[3] = {s->x + s->v[0] * dt, s->y + s->v[1] * dt, s->z + s->v[2] * dt};
         s->life -= dt;
-        /* hit a target on the way? */
-        int hit = 0;
+        /* hit a target on the way? An enemy fighter first */
+        int hit = !s->wing && migs_gun_hit(a, b, s->n);
         for (int t = 0; t < ntg && !hit; t++) {
             if (!tg[t].alive) continue;
             float u;
@@ -928,7 +955,7 @@ static void update_proj(float dt)
 #define MAX_EMIS 8
 #define JET_HIT_R 8.0f          /* close enough to the jet's middle to count as a hit */
 
-typedef struct { int on; double x, y, z; float v[3], life; } ESlug;
+typedef struct { int on, mig; double x, y, z; float v[3], life; } ESlug;   /* mig: a fighter's cannon round */
 static Helo helos[MAX_HELOS];
 static int nhelo;
 
@@ -942,7 +969,7 @@ static struct {
     Aircraft look;        /* only for drawing the jet */
 } strk;
 typedef struct {
-    int on, ir;                 /* ir: a heat-seeker from a missile team (else a SAM's radar missile) */
+    int on, ir, mig;            /* ir: a heat-seeker (else a SAM's radar missile); mig: fired by an enemy fighter */
     double x, y, z;
     float v[3], t, best;
     int decoyed, dodge_tried;
@@ -1139,7 +1166,7 @@ static void missile_burst(EMis *m, int near_jet, float dist)
     play_at(SND_EXPLODE, m->x, m->y, m->z, 0.7f, 8000);
     if (near_jet) {
         float f = 1 - dist / 26;
-        if (f > 0 && m->aim < 0) jet_hit((m->ir ? 34 : 50) * (0.45f + 0.55f * f), m->ir ? "a heat-seeking missile" : "a SAM");
+        if (f > 0 && m->aim < 0) jet_hit((m->ir ? 34 : 50) * (0.45f + 0.55f * f), m->mig ? "a MiG's missile" : m->ir ? "a heat-seeking missile" : "a SAM");
         else if (f > 0) weapons_helo_hit(m->aim, (m->ir ? 75 : 100) * (0.45f + 0.55f * f), m->ir ? "a heat-seeker" : "a SAM");
     }
     m->on = 0;
@@ -1215,7 +1242,7 @@ static void update_missiles(float dt)
             coming = 1;
             /* flares or chaff go out by themselves once it is close; each pair may pull it away */
             if (jd < 3000 && m->t > 1) flare_now = 1;
-            if (jd < 3000 && TH.flare_t <= 0 && TH.flares > 0) {
+            if (jd < 3000 && m->t > 1 && TH.flare_t <= 0 && TH.flares > 0) {   /* a pair goes out this frame */
                 float chance = m->ir ? 0.22f : 0.15f + (has_ecm() ? 0.12f : 0);
                 if (frand() < chance) { m->decoyed = 1; m->dx = a->x; m->dy = a->y - 5; m->dz = a->z; }
             }
@@ -1257,19 +1284,82 @@ static void update_eslugs(float dt)
         float t;
         if (!a->crashed && seg_hits(p0, p1, a->x, a->y, a->z, JET_HIT_R, &t)) {
             e->on = 0;
-            jet_hit(2.5f, "an AA gun");
+            jet_hit(e->mig ? 4.0f : 2.5f, e->mig ? "a MiG's cannon" : "an AA gun");
             continue;
         }
         int hit = 0;
         for (int h = 0; h < nhelo && !hit; h++) {
             if (!helo_live(&helos[h])) continue;
-            if (seg_hits(p0, p1, helos[h].x, helos[h].y + 1.5, helos[h].z, HELO_HIT_R, &t)) { weapons_helo_hit(h, 5, "an AA gun"); hit = 1; }
+            if (seg_hits(p0, p1, helos[h].x, helos[h].y + 1.5, helos[h].z, HELO_HIT_R, &t)) { weapons_helo_hit(h, 5, e->mig ? "a MiG" : "an AA gun"); hit = 1; }
         }
         if (hit) { e->on = 0; continue; }
-        if (e->life <= 0) {   /* the flak shell bursts at the end of its flight */
-            if (cam_dist(e->x, e->y, e->z) < 4000) part_add(PK_SMOKE, e->x, e->y, e->z, 1.5f, 2.5f, 2.0f, 0);
+        if (e->life <= 0 || (e->mig && e->y < scene_ground(e->x, e->z))) {   /* the flak shell bursts at the end of its flight */
+            if (!e->mig && cam_dist(e->x, e->y, e->z) < 4000) part_add(PK_SMOKE, e->x, e->y, e->z, 1.5f, 2.5f, 2.0f, 0);
             e->on = 0;
         }
+    }
+}
+
+/* an enemy fighter's cannon round */
+void weapons_air_shot(double x, double y, double z, const float *v)
+{
+    for (int i = 0; i < MAX_ESLUG; i++) {
+        if (eslug[i].on) continue;
+        ESlug *e = &eslug[i];
+        e->on = 1; e->mig = 1;
+        e->x = x; e->y = y; e->z = z;
+        memcpy(e->v, v, sizeof e->v);
+        e->life = 2.2f;
+        return;
+    }
+}
+
+/* an enemy fighter's heat-seeker, at you */
+/* where the gun's rounds will be once they are range metres out ahead (drop and drag), for the air-to-air pipper */
+void weapons_gun_air_point(float range, double *p)
+{
+    const Aircraft *a = &G.ac;
+    double x[3];
+    muzzle(x);
+    float v[3];
+    for (int k = 0; k < 3; k++) v[k] = a->vel[k] + a->rot[6 + k] * GUN_SPEED;
+    const float dt = 1.0f / 120.0f;
+    for (float t = 0; t < 3.0f; t += dt) {
+        double ahead = (x[0] - a->x) * a->rot[6] + (x[1] - a->y) * a->rot[7] + (x[2] - a->z) * a->rot[8];
+        if (ahead >= range) {   /* back up to just that range */
+            float rel = GUN_SPEED;
+            double over = (ahead - range) / rel;
+            for (int k = 0; k < 3; k++) x[k] -= (v[k] - a->vel[k]) * over;
+            break;
+        }
+        float sp = len3(v);
+        for (int k = 0; k < 3; k++) v[k] -= GUN_DRAG * sp * v[k] * dt;
+        v[1] -= GRAVITY * dt;
+        for (int k = 0; k < 3; k++) x[k] += v[k] * dt;
+        /* it travels on with the jet's speed, so measure against where the jet will be */
+        for (int k = 0; k < 3; k++) x[k] -= a->vel[k] * dt;
+    }
+    /* back to the frame where the target flies along with you */
+    for (int k = 0; k < 3; k++) p[k] = x[k];
+}
+
+void weapons_air_missile(double x, double y, double z, const float *v)
+{
+    for (int i = 0; i < MAX_EMIS; i++) {
+        if (emis[i].on) continue;
+        EMis *m = &emis[i];
+        memset(m, 0, sizeof *m);
+        m->on = 1; m->ir = 1; m->mig = 1;
+        m->aim = -1;
+        m->x = x; m->y = y; m->z = z;
+        memcpy(m->v, v, sizeof m->v);
+        m->best = 1e9f;
+        m->t = 0.3f;   /* off the rail already pointing the right way */
+        part_add(PK_SMOKE, x, y, z, 2, 3, 2, 0);
+        play_at(SND_MISSILE, x, y, z, 0.9f, 9000);
+        TH.launches++;
+        toast(RGB(255, 110, 90), "A MiG fired a heat-seeker at you!");
+        return;
     }
 }
 
@@ -1938,6 +2028,7 @@ void weapons_update(float dt)
     update_helos(dt);
     update_strike(dt);
     update_wing(dt);
+    migs_update(dt);
     update_parts(dt);
     if (W.lock >= 0 && (W.lock >= ntg || !tg[W.lock].alive)) W.lock = -1;
     if (W.lock >= 0) {
@@ -2168,8 +2259,16 @@ void weapons_fx(int kind, double x, double y, double z, float size)
         }
         play_at(SND_EXPLODE, x, y, z, 1.0f, 12000);
         break;
+    case FX_FLASH:
+        part_add(PK_FLASH, x, y, z, size, size * 1.6f, 0.3f, 0);
+        for (int k = 0; k < 4; k++) part_add(PK_SMOKE, x + srand1() * size * 0.4f, y + srand1() * size * 0.4f, z + srand1() * size * 0.4f, size * 0.4f, size * 0.4f, 3, 1);
+        break;
+    case FX_TRAIL: part_add(PK_TRAIL, x, y, z, size, size * 2.2f, 2.5f, 0); break;
+    case FX_FLARE: part_add(PK_FLARE, x, y, z, size, 0, 3.0f, -4); break;
     }
 }
+
+int weapons_to_screen(double x, double y, double z, float *sx, float *sy) { return to_screen(x, y, z, sx, sy); }
 
 void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, float bank, float rotor)
 {
@@ -2269,6 +2368,8 @@ void weapons_draw(void)
             model_draw_plane(&WG.look, &xf, 0, G.time_real);
         }
     }
+    /* enemy fighters and your AIM-9s */
+    migs_draw();
     /* bombs, rockets and missiles */
     for (int i = 0; i < MAX_PROJ; i++) {
         Proj *p = &proj[i];
@@ -2474,6 +2575,7 @@ void weapons_hud(int cockpit, int level)
             gfx_text_c(sx, sy - 16, 11, RGBA(120, 200, 255, 230), hb);
         }
     }
+    migs_hud(cockpit);
     /* threat warnings: a missile in the air, or a SAM radar watching */
     if (TH.warn) {
         double best = 1e18;

@@ -4,6 +4,7 @@
  * How it plays: press L and R together (or tap ARM) to arm. Then, in the air:
  *   X (hold)  fire the gun          Circle    drop or fire the chosen weapon
  *   Triangle  choose the next weapon  Square  lock the next target (for Mavericks and GBU-12s)
+ * The AIM-9s on the wing tips are for enemy fighters (migs.c): choose them and wait for the tone.
  * When the weapons are safe, the buttons do their normal jobs (brakes, gear, autopilot, canopy). */
 #ifndef WEAPONS_H
 #define WEAPONS_H
@@ -11,7 +12,7 @@
 #include "sim.h"
 
 /* the kinds of weapon you can choose with Triangle */
-enum { WPN_MK82, WPN_GBU12, WPN_ROCKETS, WPN_MAVERICK, WPN_COUNT };
+enum { WPN_MK82, WPN_GBU12, WPN_ROCKETS, WPN_MAVERICK, WPN_AIM9, WPN_COUNT };
 
 /* things on the ground that can be shot */
 enum { TGT_TRUCK, TGT_TANK, TGT_AAA, TGT_BUNKER, TGT_SAM, TGT_MANPADS, TGT_PILOT, TGT_COUNT };
@@ -60,8 +61,14 @@ float weapons_gun_spin(void);    /* 0..1 how fast the barrels turn */
 /* 3D: bullets, tracers, bombs, missiles, targets, fire and smoke (after the scene, before the plane) */
 void weapons_draw(void);
 /* a puff of something at a world place: FX_* (size in metres) */
-enum { FX_SPARK, FX_DUST, FX_FIRE, FX_SMOKE, FX_BLAST };
+enum { FX_SPARK, FX_DUST, FX_FIRE, FX_SMOKE, FX_BLAST, FX_FLASH, FX_TRAIL, FX_FLARE };
 void weapons_fx(int kind, double x, double y, double z, float size);
+/* enemy fighters' fire (migs.c): a cannon round, and a heat-seeking missile at you, from (x, y, z) at v */
+void weapons_air_shot(double x, double y, double z, const float *v);
+void weapons_gun_air_point(float range, double *p);   /* where the rounds are at that range, for the air-to-air pipper */
+void weapons_air_missile(double x, double y, double z, const float *v);
+/* where a world point is on the screen (screen pixels); 0 if behind you or far off the edges */
+int weapons_to_screen(double x, double y, double z, float *sx, float *sy);
 /* a helicopter like the escorted ones (the rescue helicopter), nose along hdg, rotor = blade angle */
 void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, float bank, float rotor);
 /* 2D: the gun pipper, bomb fall line, target boxes and the weapons panel */

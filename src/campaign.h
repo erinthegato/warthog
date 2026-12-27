@@ -33,6 +33,7 @@ typedef struct {
 #define CAMP_SECTOR_KM 10.0f
 #define CAMP_RANKS 6
 #define CAMP_MEDALS 6
+#define CAMP_MIG_KILLS 7     /* Pilot.kills[7]: enemy fighters (0..6 are the ground TGT_* kinds) */
 /* your pilot record, kept across the war */
 typedef struct {
     float flight_secs;
@@ -89,6 +90,9 @@ typedef struct {
     /* airborne spotter: you mark targets with rockets, Hawg flight bombs them */
     int runs_left, runs_called, blasts0, found, bad_marks;
     float mark_t;                       /* since the last "can't use that mark" call */
+    /* enemy fighters: when in the sortie they come (sortie seconds, or -1 not today) */
+    float mig_at;
+    int mig_called, mig_kills;
 } Campaign;
 
 extern Campaign CAMP;
