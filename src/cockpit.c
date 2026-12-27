@@ -506,8 +506,8 @@ static void draw_mfd(R3DTex *t, int side, const Aircraft *a, const CockpitInfo *
 
 /* ---- zoomed: the screen big in the middle, with its 20 buttons round the edge */
 #define ZS 6.75f                 /* screen pixels per square: 64 squares = 432 pixels */
-#define ZX ((960 - 64 * ZS) / 2)
-#define ZY ((544 - 64 * ZS) / 2)
+#define ZX ((SCREEN_W - 64 * ZS) / 2)
+#define ZY ((SCREEN_H - 64 * ZS) / 2)
 #define ZK 0.6f                  /* the page inside is drawn this much smaller */
 
 /* where button i is (in squares): 0-4 along the top, 5-9 down the right, 10-14 along the bottom,
@@ -720,10 +720,10 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
         int side = g_zoom;
         float x0 = ZX, y0 = ZY, w = 64 * ZS;
         g_tgp_blink += 1 / 60.0f;
-        gfx_rect(0, 0, 960, y0, RGB(8, 9, 10));
-        gfx_rect(0, y0 + w, 960, 544 - y0 - w, RGB(8, 9, 10));
+        gfx_rect(0, 0, SCREEN_W, y0, RGB(8, 9, 10));
+        gfx_rect(0, y0 + w, SCREEN_W, SCREEN_H - y0 - w, RGB(8, 9, 10));
         gfx_rect(0, y0, x0, w, RGB(8, 9, 10));
-        gfx_rect(x0 + w, y0, 960 - x0 - w, w, RGB(8, 9, 10));
+        gfx_rect(x0 + w, y0, SCREEN_W - x0 - w, w, RGB(8, 9, 10));
         u32 bz = RGB(30, 31, 33);
         gfx_rect(x0, y0, w, LV_Y - y0, bz);
         gfx_rect(x0, LV_Y + LV_W, w, y0 + w - LV_Y - LV_W, bz);
@@ -733,13 +733,13 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
         gfx_frame(LV_X - 1, LV_Y - 1, LV_W + 2, LV_W + 2, 1, RGB(12, 14, 12));
         draw_tgp_live();
         draw_osbs(side, 1);
-        gfx_text_c(480, y0 + w + 4 > 530 ? 530 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
+        gfx_text_c(SCREEN_W / 2, y0 + w + 4 > SCREEN_H - 14 ? SCREEN_H - 14 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
         (void)a;
         return;
     }
     int side = g_zoom;
     float x0 = ZX, y0 = ZY, w = 64 * ZS;
-    gfx_rect(0, 0, 960, 544, RGBA(0, 0, 0, 110));
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, 110));
     gfx_rect(x0, y0, w, w, RGB(30, 31, 33));
     gfx_frame(x0, y0, w, w, 2, RGB(70, 72, 76));
     gfx_rect(x0 + 5 * ZS, y0 + 5 * ZS, 54 * ZS, 54 * ZS, RGB(4, 8, 6));
@@ -748,7 +748,7 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
     Pen pg = {NULL, x0 + 32 * ZS * (1 - k), y0 + 32 * ZS * (1 - k), ZS * k, 5.5f};
     mfd_page(&pg, g_page[side], a, &g_info, 0);
     draw_osbs(side, 0);
-    gfx_text_c(480, y0 + w + 4 > 530 ? 530 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
+    gfx_text_c(SCREEN_W / 2, y0 + w + 4 > SCREEN_H - 14 ? SCREEN_H - 14 : y0 + w + 4, 12, RGB(200, 200, 205), "tap outside to close");
 }
 
 /* small fuel gauge, needle from empty to full */
@@ -1645,8 +1645,8 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         /* remember where it is on the screen, for touching */
         float sx, sy, dep;
         if (r3d_project(b.x, b.y, b.z, &sx, &sy, &dep) && dep > 0.05f) {
-            c->sx = sx * (960.0f / R3D_W);
-            c->sy = sy * (544.0f / R3D_H);
+            c->sx = sx * (SCREEN_W / (float)R3D_W);
+            c->sy = sy * (SCREEN_H / (float)R3D_H);
         } else {
             c->sx = -1000;
             c->sy = -1000;
@@ -1784,7 +1784,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
     int n = 0;
     for (int i = 0; i < ck->nctl && n < max; i++) {
         const Ctl *c = &ck->ctl[i];
-        if (c->sx < 0 || c->sx > 960 || c->sy < 0 || c->sy > 544) continue;
+        if (c->sx < 0 || c->sx > SCREEN_W || c->sy < 0 || c->sy > SCREEN_H) continue;
         CockpitTag *t = &out[n];
         t->x = c->sx; t->y = c->sy; t->state = 0; t->text = NULL;
         switch (c->action) {
@@ -1825,7 +1825,7 @@ int cockpit_find_action(int action, float *x, float *y)
     Cockpit *ck = get(g_type_drawn);
     for (int i = 0; i < ck->nctl; i++) {
         const Ctl *c = &ck->ctl[i];
-        if (c->action != action || c->sx < 0 || c->sx > 960 || c->sy < 0 || c->sy > 544) continue;
+        if (c->action != action || c->sx < 0 || c->sx > SCREEN_W || c->sy < 0 || c->sy > SCREEN_H) continue;
         *x = c->sx; *y = c->sy;
         return 1;
     }
