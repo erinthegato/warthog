@@ -34,6 +34,14 @@ void scene_shade(const float *n, int r, int g, int b, uint8_t *out);
 void scene_draw(const Env *env, const SceneOptions *opt, float time_real);
 /* the ground height the renderer actually shows here (sea counts as 0) */
 double scene_ground(double x, double z);
+/* the base car: where it is, which way it points, how far the front wheels turn */
+typedef struct {
+    double x, y, z;
+    float yaw, pitch, roll, steer;
+    int driver;           /* draw someone at the wheel */
+    int lights;           /* headlights at night */
+} CarPose;
+void scene_draw_car(const CarPose *c);
 /* forget cached terrain (after the world seed changes) */
 void scene_reset(void);
 

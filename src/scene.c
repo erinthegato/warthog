@@ -496,6 +496,113 @@ static void light_dot(float x, float y, float z, float s, int r, int g, int b)
     r3d_quad(&p[0], &p[1], &p[2], &p[3], NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE | R3D_NO_FOG);
 }
 
+/* the base's car: an olive pickup a bit over 4 m long, made of boxes */
+void scene_draw_car(const CarPose *c)
+{
+    float rot[9];
+    rot_from_hpb(rot, c->yaw, c->pitch, c->roll);
+    memcpy(g_ap_rot, rot, sizeof rot);
+    r3d_set_model(c->x, c->y, c->z, rot, 1);
+    const int R = 86, Gc = 96, Bc = 62;
+    box(0, 0.38f, -0.05f, 1.8f, 0.5f, 4.3f, -1, -1, R, Gc, Bc, 4);          /* body */
+    box(0, 0.88f, 1.35f, 1.76f, 0.22f, 1.5f, -1, -1, R + 6, Gc + 6, Bc + 4, 4);  /* hood */
+    box(0, 0.88f, 2.12f, 1.7f, 0.14f, 0.06f, -1, -1, 40, 40, 40, 4);         /* grille */
+    box(0, 0.88f, -1.45f, 1.8f, 0.32f, 1.35f, -1, -1, R - 8, Gc - 8, Bc - 6, 4); /* bed */
+    box(0, 0.88f, 0.12f, 1.8f, 0.2f, 1.1f, -1, -1, R, Gc, Bc, 4);           /* doors, low and open */
+    for (int s = -1; s <= 1; s += 2) {
+        box(s * 0.84f, 1.08f, 0.62f, 0.07f, 0.84f, 0.07f, -1, -1, 50, 54, 40, 4);   /* windscreen frame */
+        box(s * 0.84f, 1.08f, -0.8f, 0.07f, 0.84f, 0.07f, -1, -1, 50, 54, 40, 4);   /* roll bar */
+        box(s * 0.84f, 1.92f, -0.09f, 0.07f, 0.06f, 1.42f, -1, -1, 50, 54, 40, 4);
+    }
+    box(0, 1.88f, 0.62f, 1.75f, 0.07f, 0.07f, -1, -1, 50, 54, 40, 4);
+    box(0, 1.88f, -0.8f, 1.75f, 0.07f, 0.07f, -1, -1, 50, 54, 40, 4);
+    for (int s = -1; s <= 1; s += 2) {
+        box(s * 0.42f, 0.88f, -0.3f, 0.55f, 0.16f, 0.5f, -1, -1, 52, 48, 40, 4);   /* seat */
+        box(s * 0.42f, 0.88f, -0.6f, 0.55f, 0.72f, 0.12f, -1, -1, 52, 48, 40, 4);  /* seat back */
+    }
+    box(0, 0.88f, 0.45f, 1.7f, 0.3f, 0.25f, -1, -1, 46, 46, 44, 4);           /* dashboard */
+    box(-0.42f, 1.12f, 0.24f, 0.36f, 0.32f, 0.04f, -1, -1, 24, 24, 24, 4);   /* steering wheel */
+    if (c->driver) {   /* the pilot at the wheel, seen from outside */
+        box(-0.42f, 1.04f, -0.36f, 0.42f, 0.55f, 0.26f, -1, -1, 80, 90, 70, 4);
+        box(-0.42f, 1.59f, -0.34f, 0.22f, 0.25f, 0.22f, -1, -1, 200, 160, 130, 4);
+    }
+    /* wheels: the front pair turns with the steering */
+    for (int i = 0; i < 4; i++) {
+        float wx = i & 1 ? 0.88f : -0.88f, wz = i < 2 ? 1.38f : -1.38f;
+        float wr[9];
+        rot_from_hpb(wr, c->yaw + (i < 2 ? c->steer : 0), c->pitch, c->roll);
+        memcpy(g_ap_rot, wr, sizeof wr);
+        double px = c->x + rot[0] * wx + rot[3] * 0.36f + rot[6] * wz;
+        double py = c->y + rot[1] * wx + rot[4] * 0.36f + rot[7] * wz;
+        double pz = c->z + rot[2] * wx + rot[5] * 0.36f + rot[8] * wz;
+        r3d_set_model(px, py, pz, wr, 1);
+        box(0, -0.36f, 0, 0.3f, 0.72f, 0.72f, -1, -1, 26, 26, 26, 4);
+        box(0, -0.12f, 0, 0.32f, 0.24f, 0.24f, -1, -1, 90, 92, 80, 4);
+    }
+    if (c->lights && SL.night > 0.25f) {
+        r3d_set_model(c->x, c->y, c->z, rot, 1);
+        int k = (int)(230 * SL.night);
+        light_dot(-0.62f, 0.78f, 2.18f, 0.2f, k, k, k * 9 / 10);
+        light_dot(0.62f, 0.78f, 2.18f, 0.2f, k, k, k * 9 / 10);
+        light_dot(-0.7f, 0.72f, -2.22f, 0.1f, k, k / 8, k / 8);
+        light_dot(0.7f, 0.72f, -2.22f, 0.1f, k, k / 8, k / 8);
+    }
+}
+
+/* the main base past the apron: a road, a paved square, the ops building, barracks, a mess hall,
+ * the motor pool, a water tower and the flag. Plain boxes, a few dozen triangles in all. */
+static void draw_base(const Airport *a, float dist, const SceneOptions *opt)
+{
+    float up[3] = {0, 1, 0};
+    uint8_t c128[3];
+    scene_shade(up, 128, 128, 128, c128);
+    double rd[4], sq[4];
+    airport_base_road(a, rd);
+    airport_base_square(a, sq);
+    g_tex = TEX[T_APRON]; g_flags = R3D_TEX | R3D_DECAL;
+    ground_rect((float)rd[2], (float)rd[0], (float)rd[3], (float)rd[1], 0.1f, 0, 0, (float)(rd[3] - rd[2]) / 32, (float)(rd[1] - rd[0]) / 32, c128);
+    for (float z = (float)sq[0]; z < (float)sq[1]; z += 110)
+        ground_rect((float)sq[2], z, (float)sq[3], fminf(z + 110, (float)sq[1]), 0.1f, 0, 0, (float)(sq[3] - sq[2]) / 32, fminf(110, (float)sq[1] - z) / 32, c128);
+    if (dist > 4500) return;
+    AirportBuilding b[16];
+    int n = airport_buildings(a, b, 16);
+    int k = (int)(180 * SL.night);
+    for (int i = 0; i < n; i++) {
+        float x = b[i].across, z = b[i].along, w = b[i].wide, l = b[i].len, h = b[i].h;
+        switch (b[i].kind) {
+        case BB_HQ:
+            box(x, 0, z, w, h, l, T_BRICK, T_ROOF, 0, 0, 0, 4);
+            break;
+        case BB_HQ_PORCH:
+            box(x, 0, z, w, h, l, -1, -1, 70, 72, 60, 4);
+            box(x - 0.1f, h, z, w + 0.4f, 0.3f, l + 1, -1, -1, 150, 150, 140, 4);
+            if (opt->lights && SL.night > 0.3f) light_dot(x - w / 2 - 0.3f, h - 0.3f, z, 0.4f, k, k * 8 / 10, k / 2);
+            break;
+        case BB_BARRACKS:
+            box(x, 0, z, w, h, l, -1, -1, 186, 168, 126, 4);
+            box(x, h, z, w + 0.6f, 0.5f, l + 0.6f, -1, -1, 88, 84, 76, 4);
+            if (opt->lights && SL.night > 0.3f) light_dot(x, h - 1.4f, z + (z < sq[0] + 110 ? l / 2 + 0.3f : -l / 2 - 0.3f), 0.5f, k, k * 8 / 10, k / 2);
+            break;
+        case BB_MESS:
+            box(x, 0, z, w, h, l, -1, -1, 196, 186, 160, 4);
+            box(x, h, z, w + 0.6f, 0.5f, l + 0.6f, -1, -1, 120, 60, 50, 4);
+            break;
+        case BB_MOTOR_POOL:
+            box(x, 0, z, w, h, l, T_HANGAR, T_ROOF, 0, 0, 0, 8);
+            break;
+        case BB_WATER_TOWER:
+            box(x, 0, z, 1.2f, h - 5, 1.2f, -1, -1, 110, 110, 104, 4);
+            box(x, h - 5, z, w, 5, l, -1, -1, 200, 200, 190, 6);
+            break;
+        case BB_FLAGPOLE:
+            box(x, 0, z, 0.25f, h, 0.25f, -1, -1, 220, 220, 220, 4);
+            box(x, h - 2.2f, z + 1.1f, 0.08f, 1.4f, 2.2f, -1, -1, 40, 90, 170, 4);
+            break;
+        default: break;
+        }
+    }
+}
+
 static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
 {
     rot_from_hpb(g_ap_rot, a->hdg, 0, 0);
@@ -564,6 +671,7 @@ static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
     /* fuel: a small hut and a tank */
     box((float)f.across + 14, 0, (float)f.along, 5, 3, 4, T_BRICK, T_ROOF, 0, 0, 0, 4);
     box((float)f.across + 14, 0, (float)f.along + 8, 4, 3.5f, 9, -1, -1, 220, 60, 50, 4);
+    if (airport_has_base(a)) draw_base(a, dist, opt);
     /* windsock pole */
     box(-W / 2 - 25, 0, -L / 2 + 150, 0.3f, 6, 0.3f, -1, -1, 200, 200, 200, 4);
     box(-W / 2 - 25, 5.2f, -L / 2 + 151.5f, 0.9f, 0.9f, 3, -1, -1, 255, 120, 30, 4);

@@ -141,7 +141,7 @@ static void draw_toasts(float y, float step)
 
 static void here_pos(double *x, double *z)
 {
-    if (G.mode == M_WALK || G.back_mode == M_WALK) { *x = G.walk_x; *z = G.walk_z; }
+    if (G.mode == M_WALK || G.back_mode == M_WALK || G.mode == M_DRIVE || G.back_mode == M_DRIVE) { *x = G.walk_x; *z = G.walk_z; }
     else { *x = G.ac.x; *z = G.ac.z; }
 }
 
@@ -469,8 +469,40 @@ static void hud_walk(void)
     gfx_text(SCREEN_W - 318, 58, 15, C_DIM, buf);
     prompt_box(G.walk_prompt);
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
-    int on[NUM_HUD_BTN] = {0, 0, G.walk_target == 1, 1, 1, 1, 0};
-    draw_buttons(on, "PLANE");
+    int t = G.walk_target;
+    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ, 1, 1, 1, 0};
+    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : "PLANE");
+}
+
+/* driving the base car: the speed, the gear, what the buttons do */
+static void hud_drive(void)
+{
+    char buf[96];
+    Airport ap;
+    draw_rain(G.walk_x, G.walk_z, 0, 0);
+    if (airport_at(G.walk_x, G.walk_z, &ap)) {
+        gfx_panel(10, 8, 420, 52);
+        gfx_text(22, 14, 20, C_TEXT, ap.name);
+        double al, ac, sq[4];
+        airport_local(&ap, G.walk_x, G.walk_z, &al, &ac);
+        int base = 0;
+        if (airport_has_base(&ap)) {
+            airport_base_square(&ap, sq);
+            base = al > sq[0] - 20 && al < sq[1] + 20 && ac > sq[2] - 20;
+        }
+        gfx_text(22, 38, 15, C_DIM, base ? "Main base" : ac > airport_apron_far(&ap) ? "Base road" : "Flight line");
+    }
+    float v = G.car_speed;
+    int kmh = (int)(fabsf(v) * 3.6f + 0.5f);
+    gfx_panel(SCREEN_W / 2 - 90, SCREEN_H - 92, 180, 56);
+    if (G.set.units) snprintf(buf, sizeof buf, "%d km/h", kmh);
+    else snprintf(buf, sizeof buf, "%d mph", (int)(fabsf(v) * 2.237f + 0.5f));
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 86, 26, C_TEXT, buf);
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 56, 14, v < -0.3f ? C_WARN : C_DIM, v < -0.3f ? "REVERSE" : G.car_lights ? "LIGHTS ON" : "DRIVE");
+    if (fabsf(v) < 3) prompt_box("X: Get out");
+    gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Drive: R   Brake, reverse: L   Steer: left stick   Camera: triangle   Lights: square");
+    int on[NUM_HUD_BTN] = {0, 0, fabsf(v) < 3, 1, 1, 1, 0};
+    draw_buttons(on, "OUT");
 }
 
 static void hud_cabin(void)
@@ -511,6 +543,7 @@ void ui_hud(void)
     switch (G.mode) {
     case M_FLY: hud_fly(); break;
     case M_WALK: hud_walk(); break;
+    case M_DRIVE: hud_drive(); break;
     case M_BOARD: hud_board(); break;
     case M_CABIN: hud_cabin(); break;
     default: break;
@@ -518,7 +551,7 @@ void ui_hud(void)
     /* in the cockpit the messages go under the box with the touched control's name (or the camera's) */
     if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0) draw_toasts(SCREEN_H - 40, -32);
     else if (G.mode == M_FLY && view_in_cockpit()) draw_toasts(cockpit_label(&G.ac) || G.cam_msg_t > 0 ? 156 : 104, 32);
-    else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN) draw_toasts(SCREEN_H - 134, -32);
+    else if (G.mode == M_FLY || G.mode == M_WALK || G.mode == M_CABIN || G.mode == M_DRIVE) draw_toasts(SCREEN_H - 134, -32);
 }
 
 /* ------------------------------------------------------------------ menus */
@@ -637,7 +670,7 @@ static int pause_items(Item *it)
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && G.ac.type == PLANE_A10) ADD(P_LOADOUT, "Load weapons", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
-    if (G.back_mode == M_WALK || G.back_mode == M_CABIN) ADD(P_WALK, "Back to the cockpit", 1);
+    if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) ADD(P_WALK, "Back to the cockpit", 1);
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
@@ -679,7 +712,7 @@ static void pause_input(const Input *in)
     case P_ABORT: campaign_abort(); G.mode = G.back_mode; break;
     case P_LOADOUT: loadout_open(0); break;
     case P_WALK:
-        if (G.back_mode == M_WALK || G.back_mode == M_CABIN) game_back_to_cockpit();
+        if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) game_back_to_cockpit();
         else game_start_walk();
         break;
     case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.mode = M_MAP; break;
@@ -976,7 +1009,7 @@ static void map_draw(void)
         here_pos(&hx, &hz);
         float px, py;
         map_to_screen(hx, hz, &px, &py);
-        float h = G.mode == M_MAP && G.back_mode == M_WALK ? G.walk_yaw : G.ac.heading;
+        float h = G.mode == M_MAP && (G.back_mode == M_WALK || G.back_mode == M_DRIVE) ? G.walk_yaw : G.ac.heading;
         float s = sinf(h), c = cosf(h);
         float tx = px + s * 14, ty = py - c * 14;
         gfx_tri(tx, ty, px - c * 8 - s * 8, py - s * 8 + c * 8, px + c * 8 - s * 8, py + s * 8 + c * 8, RGB(20, 20, 30));
@@ -1026,7 +1059,7 @@ static void map_input(const Input *in)
     if ((in->pressed & (BTN_DOWN | BTN_R)) && G.map_zoom < 4) G.map_zoom++;
     if (in->pressed & BTN_TRIANGLE) here_pos(&G.map_cx, &G.map_cz);
     if (in->pressed & (BTN_CIRCLE | BTN_START)) {
-        if (G.back_mode == M_FLY || G.back_mode == M_WALK || G.back_mode == M_CABIN) G.mode = G.back_mode;
+        if (G.back_mode == M_FLY || G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) G.mode = G.back_mode;
         else G.mode = M_PAUSE;
     }
 }
@@ -1169,7 +1202,7 @@ static void help_draw(void)
         "Aim with the HUD: put the gun circle or the bomb dot on a target. Load weapons: pause menu, when parked.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
         "WALKING  (tap WALK when stopped)",
-        "Left stick: walk   Right stick: look   R: run   Circle: jump   X: climb back in",
+        "Left stick: walk  R: run  Circle: jump  X: use.  Car by the jet drives to the main base: R go, L brake, X out",
         "CREDITS",
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita. Warthog is free and not for sale.",
@@ -1267,7 +1300,9 @@ static void loadout_close(void)
     if (a->fuel > ac_fuel_max(a)) a->fuel = ac_fuel_max(a);
     audio_play(SND_GEAR, 0.4f, 1.3f);
     toast(C_GOOD, d > 0 ? "Weapons loaded, gun and fuel tanks full" : "Weapons loaded and the gun is full");
-    G.mode = M_FLY;
+    /* from the ops building at the main base: you head out to the jet */
+    if (G.back_mode == M_WALK) { game_back_to_cockpit(); G.back_mode = M_FLY; }
+    else G.mode = M_FLY;
     if (g_lo_brief) { g_lo_brief = 0; campaign_start(); }
 }
 
@@ -1441,7 +1476,7 @@ void ui_draw_mode(void)
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
        until you are back. Other menus show them near the bottom so they don't cover the title or the list */
     if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP) return;
-    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
+    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD && G.mode != M_DRIVE) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
 }
 
 void ui_input(const Input *in)

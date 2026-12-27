@@ -60,6 +60,20 @@ double airport_apron_far(const Airport *a);   /* how far the apron reaches acros
 double airport_apron_len(const Airport *a);   /* how far the apron reaches along (m) */
 const char *airport_size_name(int size);
 
+/* the main base: a cluster of buildings past the far side of the apron, reached by a road
+ * (only the big air base has one). Each building is a box on the ground, along/across the runway. */
+enum { BB_TERMINAL, BB_HANGAR, BB_TOWER, BB_FUEL_HUT, BB_FUEL_TANK,   /* the airfield's own */
+       BB_HQ, BB_HQ_PORCH, BB_BARRACKS, BB_MESS, BB_MOTOR_POOL, BB_WATER_TOWER, BB_FLAGPOLE };
+typedef struct { float along, across, len, wide, h; int kind; } AirportBuilding;
+int airport_has_base(const Airport *a);
+/* every building you can bump into (walking or driving); returns how many */
+int airport_buildings(const Airport *a, AirportBuilding *out, int max);
+/* the road and the base's paved square, along/across: [along0, along1] x [across0, across1] */
+void airport_base_road(const Airport *a, double r[4]);
+void airport_base_square(const Airport *a, double r[4]);
+AirportSpot airport_spot_hq_door(const Airport *a);    /* the ops building's door */
+AirportSpot airport_spot_car(const Airport *a);        /* where the base car waits at the start */
+
 /* the airport the game starts at */
 int world_start_airport(Airport *out);
 
