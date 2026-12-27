@@ -71,7 +71,7 @@ void r3dg_skip(const char *why) { snprintf(g_status, sizeof g_status, "CPU (%s)"
    game then starts with the CPU drawing instead of crashing again. The marker holds the number of
    the start-up method below; only a new method (a real fix) gets one fresh try, so an ordinary game
    update never crashes again on a Vita where the graphics chip start already failed. */
-#define GPU_START_REV "2"
+#define GPU_START_REV "3"
 #ifndef GAME_VERSION
 #define GAME_VERSION "dev"
 #endif
@@ -177,7 +177,9 @@ static void shark_log(const char *msg, shark_log_level level, int line)
 
 static SceGxmProgram *compile(const char *src, shark_type type, uint32_t *out_size)
 {
-    uint32_t size = 0;
+    /* the size goes in as the length of the shader text and comes back as the size of the program
+       (with 0 going in, the compiler saw an empty shader and answered "fatal internal error") */
+    uint32_t size = (uint32_t)strlen(src);
     SceGxmProgram *p = shark_compile_shader(src, &size, type);
     if (!p || !size) { shark_clear_output(); return NULL; }
     /* the compiler's output is reused by the next compile, so keep a copy */
@@ -226,8 +228,9 @@ static int shader_thread(SceSize args, void *argp)
             fragment_src(src, sizeof src, t, d);
             g_fsh[t][d] = compile_step(names[t][d], src, SHARK_FRAGMENT_SHADER, &g_fsh_size[t][d]);
         }
-    log_step("closing the shader compiler");
-    shark_end();
+    /* The compiler is left loaded: on a real Vita the game crashed while closing it. The shaders are
+       saved to the memory card, so it is only loaded on the very first start. */
+    log_step("shaders done; the compiler stays loaded until the game closes");
     return 0;
 }
 
