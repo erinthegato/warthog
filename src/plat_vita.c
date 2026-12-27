@@ -7,6 +7,10 @@
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/io/dirent.h>
+#include <malloc.h>
+#include <stdio.h>
 #include <psp2/gxm.h>
 #include <vita2d.h>
 #include <string.h>
@@ -251,6 +255,50 @@ int plat_want_picture(void) { return 1; }
 const char *plat_data_dir(void) { return "ux0:data/Warthog/"; }
 void plat_make_data_dir(void) { sceIoMkdir("ux0:data/Warthog", 0777); }
 const char *plat_asset_dir(void) { return "app0:"; }
+
+/* ---- memory and crash dumps, for the test log (testlog.c) ---- */
+void plat_memory(PlatMem *m)
+{
+    SceKernelFreeMemorySizeInfo fi;
+    memset(&fi, 0, sizeof fi);
+    fi.size = sizeof fi;
+    m->free_user = m->free_cdram = m->free_phycont = -1;
+    if (sceKernelGetFreeMemorySize(&fi) >= 0) {
+        m->free_user = fi.size_user; m->free_cdram = fi.size_cdram; m->free_phycont = fi.size_phycont;
+    }
+    struct mallinfo mi = mallinfo();
+    m->heap_used = mi.uordblks;
+    m->heap_size = mi.arena;
+    static long long peak;
+    if (m->heap_used > peak) peak = m->heap_used;
+    m->heap_peak = peak;
+}
+
+int plat_crash_dumps(char *newest, int n)
+{
+    if (newest && n > 0) newest[0] = 0;
+    SceUID d = sceIoDopen("ux0:data");
+    if (d < 0) return 0;
+    int count = 0;
+    unsigned long long best = 0;
+    SceIoDirent e;
+    memset(&e, 0, sizeof e);
+    while (sceIoDread(d, &e) > 0) {
+        size_t l = strlen(e.d_name);
+        if (l > 8 && strcmp(e.d_name + l - 8, ".psp2dmp") == 0) {
+            count++;
+            const SceDateTime *t = &e.d_stat.st_mtime;
+            unsigned long long k = ((((((unsigned long long)t->year * 13 + t->month) * 32 + t->day) * 24 + t->hour) * 60 + t->minute) * 60) + t->second;
+            if (newest && k >= best) {
+                best = k;
+                snprintf(newest, n, "%s (%04d-%02d-%02d %02d:%02d UTC)", e.d_name, t->year, t->month, t->day, t->hour, t->minute);
+            }
+        }
+        memset(&e, 0, sizeof e);
+    }
+    sceIoDclose(d);
+    return count;
+}
 
 /* ---- sound: a thread that keeps the Vita's audio output fed ---- */
 static SceKernelLwMutexWork audio_mutex;

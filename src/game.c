@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stddef.h>
+#include "testlog.h"
 #include "game.h"
 #include "weapons.h"
 #include "eject.h"
@@ -2022,6 +2023,7 @@ static void sounds_update(float dt)
 void game_init(void)
 {
     memset(&G, 0, sizeof G);
+    testlog_init();
     settings_load();
     audio_init();
     SaveData d;
@@ -2053,6 +2055,7 @@ void game_enter_title(void)
 void game_frame(const Input *in, float dt)
 {
     double work_start = plat_seconds();
+    float frame_ms = dt * 1000.0f;   /* before the cap: the test log wants the real time */
     if (dt > 0.1f) dt = 0.1f;
     G.time_real += dt;
     G.fps_acc += dt;
@@ -2139,7 +2142,9 @@ void game_frame(const Input *in, float dt)
 
     if (plat_want_picture()) game_draw();
     /* time spent on this frame before showing it: under 16.7 ms leaves room for 60 fps */
-    G.work_acc += (float)(plat_seconds() - work_start);
+    float work = (float)(plat_seconds() - work_start);
+    G.work_acc += work;
+    testlog_frame(frame_ms, work * 1000.0f);
     gfx_end();
 }
 
