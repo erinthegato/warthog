@@ -25,7 +25,8 @@ Your call goes out on the radio box and the answer comes a moment later.
 - **Warthog 2** (your wingman, on campaign sorties): attack my locked target, rejoin on my wing, say your status
   (rounds left, damage, kills).
 - **Magic** (the AWACS): request picture (where the MiGs are, how high, and whether they are coming at you),
-  vector to home base, vector to the target area on a mission, and request tanker (see Air refueling).
+  vector to home base, vector to the target area on a mission, request tanker (see Air refueling), and vector
+  to the forward strip (see Forward airstrip).
 - **Mission** (the JTAC, the helicopters or the downed pilot): say again their last call, or ask what's next.
 
 Calls that make no sense right now are greyed out with the reason underneath. Tap outside the menu to close it.
@@ -79,6 +80,23 @@ turns up about 5 km in front of you at your height, flying your way at about 235
 - **Disconnect:** move too far or too fast and the boom comes out by itself. Wait a few seconds and go back in.
 
 Training lesson 8 walks you through it.
+
+## Forward airstrip
+
+Anvil Strip (ANVL) is a rough dirt runway about 11 km behind the front line, much closer to the fighting than
+Fort Talon. It has a small field camp: tents behind sandbags, a radio mast, a fuel bladder, an ammo dump under a
+camouflage net, and orange panels along the runway edges (dim amber lights at night).
+
+- **Rearm in the middle of a sortie:** land at the strip, stop, then pause and pick **Refuel** and
+  **Load weapons**, the same as at the base. Take off again and finish the job. What you load there doesn't
+  count as used in the debrief.
+- **Magic helps:** when you're out of weapons (Winchester) or low on fuel (bingo), Magic gives you the way to
+  the strip and a blue ANVL marker shows on the HUD. You can also ask any time: **Magic > Vector to forward strip**.
+- **Not home:** the debrief and new missions are still at Fort Talon.
+- **It follows the war:** after each debrief the strip moves up if the front has pushed far ahead, and it closes
+  if the front comes too close to the base. It shows on the map and the war map as a blue triangle.
+
+The runway is dirt, so expect a bumpier roll and less grip when braking.
 
 ## In trouble
 

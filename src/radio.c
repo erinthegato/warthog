@@ -15,6 +15,7 @@
 #include "training.h"
 #include "env.h"
 #include "tanker.h"
+#include "fob.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -110,7 +111,7 @@ static void tower_name(const Airport *ap, char *out, int n)
 {
     char nm[32];
     snprintf(nm, sizeof nm, "%s", ap->name);
-    static const char *drop[] = {" Air Base", " International", " Regional", " Airport", " Airfield", " Field"};
+    static const char *drop[] = {" Strip", " Air Base", " International", " Regional", " Airport", " Airfield", " Field"};
     for (unsigned k = 0; k < sizeof drop / sizeof drop[0]; k++) {
         char *p = strstr(nm, drop[k]);
         if (p) *p = 0;
@@ -198,8 +199,8 @@ enum { T_START, T_TAXI, T_TAKEOFF, T_INBOUND, T_EMERG, T_N };
 static const char *T_NAMES[T_N] = {"Request start-up", "Request taxi", "Ready for take-off", "Inbound for landing", "Declare an emergency"};
 enum { W_ATTACK, W_REJOIN, W_STATUS, W_N };
 static const char *W_NAMES[W_N] = {"Attack my target", "Rejoin on my wing", "Say your status"};
-enum { A_PICTURE, A_HOME, A_TARGET, A_TANKER, A_N };
-static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target", "Request tanker"};
+enum { A_PICTURE, A_HOME, A_TARGET, A_TANKER, A_STRIP, A_N };
+static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target", "Request tanker", "Vector to forward strip"};
 enum { M_AGAIN, M_NEXT, M_N };
 static const char *M_NAMES[M_N] = {"Say again", "What's next?"};
 
@@ -281,6 +282,7 @@ int radio_call_ok(int st, int i, const char **why)
     } else if (st == RS_AWACS) {
         if (i == A_TARGET && !mission_on()) w = "Not on a mission";
         if (i == A_TANKER && a->on_ground) w = "Only in the air";
+        if (i == A_STRIP && !fob_on()) w = "Anvil Strip is closed";
     } else if (st == RS_MISSION) {
         if (i == M_AGAIN && !campaign_last_caller()) w = "Nothing to repeat yet";
         if (i == M_NEXT && !campaign_prompt()) w = "Nothing new";
@@ -396,6 +398,17 @@ static void awacs_call(int i)
         char nm[32];
         snprintf(nm, sizeof nm, "%s", ap.name);
         answer(1.8f, MAGIC, "Warthog 1, Magic, %s is bearing %03d for %s.", nm, bearing_deg(a->x, a->z, ap.x, ap.z), d);
+        break;
+    }
+    case A_STRIP: {
+        campaign_say(ME, "Magic, Warthog 1, vector to the forward strip.");
+        Airport ap;
+        if (!fob_get(&ap)) { answer(1.8f, MAGIC, "Warthog 1, Magic, negative, %s is closed.", FOB_NAME); break; }
+        dist_words(world_dist(a->x, a->z, ap.x, ap.z), d, sizeof d);
+        int rw = runway_number(&ap);
+        answer(1.8f, MAGIC, "Warthog 1, Magic, %s is bearing %03d for %s. Dirt runway %02d/%02d, %d m.", FOB_NAME,
+               bearing_deg(a->x, a->z, ap.x, ap.z), d, rw, (rw + 17) % 36 + 1, (int)ap.len);
+        campaign_mark_strip();
         break;
     }
     case A_TARGET:

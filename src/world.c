@@ -13,10 +13,14 @@ static uint32_t g_seed = 1234567u;
 
 typedef struct { int64_t cell; int filled; Airport ap; } CacheSlot;
 static CacheSlot g_cache[512];
+/* one more airport that the game places itself (the forward strip near the front) */
+static Airport g_extra;
+static int g_extra_on;
 
 void world_set_seed(uint32_t seed)
 {
     g_seed = seed;
+    g_extra_on = 0;
     memset(g_cache, 0, sizeof g_cache);
 }
 
@@ -184,6 +188,7 @@ static int airport_compute(int32_t cx, int32_t cz, Airport *a)
     memset(a, 0, sizeof *a);
     a->cx = cx; a->cz = cz;
     a->cell = world_cell_id(cx, cz);
+    if (g_extra_on && g_extra.cx == cx && g_extra.cz == cz) { *a = g_extra; return 1; }
     /* milestone 1: one air base, in the middle of the first square */
     if (cx != 0 || cz != 0) return 0;
     a->size = AP_INTERNATIONAL;
@@ -215,6 +220,48 @@ static int airport_compute(int32_t cx, int32_t cz, Airport *a)
     return 1;
 }
 
+double world_height_raw(double x, double z) { return height_raw(x, z); }
+
+/* the runway's height: the mean of the ground under its flat area */
+static double zone_elev(const Airport *a)
+{
+    double sum = 0;
+    int n = 0;
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 3; j++) {
+            double al = -a->len / 2 - 200 + (a->len + 400) * i / 4.0;
+            double ac = -60 + (airport_apron_far(a) + 100) * j / 2.0;
+            double x, z;
+            airport_point(a, al, ac, &x, &z);
+            sum += height_raw(x, z);
+            n++;
+        }
+    return floor(sum / n);
+}
+
+int world_set_extra_airport(const Airport *in)
+{
+    memset(g_cache, 0, sizeof g_cache);
+    g_extra_on = 0;
+    if (!in) return 0;
+    Airport a = *in;
+    world_cell_of(a.x, a.z, &a.cx, &a.cz);
+    if (a.cx == 0 && a.cz == 0) return 0;   /* the main base's square */
+    a.cell = world_cell_id(a.cx, a.cz);
+    a.elev = zone_elev(&a);
+    a.valid = 1;
+    g_extra = a;
+    g_extra_on = 1;
+    return 1;
+}
+
+int world_extra_airport(Airport *out)
+{
+    if (!g_extra_on) return 0;
+    if (out) *out = g_extra;
+    return 1;
+}
+
 int airport_in_cell(int32_t cx, int32_t cz, Airport *out)
 {
     int64_t id = world_cell_id(cx, cz);
@@ -243,7 +290,10 @@ double world_height(double x, double z)
 {
     int32_t cx, cz;
     world_cell_of(x, z, &cx, &cz);
-    /* is there an airport close enough to flatten the ground? */
+    /* is there an airport close enough to flatten the ground? The nearest one decides */
+    Airport best;
+    memset(&best, 0, sizeof best);
+    double bd = 1e18;
     for (int32_t i = cx - 1; i <= cx + 1; i++)
         for (int32_t j = cz - 1; j <= cz + 1; j++) {
             Airport a;
@@ -251,19 +301,22 @@ double world_height(double x, double z)
             double d0 = fabs(x - a.x) + fabs(z - a.z);
             if (d0 > a.len + 14000) continue;
             double d = zone_dist(&a, x, z);
-            if (d <= 0) return a.elev;
-            if (d < 9000) {
-                double raw = height_raw(x, z);
-                /* blend into the land around, but keep hills under a gentle slope so planes can climb out */
-                double t = smoothstep(0, 2500, d);
-                double h = a.elev + (raw - a.elev) * t;
-                double cap = 10 + d * 0.04;
-                if (h > a.elev + cap) h = a.elev + cap;
-                if (h < a.elev - cap && raw > 0) h = a.elev - cap;
-                if (raw <= 0 && h > raw && d > 2500) h = raw;
-                return h;
-            }
+            if (d < bd) { bd = d; best = a; }
         }
+    if (bd <= 0) return best.elev;
+    if (bd < 9000) {
+        const Airport *a = &best;
+        double d = bd;
+        double raw = height_raw(x, z);
+        /* blend into the land around, but keep hills under a gentle slope so planes can climb out */
+        double t = smoothstep(0, 2500, d);
+        double h = a->elev + (raw - a->elev) * t;
+        double cap = 10 + d * 0.04;
+        if (h > a->elev + cap) h = a->elev + cap;
+        if (h < a->elev - cap && raw > 0) h = a->elev - cap;
+        if (raw <= 0 && h > raw && d > 2500) h = raw;
+        return h;
+    }
     return height_raw(x, z);
 }
 

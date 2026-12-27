@@ -31,6 +31,12 @@ double world_continent(double x, double z);   /* above 0 = land, below 0 = ocean
 double world_height(double x, double z);      /* ground height (m), negative = sea floor */
 double world_surface(double x, double z);     /* ground, or 0 over water */
 int world_is_water(double x, double z);
+double world_height_raw(double x, double z);  /* the land before airports flatten it */
+/* one more airport the game places itself (the forward strip): x, z, hdg, size, len, width, name
+ * and code from in; its cell and height are worked out here. NULL takes it away. 0 if it can't go
+ * there (in the main base's square). world_set_seed takes it away too. */
+int world_set_extra_airport(const Airport *in);
+int world_extra_airport(Airport *out);
 
 int64_t world_cell_id(int32_t cx, int32_t cz);
 void world_cell_of(double x, double z, int32_t *cx, int32_t *cz);
