@@ -12,6 +12,7 @@
 #include "audio.h"
 #include "world.h"
 #include "r3d.h"
+#include "tanker.h"
 
 #define TRAIN_MAGIC 0x4E525457u   /* "WTRN" */
 #define KT 1.94384f               /* knots per m/s */
@@ -137,6 +138,21 @@ static void setup_air(void)
     put_in_air(G.ac.x + sinf(b) * 4000, G.ac.z + cosf(b) * 4000, 2500, b, 0, 150);
 }
 
+static void setup_tanker(void)
+{
+    game_place_at_base(0);
+    loadout_apply(&G.ac, LO_STANDARD);
+    weapons_rearm();
+    weapons_set_armed(0);
+    Airport ap;
+    float b = home(&ap) ? ap.hdg : 0;
+    put_in_air(G.ac.x + sinf(b) * 4000, G.ac.z + cosf(b) * 4000, 2500, b, 0, 128);
+    G.ac.fuel = 2000;
+    G.ac.throttle = 0.62f;
+    /* Shell 1 a little under a kilometre ahead, just above you */
+    tanker_place(G.ac.x + sinf(b) * 900, G.ac.y + 11, G.ac.z + cosf(b) * 900, b);
+}
+
 /* ---- the checks ---- */
 
 static const Aircraft *ac(void) { return &G.ac; }
@@ -194,6 +210,10 @@ static int c_mig1(void) { return migs_kills() >= T.mig_kills0 + 1; }
 static int c_mig2(void) { return migs_kills() >= T.mig_kills0 + 2 || (migs_kills() > T.mig_kills0 && !migs_alive()); }
 
 static void e_migs(void) { if (!migs_alive()) migs_practice(); }
+static int c_tk_near(void) { int s = tanker_state(); return s >= TK_NEAR; }
+static int c_tk_contact(void) { return tanker_contacts() > 0; }
+static int c_tk_fuel(void) { return tanker_given() >= 500 || (tanker_contacts() > 0 && tanker_state() != TK_CONTACT && tanker_given() > 0); }
+static int c_tk_off(void) { return tanker_disconnects() > 0 && tanker_state() != TK_CONTACT; }
 
 /* ---- the lessons ---- */
 
@@ -249,6 +269,12 @@ static const Step S_AIR[] = {
     {"Tone! Press Circle to fire", c_mig1, NULL},
     {"Get the other one: AIM-9, or the gun's small ring", c_mig2, NULL},
 };
+static const Step S_TANKER[] = {
+    {"Shell 1, the tanker, is just ahead. Close in behind it\nand ease off the throttle to match its speed", c_tk_near, NULL},
+    {"Fly into the box under the boom: the HUD says UP or DOWN,\nFWD or BACK. Hold still there and the boom goes in", c_tk_contact, NULL},
+    {"Contact! Stay on the boom while the fuel flows", c_tk_fuel, NULL},
+    {"Ease the throttle back a little to come off the boom", c_tk_off, NULL},
+};
 
 #define N(a) (int)(sizeof a / sizeof a[0])
 static const Lesson LESSONS[TRAIN_LESSONS] = {
@@ -259,6 +285,7 @@ static const Lesson LESSONS[TRAIN_LESSONS] = {
     {"Mavericks and the pod", "Find a tank in the targeting pod's live picture, lock it and fire.", setup_mav, S_MAV, N(S_MAV)},
     {"GBU-12 laser bombs", "Lock a target with the pod, drop the bomb and keep the laser on it.", setup_gbu, S_GBU, N(S_GBU)},
     {"MiGs and AIM-9s", "Two practice MiGs come at you. Get a tone, fire, and finish the job.", setup_air, S_AIR, N(S_AIR)},
+    {"Air refueling", "Join on Shell 1, the tanker: fly into the box under the boom, hold still and take on fuel.", setup_tanker, S_TANKER, N(S_TANKER)},
 };
 
 const char *training_name(int i) { return i >= 0 && i < TRAIN_LESSONS ? LESSONS[i].name : ""; }
@@ -294,6 +321,7 @@ void training_start(int i)
     load();
     if (CAMP.state != CS_NONE) campaign_abort();
     migs_reset();
+    tanker_reset();
     weapons_set_lock(-1);
     G.autostart = 0;
     LESSONS[i].setup();

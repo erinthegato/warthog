@@ -13,6 +13,7 @@
 #include "radio.h"
 #include "crew.h"
 #include "rooms.h"
+#include "tanker.h"
 #include "audio.h"
 #include "noise.h"
 #include "scene.h"
@@ -399,6 +400,7 @@ void game_new(void)
     training_stop();
     radio_reset();
     crew_reset();
+    tanker_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     G.ac.park_brake = 1;
     G.autostart = 0;
@@ -427,6 +429,7 @@ void game_recover(void)
     training_stop();
     radio_reset();
     crew_reset();
+    tanker_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
@@ -1894,7 +1897,7 @@ static void sounds_update(float dt)
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
         if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
-        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); }
+        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); tanker_sounds(want, pitch); }
 
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
@@ -2036,6 +2039,7 @@ void game_enter_title(void)
     training_stop();
     radio_reset();
     crew_reset();
+    tanker_reset();
     G.mode = M_TITLE;
     G.title_cursor = 0;
     SaveData d;
@@ -2112,6 +2116,7 @@ void game_frame(const Input *in, float dt)
             training_update(dt * game_tc());
             radio_update(dt);
             crew_update(dt);
+            tanker_update(dt * game_tc());
         }
         /* back at base after a sortie (or given a new jet after losing one): the debrief */
         if (m == M_FLY && !G.ac.crashed && (campaign_want_debrief() || CAMP.state == CS_FAILED)) {

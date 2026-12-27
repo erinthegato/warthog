@@ -6,11 +6,11 @@ Work in progress. The first flyable version is being built on a branch.
 
 ## Training lessons
 
-Pause and pick **Training lessons**. Seven short lessons put the jet where it needs to be, show one
+Pause and pick **Training lessons**. Eight short lessons put the jet where it needs to be, show one
 step at a time at the top of the screen and move on by themselves when you have done it:
 
 1. Starting the jet  2. Take-off  3. Landing  4. Gun and rockets  5. Mavericks and the pod
-6. GBU-12 laser bombs  7. MiGs and AIM-9s
+6. GBU-12 laser bombs  7. MiGs and AIM-9s  8. Air refueling
 
 Passed lessons get a tick. "Stop this lesson" in the pause menu leaves one early.
 
@@ -25,7 +25,7 @@ Your call goes out on the radio box and the answer comes a moment later.
 - **Warthog 2** (your wingman, on campaign sorties): attack my locked target, rejoin on my wing, say your status
   (rounds left, damage, kills).
 - **Magic** (the AWACS): request picture (where the MiGs are, how high, and whether they are coming at you),
-  vector to home base, and vector to the target area on a mission.
+  vector to home base, vector to the target area on a mission, and request tanker (see Air refueling).
 - **Mission** (the JTAC, the helicopters or the downed pilot): say again their last call, or ask what's next.
 
 Calls that make no sense right now are greyed out with the reason underneath. Tap outside the menu to close it.
@@ -63,6 +63,22 @@ The ops building, the mess hall at the main base and the hangar at the airfield 
 - **Hangar:** a spare A-10 in for work, mechanics, bombs on a cart and the crew chief, who tells you how your jet is. The door is big enough to drive the car in.
 
 The lamps stay on at night. Only the rooms near you are drawn with their insides.
+
+## Air refueling
+
+Running low far from home? Open the radio and pick **Magic > Request tanker**. Shell 1, a KC-135 tanker,
+turns up about 5 km in front of you at your height, flying your way at about 235 knots.
+
+- **Join:** close in from behind and below, and ease the throttle back as you get near. The HUD shows how
+  much faster than Shell 1 you are, then which way to the box under the boom: UP or DOWN, FWD or BACK,
+  LEFT or RIGHT, in metres (green when you are close enough).
+- **Contact:** hold still in the box for a moment and the boom operator puts the boom into the receptacle on
+  your nose. Two rows of lights under the tanker show the way too: amber says which way to move, green says hold.
+- **Fuel:** about 30 kg a second, into the jet's own tanks first, then the drop tanks. Shell 1 tells you when
+  you are full and the boom comes out.
+- **Disconnect:** move too far or too fast and the boom comes out by itself. Wait a few seconds and go back in.
+
+Training lesson 8 walks you through it.
 
 ## In trouble
 

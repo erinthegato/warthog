@@ -51,6 +51,7 @@ add_executable(${PROJECT_NAME}
   src/radio.c
   src/crew.c
   src/rooms.c
+  src/tanker.c
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
