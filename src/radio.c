@@ -1,0 +1,503 @@
+/* radio.c - the radio menu (see radio.h).
+ *
+ * Four stations: the tower at the nearest airfield, your wingman Warthog 2, Magic the AWACS and the
+ * people on your mission (the JTAC, the helicopters, the downed pilot). Each call is a line you say
+ * on the radio box, then an answer a second or two later. Everything in the answers comes from the
+ * world as it is: the wind and runway, where the MiGs are, how far home is. */
+#include "radio.h"
+#include "game.h"
+#include "campaign.h"
+#include "weapons.h"
+#include "migs.h"
+#include "world.h"
+#include "audio.h"
+#include "eject.h"
+#include "training.h"
+#include "env.h"
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#define ME "Warthog 1"
+#define MAGIC "Magic (AWACS)"
+#define WING "Warthog 2"
+#define TOWER_RANGE 80000.0      /* the tower hears you this far out (m) */
+
+#define MAX_WAIT 3
+static struct {
+    int open, page;
+    struct { char who[24]; char text[120]; float t; } wait[MAX_WAIT];
+} R = {0, -1, {{{0}, {0}, 0}}};
+
+/* where the menu sits: under the top-left panel */
+#define MX 10
+#define MY 62
+#define MW 380
+#define HEAD 30
+#define ROW 44
+
+void radio_reset(void)
+{
+    R.open = 0;
+    R.page = -1;
+    for (int i = 0; i < MAX_WAIT; i++) R.wait[i].t = 0, R.wait[i].text[0] = 0;
+}
+
+int radio_open(void) { return R.open; }
+int radio_page(void) { return R.open ? R.page : -1; }
+
+static int can_use(void)
+{
+    const Aircraft *a = &G.ac;
+    return G.mode == M_FLY && !a->crashed && !eject_active();
+}
+
+void radio_toggle(void)
+{
+    if (R.open) { R.open = 0; audio_play(SND_CLICK, 0.5f, 0.9f); return; }
+    if (!can_use()) return;
+    R.open = 1;
+    R.page = -1;
+    audio_play(SND_CLICK, 0.5f, 1.1f);
+}
+
+int radio_waiting(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_WAIT; i++) if (R.wait[i].text[0]) n++;
+    return n;
+}
+
+static void answer(float delay, const char *who, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void answer(float delay, const char *who, const char *fmt, ...)
+{
+    int k = 0;
+    for (int i = 0; i < MAX_WAIT; i++) if (!R.wait[i].text[0]) { k = i; break; }
+    snprintf(R.wait[k].who, sizeof R.wait[k].who, "%s", who);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(R.wait[k].text, sizeof R.wait[k].text, fmt, ap);
+    va_end(ap);
+    R.wait[k].t = delay;
+}
+
+void radio_update(float dt)
+{
+    if (R.open && !can_use()) R.open = 0;
+    for (int i = 0; i < MAX_WAIT; i++) {
+        if (!R.wait[i].text[0]) continue;
+        R.wait[i].t -= dt;
+        if (R.wait[i].t > 0) continue;
+        if (G.mode == M_FLY || G.mode == M_PAUSE) {
+            if (R.wait[i].text[0] == 1) campaign_say_again();   /* "say again": they repeat their last call */
+            else campaign_say(R.wait[i].who, R.wait[i].text);
+        }
+        R.wait[i].text[0] = 0;
+    }
+}
+
+/* ---- what the answers are made of ---- */
+
+static int tower_airport(Airport *ap)
+{
+    const Aircraft *a = &G.ac;
+    return airport_nearest(a->x, a->z, 3, ap) && world_dist(a->x, a->z, ap->x, ap->z) < TOWER_RANGE;
+}
+
+static void tower_name(const Airport *ap, char *out, int n)
+{
+    char nm[32];
+    snprintf(nm, sizeof nm, "%s", ap->name);
+    static const char *drop[] = {" Air Base", " International", " Regional", " Airport", " Airfield", " Field"};
+    for (unsigned k = 0; k < sizeof drop / sizeof drop[0]; k++) {
+        char *p = strstr(nm, drop[k]);
+        if (p) *p = 0;
+    }
+    snprintf(out, n, "%.15s Tower", nm);
+}
+
+/* the wind where the jet is, as a tower says it: where it blows from (degrees) and knots */
+static void wind_words(double x, double z, int *from, int *kt)
+{
+    float wx, wz;
+    env_wind(&G.env, x, z, 10, 10, &wx, &wz);
+    float sp = sqrtf(wx * wx + wz * wz);
+    int d = (int)lroundf(atan2f(-wx, -wz) * 57.29578f / 10.0f) * 10;
+    d = ((d % 360) + 360) % 360;
+    if (d == 0) d = 360;
+    *from = d;
+    *kt = (int)lroundf(sp * 1.94384f);
+}
+
+/* the runway end you land and take off on: into the wind */
+static int runway_number(const Airport *ap)
+{
+    float wx, wz;
+    env_wind(&G.env, ap->x, ap->z, 10, 10, &wx, &wz);
+    float h = ap->hdg;
+    /* landing along h means flying toward (sin h, cos h): the wind should blow against it */
+    if (sinf(h) * wx + cosf(h) * wz > 0) h += 3.14159265f;
+    int n = (int)lroundf(fmodf(h * 57.29578f + 360.0f, 360.0f) / 10.0f);
+    if (n <= 0) n += 36;
+    if (n > 36) n -= 36;
+    return n;
+}
+
+static void dist_words(double m, char *out, int n)
+{
+    if (G.set.units == 0) {
+        double nm = m / 1852;
+        if (nm < 9.5) snprintf(out, n, "%.1f miles", nm);
+        else snprintf(out, n, "%d miles", (int)lround(nm));
+    } else {
+        double km = m / 1000;
+        if (km < 9.5) snprintf(out, n, "%.1f km", km);
+        else snprintf(out, n, "%d km", (int)lround(km));
+    }
+}
+
+static int bearing_deg(double x0, double z0, double x1, double z1)
+{
+    int b = (int)lroundf(world_bearing(x0, z0, x1, z1) * 57.29578f) % 360;
+    if (b < 0) b += 360;
+    return b == 0 ? 360 : b;
+}
+
+static int engines_running(const Aircraft *a)
+{
+    return a->eng_state[0] == SYS_RUN || a->eng_state[1] == SYS_RUN;
+}
+
+static int on_runway(const Aircraft *a, const Airport *ap)
+{
+    double along, across;
+    airport_local(ap, a->x, a->z, &along, &across);
+    return fabs(across) < ap->width * 0.5 + 5 && fabs(along) < ap->len * 0.5 + 30;
+}
+
+static int in_trouble(const Aircraft *a)
+{
+    return weapons_damage() >= 25 || a->eng_broken[0] || a->eng_broken[1] ||
+           (!a->on_ground && !engines_running(a));
+}
+
+/* the campaign base, else the nearest airfield */
+static int home_airport(Airport *ap)
+{
+    if (CAMP.base_cell && airport_by_id(CAMP.base_cell, ap)) return 1;
+    return airport_nearest(G.ac.x, G.ac.z, 6, ap);
+}
+
+static int mission_on(void) { return CAMP.state == CS_ACTIVE || CAMP.state == CS_LOST; }
+
+/* ---- the stations and their calls ---- */
+
+enum { T_START, T_TAXI, T_TAKEOFF, T_INBOUND, T_EMERG, T_N };
+static const char *T_NAMES[T_N] = {"Request start-up", "Request taxi", "Ready for take-off", "Inbound for landing", "Declare an emergency"};
+enum { W_ATTACK, W_REJOIN, W_STATUS, W_N };
+static const char *W_NAMES[W_N] = {"Attack my target", "Rejoin on my wing", "Say your status"};
+enum { A_PICTURE, A_HOME, A_TARGET, A_N };
+static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target"};
+enum { M_AGAIN, M_NEXT, M_N };
+static const char *M_NAMES[M_N] = {"Say again", "What's next?"};
+
+const char *radio_station_name(int st)
+{
+    static char buf[24];
+    Airport ap;
+    switch (st) {
+    case RS_TOWER:
+        if (tower_airport(&ap)) { tower_name(&ap, buf, sizeof buf); return buf; }
+        return "Tower";
+    case RS_WING: return "Warthog 2 (wingman)";
+    case RS_AWACS: return "Magic (AWACS)";
+    case RS_MISSION: {
+        const char *w = campaign_last_caller();
+        if (w) { snprintf(buf, sizeof buf, "%s", w); return buf; }
+        return "Mission";
+    }
+    }
+    return "";
+}
+
+static const char *station_why(int st)
+{
+    Airport ap;
+    switch (st) {
+    case RS_TOWER: return tower_airport(&ap) ? NULL : "Too far from an airfield";
+    case RS_WING: return weapons_wing_up() ? NULL : "No wingman with you";
+    case RS_MISSION: return mission_on() ? NULL : "Not on a mission";
+    }
+    return NULL;
+}
+
+int radio_station_ok(int st) { return st >= 0 && st < RS_COUNT && !station_why(st); }
+
+int radio_calls(int st)
+{
+    switch (st) {
+    case RS_TOWER: return T_N;
+    case RS_WING: return W_N;
+    case RS_AWACS: return A_N;
+    case RS_MISSION: return M_N;
+    }
+    return 0;
+}
+
+const char *radio_call_name(int st, int i)
+{
+    if (i < 0 || i >= radio_calls(st)) return "";
+    switch (st) {
+    case RS_TOWER: return T_NAMES[i];
+    case RS_WING: return W_NAMES[i];
+    case RS_AWACS: return A_NAMES[i];
+    case RS_MISSION: return M_NAMES[i];
+    }
+    return "";
+}
+
+int radio_call_ok(int st, int i, const char **why)
+{
+    const char *w = NULL;
+    const Aircraft *a = &G.ac;
+    Airport ap;
+    if (i < 0 || i >= radio_calls(st)) w = "";
+    else if ((w = station_why(st))) {}
+    else if (st == RS_TOWER) {
+        tower_airport(&ap);
+        switch (i) {
+        case T_START: if (!a->on_ground) w = "Only on the ground"; else if (engines_running(a)) w = "Your engines are running"; break;
+        case T_TAXI: if (!a->on_ground) w = "Only on the ground"; else if (!engines_running(a)) w = "Start an engine first"; else if (on_runway(a, &ap)) w = "You are on the runway"; break;
+        case T_TAKEOFF: if (!a->on_ground) w = "Only on the ground"; else if (!engines_running(a)) w = "Start an engine first"; break;
+        case T_INBOUND: if (a->on_ground) w = "Only in the air"; break;
+        case T_EMERG: if (a->on_ground) w = "Only in the air"; else if (!in_trouble(a)) w = "When you are hit or lose an engine"; break;
+        }
+    } else if (st == RS_WING) {
+        int s = weapons_wing_state();
+        if (i == W_ATTACK && weapons_lock() < 0) w = "Lock a target with the pod first";
+        if (i == W_REJOIN && s != WG_ATTACK) w = "Already on your wing";
+    } else if (st == RS_AWACS) {
+        if (i == A_TARGET && !mission_on()) w = "Not on a mission";
+    } else if (st == RS_MISSION) {
+        if (i == M_AGAIN && !campaign_last_caller()) w = "Nothing to repeat yet";
+        if (i == M_NEXT && !campaign_prompt()) w = "Nothing new";
+    }
+    if (why) *why = w;
+    return w == NULL;
+}
+
+static void tower_call(int i)
+{
+    const Aircraft *a = &G.ac;
+    Airport ap;
+    if (!tower_airport(&ap)) return;
+    char tw[24], line[120], d[24];
+    tower_name(&ap, tw, sizeof tw);
+    int from, kt, rw = runway_number(&ap);
+    wind_words(ap.x, ap.z, &from, &kt);
+    char wind[24];
+    if (kt < 3) snprintf(wind, sizeof wind, "wind calm");
+    else snprintf(wind, sizeof wind, "wind %03d at %d", from, kt);
+    switch (i) {
+    case T_START:
+        snprintf(line, sizeof line, "%s, Warthog 1, request start-up.", tw);
+        campaign_say(ME, line);
+        answer(1.8f, tw, "Warthog 1, %s, start-up approved, %s.", tw, wind);
+        break;
+    case T_TAXI:
+        snprintf(line, sizeof line, "%s, Warthog 1, ready to taxi.", tw);
+        campaign_say(ME, line);
+        answer(1.8f, tw, "Warthog 1, taxi to runway %02d and hold short. Call when ready.", rw);
+        break;
+    case T_TAKEOFF:
+        snprintf(line, sizeof line, "%s, Warthog 1, ready for take-off.", tw);
+        campaign_say(ME, line);
+        if (on_runway(a, &ap)) answer(1.8f, tw, "Warthog 1, %s, runway %02d, cleared for take-off. Good hunting.", wind, rw);
+        else answer(1.8f, tw, "Warthog 1, line up on runway %02d and wait. %s.", rw, wind);
+        break;
+    case T_INBOUND: {
+        snprintf(line, sizeof line, "%s, Warthog 1, inbound for landing.", tw);
+        campaign_say(ME, line);
+        double m = world_dist(ap.x, ap.z, a->x, a->z);
+        dist_words(m, d, sizeof d);
+        const char *dir = campaign_dir_word(world_bearing(ap.x, ap.z, a->x, a->z));
+        answer(2.0f, tw, "Warthog 1, you're %s %s of the field. Runway %02d, %s. Gear down and report final.", d, dir, rw, wind);
+        break;
+    }
+    case T_EMERG:
+        snprintf(line, sizeof line, "Mayday, mayday, Warthog 1 is hit, coming straight in!");
+        campaign_say(ME, line);
+        answer(1.5f, tw, "Warthog 1, roger your mayday. Runway %02d is yours, %s. Fire crews are standing by.", rw, wind);
+        break;
+    }
+}
+
+static void wing_call(int i)
+{
+    switch (i) {
+    case W_ATTACK:
+        campaign_say(ME, "Warthog 2, attack my target.");
+        weapons_wing_order(1);    /* Warthog 2 answers on its own */
+        break;
+    case W_REJOIN:
+        campaign_say(ME, "Warthog 2, rejoin on my wing.");
+        weapons_wing_order(0);
+        break;
+    case W_STATUS: {
+        campaign_say(ME, "Warthog 2, say status.");
+        float hp = weapons_wing_hp();
+        int r = weapons_wing_rounds(), k = weapons_wing_kills();
+        const char *jet = hp >= 90 ? "jet is fine" : hp >= 50 ? "took a few hits but flying fine" : "badly shot up, still flying";
+        if (r <= 0) answer(1.6f, WING, "Winchester, no rounds left, %s. %d kill%s so far.", jet, k, k == 1 ? "" : "s");
+        else answer(1.6f, WING, "%d rounds left, %s. %d kill%s so far.", r, jet, k, k == 1 ? "" : "s");
+        break;
+    }
+    }
+}
+
+static void awacs_call(int i)
+{
+    const Aircraft *a = &G.ac;
+    char d[24];
+    switch (i) {
+    case A_PICTURE: {
+        campaign_say(ME, "Magic, Warthog 1, request picture.");
+        int n = 0, best = -1;
+        double bd = 1e18, bp[3] = {0};
+        float bv[3] = {0};
+        for (int m = 0; m < MAX_MIGS; m++) {
+            double p[3];
+            float v[3];
+            int s = migs_info(m, p, v);
+            if (s == 0 || s == 5) continue;   /* off, or leaving */
+            n++;
+            double dd = world_dist(a->x, a->z, p[0], p[2]);
+            if (dd < bd) { bd = dd; best = m; memcpy(bp, p, sizeof bp); memcpy(bv, v, sizeof bv); }
+        }
+        if (best < 0) { answer(1.8f, MAGIC, "Warthog 1, Magic, picture clean. No bandits."); break; }
+        dist_words(bd, d, sizeof d);
+        int angels = (int)lround(bp[1] * 3.28084 / 1000.0);
+        if (angels < 1) angels = 1;
+        /* closing if it moves toward you */
+        float dx = (float)(a->x - bp[0]), dz = (float)(a->z - bp[2]);
+        const char *how = bv[0] * dx + bv[2] * dz > 0 ? "hot, closing on you" : "cold, moving away";
+        if (n > 1) answer(1.8f, MAGIC, "Warthog 1, Magic, %d bandits, nearest bearing %03d, %s, angels %d, %s.", n, bearing_deg(a->x, a->z, bp[0], bp[2]), d, angels, how);
+        else answer(1.8f, MAGIC, "Warthog 1, Magic, one bandit, bearing %03d, %s, angels %d, %s.", bearing_deg(a->x, a->z, bp[0], bp[2]), d, angels, how);
+        break;
+    }
+    case A_HOME: {
+        campaign_say(ME, "Magic, Warthog 1, vector to home base.");
+        Airport ap;
+        if (!home_airport(&ap)) { answer(1.8f, MAGIC, "Warthog 1, Magic, unable, no airfield on my scope."); break; }
+        dist_words(world_dist(a->x, a->z, ap.x, ap.z), d, sizeof d);
+        char nm[32];
+        snprintf(nm, sizeof nm, "%s", ap.name);
+        answer(1.8f, MAGIC, "Warthog 1, Magic, %s is bearing %03d for %s.", nm, bearing_deg(a->x, a->z, ap.x, ap.z), d);
+        break;
+    }
+    case A_TARGET:
+        campaign_say(ME, "Magic, Warthog 1, vector to the target area.");
+        dist_words(world_dist(a->x, a->z, CAMP.m.x, CAMP.m.z), d, sizeof d);
+        answer(1.8f, MAGIC, "Warthog 1, Magic, target area grid %s, bearing %03d for %s.", CAMP.m.grid, bearing_deg(a->x, a->z, CAMP.m.x, CAMP.m.z), d);
+        break;
+    }
+}
+
+static void mission_call(int i)
+{
+    const char *who = campaign_last_caller();
+    char line[120];
+    switch (i) {
+    case M_AGAIN:
+        snprintf(line, sizeof line, "%.40s, Warthog 1, say again your last.", who ? who : "Control");
+        campaign_say(ME, line);
+        /* they repeat it in a moment: queue a marker the update turns into their repeat */
+        answer(1.5f, "", "%s", "\x01");
+        break;
+    case M_NEXT: {
+        const char *p = campaign_prompt();
+        snprintf(line, sizeof line, "%.40s, Warthog 1, what's next?", who ? who : "Control");
+        campaign_say(ME, line);
+        if (p) answer(1.5f, who ? who : MAGIC, "Warthog 1, %s.", p);
+        break;
+    }
+    }
+}
+
+int radio_send(int st, int i)
+{
+    if (!can_use() || !radio_call_ok(st, i, NULL)) return 0;
+    switch (st) {
+    case RS_TOWER: tower_call(i); break;
+    case RS_WING: wing_call(i); break;
+    case RS_AWACS: awacs_call(i); break;
+    case RS_MISSION: mission_call(i); break;
+    }
+    R.open = 0;
+    return 1;
+}
+
+/* ---- the menu on screen ---- */
+
+static int rows(void) { return (R.page < 0 ? RS_COUNT : radio_calls(R.page)) + 1; }   /* + Close / Back */
+
+int radio_touch(float x, float y)
+{
+    if (!R.open) return 0;
+    int n = rows();
+    if (x < MX || x > MX + MW || y < MY || y > MY + HEAD + n * ROW) return 0;
+    int r = (int)((y - MY - HEAD) / ROW);
+    if (y < MY + HEAD || r < 0 || r >= n) return 1;     /* the title: nothing */
+    if (r == n - 1) {                                    /* Close / Back */
+        audio_play(SND_CLICK, 0.5f, 0.9f);
+        if (R.page < 0) R.open = 0;
+        else R.page = -1;
+        return 1;
+    }
+    if (R.page < 0) {
+        if (radio_station_ok(r)) { R.page = r; audio_play(SND_CLICK, 0.5f, 1.1f); }
+        else audio_play(SND_CLICK, 0.4f, 0.6f);
+        return 1;
+    }
+    if (!radio_send(R.page, r)) audio_play(SND_CLICK, 0.4f, 0.6f);
+    return 1;
+}
+
+void radio_draw(int cockpit)
+{
+    if (!R.open) return;
+    (void)cockpit;
+    int n = rows();
+    float h = HEAD + n * ROW + 4;
+    gfx_rect(MX, MY, MW, h, RGBA(6, 12, 20, 248));
+    gfx_frame(MX, MY, MW, h, 2, RGBA(120, 200, 255, 200));
+    char title[48];
+    if (R.page < 0) snprintf(title, sizeof title, "RADIO  -  who to call?");
+    else snprintf(title, sizeof title, "RADIO  -  %s", radio_station_name(R.page));
+    gfx_text(MX + 12, MY + 8, 15, RGB(120, 210, 255), title);
+    for (int r = 0; r < n; r++) {
+        float y = MY + HEAD + r * ROW;
+        gfx_rect(MX + 6, y + 1, MW - 12, 1, RGBA(120, 200, 255, 50));
+        const char *label, *why = NULL;
+        int ok = 1;
+        if (r == n - 1) label = R.page < 0 ? "Close" : "Back";
+        else if (R.page < 0) {
+            label = radio_station_name(r);
+            why = station_why(r);
+            ok = why == NULL;
+        } else {
+            label = radio_call_name(R.page, r);
+            ok = radio_call_ok(R.page, r, &why);
+        }
+        char num[8];
+        if (r < n - 1) snprintf(num, sizeof num, "%d", r + 1);
+        else snprintf(num, sizeof num, "X");
+        u32 c = ok ? RGB(235, 242, 250) : RGBA(150, 160, 170, 140);
+        gfx_text(MX + 14, y + 13, 16, ok ? RGB(255, 210, 120) : RGBA(150, 160, 170, 120), num);
+        float ly = why ? y + 6 : y + 13;
+        gfx_text(MX + 40, ly, 16, c, label);
+        if (why && why[0]) gfx_text(MX + 40, y + 26, 11, RGBA(255, 190, 120, 180), why);
+        if (ok && r < n - 1 && R.page < 0) gfx_text_r(MX + MW - 14, y + 13, 16, RGBA(120, 200, 255, 200), ">");
+    }
+}

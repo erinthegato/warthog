@@ -48,17 +48,46 @@ static int base_airport(Airport *ap)
     return world_start_airport(ap);
 }
 
-static void radio(const char *who, const char *fmt, ...)
+/* the last call from the people on the mission (not you, Magic or your wingman), for "say again" */
+static struct { char who[24]; char text[120]; } last_call;
+
+static void radio_line(const char *who, const char *text, int keep)
 {
     for (int i = CAMP_RADIO - 1; i > 0; i--) C.radio[i] = C.radio[i - 1];
     snprintf(C.radio[0].who, sizeof C.radio[0].who, "%s", who);
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(C.radio[0].text, sizeof C.radio[0].text, fmt, ap);
-    va_end(ap);
+    snprintf(C.radio[0].text, sizeof C.radio[0].text, "%s", text);
     C.radio[0].t = 14;
     audio_play(SND_RADIO_ON, 0.6f, 1.0f);   /* the squelch opens */
+    if (keep && C.state != CS_NONE && strncmp(who, "Warthog", 7) != 0) {
+        snprintf(last_call.who, sizeof last_call.who, "%s", who);
+        snprintf(last_call.text, sizeof last_call.text, "%s", text);
+    }
 }
+
+static void radio(const char *who, const char *fmt, ...)
+{
+    char text[120];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    radio_line(who, text, 1);
+}
+
+void campaign_say(const char *who, const char *text) { radio_line(who, text, 0); }
+
+const char *campaign_last_caller(void) { return C.state != CS_NONE && last_call.text[0] ? last_call.who : NULL; }
+
+int campaign_say_again(void)
+{
+    if (!campaign_last_caller()) return 0;
+    char t[120];
+    snprintf(t, sizeof t, "I say again: %s", last_call.text);
+    radio_line(last_call.who, t, 0);
+    return 1;
+}
+
+const char *campaign_prompt(void) { return C.state != CS_NONE && C.prompt[0] ? C.prompt : NULL; }
 
 static void prompt(const char *fmt, ...)
 {
@@ -419,6 +448,7 @@ static void spawn(const Mission *m)
 static void clear_sortie(void)
 {
     C.state = CS_NONE;
+    last_call.text[0] = 0;
     C.airborne = 0;
     C.step = 0; C.step_t = C.quiet_t = 0;
     C.fr_lost = 0;

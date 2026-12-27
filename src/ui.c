@@ -8,6 +8,7 @@
 #include "migs.h"
 #include "campaign.h"
 #include "training.h"
+#include "radio.h"
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
@@ -86,18 +87,19 @@ static void fmt_bearing(char *buf, int n, double x0, double z0, double x1, doubl
 
 /* the buttons along the top right */
 typedef struct { float x, y, w, h; const char *label; } Button;
-#define NUM_HUD_BTN 9
+#define NUM_HUD_BTN 10
 static const Button HUD_BTN[NUM_HUD_BTN] = {
     {566, 8, 52, 38, "CAM"}, {621, 8, 52, 38, "TIME"}, {676, 8, 52, 38, "WALK"}, {731, 8, 52, 38, "MAP"}, {786, 8, 52, 38, "MENU"},
     {841, 8, 52, 38, "NVG"}, {896, 8, 54, 38, "ARM"},
     {486, 8, 76, 38, "ATTACK"},   /* your wingman: only while one flies with you */
     {640, 60, 76, 38, "EJECT"},   /* only when the jet is hurt or an engine is out (tap twice) */
+    {566, 52, 70, 34, "RADIO"},   /* the radio menu, while flying */
 };
 
 int ui_hud_touch(float x, float y)
 {
     for (int i = 0; i < NUM_HUD_BTN; i++)
-        if ((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
+        if ((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && (i != HB_RADIO - 1 || (G.mode == M_FLY && !G.ac.crashed)) && x >= HUD_BTN[i].x && x <= HUD_BTN[i].x + HUD_BTN[i].w && y >= HUD_BTN[i].y && y <= HUD_BTN[i].y + HUD_BTN[i].h) return i + 1;
     return 0;
 }
 
@@ -119,8 +121,9 @@ static void draw_buttons(const int *on, const char *walk_label)
             if (weapons_wing_state() == WG_ATTACK) label = "REJOIN";
             gfx_text_c(b->x + b->w / 2, b->y + b->h + 3, 11, RGBA(120, 200, 255, 220), "WINGMAN");
         }
+        if (i == HB_RADIO - 1 && !on[i]) continue;
         int armed = i == HB_ARM - 1 && on[i] && weapons_armed();
-        int nvg = i == HB_NVG - 1 && G.nvg;
+        int nvg = (i == HB_NVG - 1 && G.nvg) || (i == HB_RADIO - 1 && radio_open());
         if (armed) label = "ARMED";
         float size = 16, tw = gfx_text_width(size, label);
         if (tw > b->w - 8) size *= (b->w - 8) / tw;
@@ -467,12 +470,13 @@ static void hud_fly(void)
     /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
     training_hud(cockpit);
+    radio_draw(cockpit);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
     if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
         gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
     else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
-    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up(), game_eject_button()};
+    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up(), game_eject_button(), !a->crashed};
     draw_buttons(on, NULL);
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
@@ -1506,7 +1510,7 @@ static void help_draw(void)
         "MiGs: choose AIM-9, put the MiG in the circle, wait for the tone, then Circle. Gun: put the small ring on it.",
         "Lessons: pause and pick Training lessons. An instructor shows each step at the top of the screen.",
         "The war: parked at your base, pause and pick Missions. Fly it, then land back at base for the debrief.",
-        "Wingman: Warthog 2 joins after take-off. Tap ATTACK to send it at your locked target, REJOIN to call it back.",
+        "Radio: tap RADIO to call the tower, Magic (AWACS), your mission, or Warthog 2 (ATTACK / REJOIN work too).",
         "In trouble: pull the yellow seat handle twice, tap EJECT twice, or pick Eject! in the pause menu.",
         "Under the chute the left stick steers. A helicopter comes for you. Gear up on landing: a belly slide.",
         "WALKING  (tap WALK when stopped)",
