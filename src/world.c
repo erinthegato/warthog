@@ -36,7 +36,7 @@ static double height_raw(double x, double z)
     return hills + rise;
 }
 
-int64_t world_cell_id(int32_t cx, int32_t cz) { return ((int64_t)cx << 32) | (uint32_t)cz; }
+int64_t world_cell_id(int32_t cx, int32_t cz) { return (int64_t)(((uint64_t)(uint32_t)cx << 32) | (uint32_t)cz); }
 
 void world_cell_of(double x, double z, int32_t *cx, int32_t *cz)
 {

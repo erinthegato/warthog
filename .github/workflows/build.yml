@@ -72,6 +72,11 @@ jobs:
         run: |
           make -C tests warthog_test_gpu
           ./tests/warthog_test_gpu shots_gpu
+      - name: Monkey robot (random play, damaged save files, memory checkers on)
+        run: |
+          make -C tests monkey_asan monkey_gpu_asan
+          MONKEY_FILES=120 FS2D_DATA_DIR=/tmp/monkey_cpu/ ./tests/monkey_asan 300 2 1
+          FS2D_DATA_DIR=/tmp/monkey_gpu/ ./tests/monkey_gpu_asan 150 1 50
       - name: Screenshots to PNG
         if: always()
         run: |

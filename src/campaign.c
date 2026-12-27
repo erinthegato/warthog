@@ -459,7 +459,7 @@ void campaign_save(void)
     char p[256];
     plat_make_data_dir();
     path(p, sizeof p);
-    FILE *f = fopen(p, "wb");
+    FILE *f = save_open(p);
     if (!f) return;
     unsigned head[2] = {CAMP_MAGIC, CAMP_VERSION};
     fwrite(head, sizeof head, 1, f);
@@ -473,14 +473,44 @@ void campaign_save(void)
     fwrite(C.sector, sizeof C.sector, 1, f);
     fwrite(&C.rec, sizeof C.rec, 1, f);
     fwrite(&C.wing_off, sizeof C.wing_off, 1, f);
-    fclose(f);
+    save_close(f, p);
+}
+
+/* a mission that could only come from a damaged file: a type, loadout or place the game never makes */
+static int offer_ok(const Mission *m)
+{
+    return m->type >= 0 && m->type < MIS_TYPES && m->loadout >= 0 && m->loadout < NUM_LOADOUTS &&
+           m->threat >= 0 && m->threat <= 2 && m->need >= 0 && m->need < 100 &&
+           isfinite(m->x) && isfinite(m->z) && fabs(m->x) < 1e8 && fabs(m->z) < 1e8 &&
+           isfinite(m->axis) && isfinite(m->road) && memchr(m->grid, 0, sizeof m->grid) != NULL;
+}
+
+/* checks a war read from campaign.bin. A front or a day that makes no sense means the file is
+ * damaged: 0, and a new war starts. Smaller damage (an offer, the pilot record) is repaired. */
+static int war_ok(void)
+{
+    if (C.day < 1 || C.day > 1000000 || !isfinite(C.axis) || fabsf(C.axis) > 100) return 0;
+    for (int k = 0; k < CAMP_SECTORS; k++)
+        if (!isfinite(C.sector[k]) || C.sector[k] < 11 || C.sector[k] > 81) return 0;
+    if (C.sorties < 0) C.sorties = 0;
+    if (C.wins < 0) C.wins = 0;
+    if (C.losses < 0) C.losses = 0;
+    int offers = 1;
+    for (int i = 0; i < CAMP_OFFERS; i++) offers &= offer_ok(&C.offer[i]);
+    if (!offers) make_offers();
+    Pilot *p = &C.rec;
+    if (!isfinite(p->flight_secs) || p->flight_secs < 0) p->flight_secs = 0;
+    for (int k = 0; k < 8; k++) if (p->kills[k] < 0) p->kills[k] = 0;
+    p->medals &= (1u << CAMP_MEDALS) - 1;
+    C.wing_off = C.wing_off != 0;
+    return 1;
 }
 
 void campaign_load(void)
 {
     char p[256];
     path(p, sizeof p);
-    FILE *f = fopen(p, "rb");
+    FILE *f = load_open(p);
     unsigned head[2] = {0, 0};
     int ok = 0;
     if (f) {
@@ -500,7 +530,7 @@ void campaign_load(void)
         }
         fclose(f);
     }
-    if (!ok) { campaign_new(); return; }
+    if (!ok || !war_ok()) { campaign_new(); return; }
     front_mean();
     clear_sortie();
 }

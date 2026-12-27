@@ -200,6 +200,12 @@ int job_check(const Job *j, int type, char *why, int why_len);  /* 1 = this plan
 void game_save(void);
 int game_load(void);
 void settings_save(void);
+/* safe saving (game.c): write to name.tmp with save_open, then save_close swaps it in for the old file;
+ * load_open finds the file (or a whole .tmp left by a save cut short) */
+#include <stdio.h>
+FILE *save_open(const char *path);
+int save_close(FILE *f, const char *path);
+FILE *load_open(const char *path);
 /* the pad as the game sees it while you play: the buttons swapped as set in Settings > Buttons */
 Input input_remap(const Input *in);
 void game_new(void);

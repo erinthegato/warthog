@@ -8,3 +8,5 @@ models/a10_scripted.blend
 __pycache__/
 tests/warthog_test_gpu
 shots_gpu/
+tests/monkey_asan
+tests/monkey_gpu_asan
