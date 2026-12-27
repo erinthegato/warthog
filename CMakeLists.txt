@@ -118,4 +118,12 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/thunder.ogg snd/thunder.ogg
   FILE snd/touchdown.ogg snd/touchdown.ogg
   FILE snd/wind.ogg snd/wind.ogg
+  FILE snd/car.ogg snd/car.ogg
+  FILE snd/rush.ogg snd/rush.ogg
+  FILE snd/gear_air.ogg snd/gear_air.ogg
+  FILE snd/hydraulic.ogg snd/hydraulic.ogg
+  FILE snd/gear_lock.ogg snd/gear_lock.ogg
+  FILE snd/radio.ogg snd/radio.ogg
+  FILE snd/radio_on.ogg snd/radio_on.ogg
+  FILE snd/radio_off.ogg snd/radio_off.ogg
 )

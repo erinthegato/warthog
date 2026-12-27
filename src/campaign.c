@@ -55,7 +55,7 @@ static void radio(const char *who, const char *fmt, ...)
     vsnprintf(C.radio[0].text, sizeof C.radio[0].text, fmt, ap);
     va_end(ap);
     C.radio[0].t = 14;
-    audio_play(SND_CLICK_BUTTON, 0.7f, 1.9f);   /* the squelch click */
+    audio_play(SND_RADIO_ON, 0.6f, 1.0f);   /* the squelch opens */
 }
 
 static void prompt(const char *fmt, ...)
