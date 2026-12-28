@@ -72,6 +72,7 @@ static void settings_default(Settings *s)
     s->sound_vol = 8;
     s->music_vol = 6;
     s->gun_vol = 10;
+    s->start_in = 0;
     s->look_spring = 1;
     s->assist = 0;
     s->crew = 1;
@@ -197,7 +198,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10); FIX(start_in, 1);
 #undef FIX
 }
 
@@ -346,6 +347,7 @@ int game_load(void)
     weapons_reset();
     campaign_load();
     if (CAMP.over) { G.mode = M_WAREND; G.cursor2 = 0; }   /* a finished war: its end screen, then a new one */
+    else game_wake();   /* parked at base with no sortie on: the day starts in your barracks room */
     return 1;
 }
 
@@ -460,7 +462,10 @@ void game_new(void)
     G.cam = CAM_COCKPIT;
     reset_view();
     G.mode = M_FLY;
-    toast(RGB(200, 230, 255), "Welcome to %s. The jet is cold and dark: battery on, then start it up.", ap.name);
+    if (game_wake())
+        toast(RGB(200, 230, 255), "Welcome to %s. Your car is outside; the jet waits cold and dark on the flight line.", ap.name);
+    else
+        toast(RGB(200, 230, 255), "Welcome to %s. The jet is cold and dark: battery on, then start it up.", ap.name);
     game_save();
 }
 
@@ -481,6 +486,7 @@ void game_new_war(void)
     tanker_reset();
     G.mode = M_FLY;
     G.cursor = G.cursor2 = 0;
+    game_wake();
     toast(RGB(200, 230, 255), "A new war: the Kessar Pact has crossed the border again. Day 1.");
     campaign_save();
     game_save();
@@ -1723,7 +1729,7 @@ static void walk_update(const Input *in, float dt)
         case WT_HELO: eject_board(); return;
         case WT_CAR: car_get_in(); break;
         case WT_HQ: hq_open(); break;
-        case WT_MAPTABLE: case WT_MEAL: case WT_NEWS: case WT_CHIEF: case WT_RECORD: rooms_use(G.walk_target); break;
+        case WT_MAPTABLE: case WT_MEAL: case WT_NEWS: case WT_CHIEF: case WT_RECORD: case WT_BED: rooms_use(G.walk_target); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
         case WT_TERMINAL:
             if (airport_at(G.walk_x, G.walk_z, &ap)) game_make_board(&ap);
@@ -1733,6 +1739,79 @@ static void walk_update(const Input *in, float dt)
         }
     }
     env_update(&G.env, dt * day_rate(), dt, G.walk_x, G.walk_z);
+}
+
+/* ------------------------------------------------------------------ the barracks: the day starts and ends here */
+
+/* back in your barracks room at the main base, with the car parked outside. Only in the war, with
+ * the jet parked on its wheels at a base that has barracks, no sortie on, and Settings > Start the day
+ * in > Barracks. 1 if you are there now. */
+int game_wake(void)
+{
+    Aircraft *a = &G.ac;
+    Airport ap;
+    if (G.practice || G.set.start_in || CAMP.state != CS_NONE || CAMP.over) return 0;
+    if (!a->on_ground || a->crashed || eject_active() || !ac_stopped(a)) return 0;
+    if (!airport_at(a->x, a->z, &ap)) return 0;
+    double x, z, cx, cz;
+    float yaw, cyaw;
+    if (!rooms_wake_spot(&ap, &x, &z, &yaw, &cx, &cz, &cyaw)) return 0;
+    G.walk_x = x; G.walk_z = z;
+    G.walk_y = scene_ground(x, z);
+    G.walk_yaw = wrap_angle(yaw);
+    G.walk_jump = G.walk_vy = 0;
+    G.walk_phase = 0;
+    G.look_yaw = 0; G.look_pitch = -0.1f;
+    G.car_x = cx; G.car_z = cz; G.car_yaw = wrap_angle(cyaw);
+    G.car_y = scene_ground(cx, cz);
+    G.car_speed = G.car_steer = G.car_pitch = G.car_roll = 0;
+    G.car_placed = 1;
+    G.ladder = 0;
+    set_ladder(0);
+    a->throttle = 0;
+    a->park_brake = 1;
+    G.autostart = 0;
+    G.tc_idx = 0;
+    G.mode = M_WALK;
+    G.back_mode = M_FLY;
+    G.day_card_t = 4.5f;
+    G.day_card_day = CAMP.day > 0 ? CAMP.day : 1;
+    return 1;
+}
+
+void game_sleep(void)
+{
+    if (CAMP.state != CS_NONE && !G.practice) {
+        toast(RGB(255, 210, 120), "Not yet: you have a sortie on. Fly it, or give it up at ops, then sleep.");
+        return;
+    }
+    /* the next morning, early enough for a dawn mission */
+    double day = floor(G.env.time / 86400.0), wake = day * 86400.0 + 5.5 * 3600.0;
+    if (G.env.time > wake - 1800) wake += 86400.0;
+    env_init(&G.env, wake);
+    G.env.mode = campaign_weather(G.set.weather);
+    int rest = campaign_sleep();
+    /* overnight the jet goes cold and dark, wherever it was left with its engines running */
+    Aircraft *a = &G.ac;
+    if (a->on_ground && !a->crashed && ac_stopped(a)) {
+        ac_cold(a);
+        panels_cold();
+        a->park_brake = 1;
+        G.autostart = 0;
+    }
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    G.day_card_t = 4.5f;
+    G.day_card_day = !G.practice && CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1;
+    G.walk_jump = G.walk_vy = 0;
+    if (G.practice)
+        toast(RGB(200, 230, 255), "Good morning. (Training and free flight are not saved.)");
+    else if (CAMP.over)
+        toast(RGB(200, 230, 255), "Good morning. The war is over; ops can start a new one.");
+    else if (rest)
+        toast(RGB(200, 230, 255), "A day off. The war went on without you: ops has new missions. Game saved.");
+    else
+        toast(RGB(200, 230, 255), "Good morning, pilot. Ops has today's missions. Game saved.");
+    game_save();
 }
 
 /* ------------------------------------------------------------------ boarding */
@@ -2406,6 +2485,7 @@ void game_frame(const Input *in, float dt)
         for (int i = 0; i < MAX_TOASTS; i++) if (G.toast[i].t > 0) G.toast[i].t -= dt;
     if (G.tc_msg_t > 0) G.tc_msg_t -= dt;
     if (G.cam_msg_t > 0) G.cam_msg_t -= dt;
+    if (G.day_card_t > 0 && G.mode != M_PAUSE) G.day_card_t -= dt;
     G.env.mode = G.mode == M_TITLE ? WX_DYNAMIC : campaign_weather(G.set.weather);   /* a sortie flies in its own weather */
     /* while you fly, walk or drive, the buttons do the jobs set in Settings > Buttons; menus keep the usual ones */
     Input pin = input_remap(in);

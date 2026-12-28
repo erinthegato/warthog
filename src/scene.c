@@ -768,7 +768,8 @@ static void draw_base(const Airport *a, float dist, const SceneOptions *opt)
             if (opt->lights && SL.night > 0.3f) light_dot(x - w / 2 - 0.3f, h - 0.3f, z, 0.4f, k, k * 8 / 10, k / 2);
             break;
         case BB_BARRACKS:
-            box(x, 0, z, w, h, l, -1, -1, 186, 168, 126, 4);
+        case BB_BARRACKS_B:
+            if (b[i].kind == BB_BARRACKS_B || !(open_at(a) & (1u << BB_BARRACKS))) box(x, 0, z, w, h, l, -1, -1, 186, 168, 126, 4);
             box(x, h, z, w + 0.6f, 0.5f, l + 0.6f, -1, -1, 88, 84, 76, 4);
             if (opt->lights && SL.night > 0.3f) light_dot(x, h - 1.4f, z + (z < sq[0] + 110 ? l / 2 + 0.3f : -l / 2 - 0.3f), 0.5f, k, k * 8 / 10, k / 2);
             break;

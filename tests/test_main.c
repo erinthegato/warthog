@@ -2725,11 +2725,12 @@ static void save_files_test(void)
         soft_draw = 1;
         press(BTN_CROSS); for (int i = 0; i < 14; i++) press(BTN_DOWN);     /* every Graphics row */
         press(BTN_CIRCLE); press(BTN_DOWN); press(BTN_CROSS);
-        for (int i = 0; i < 13; i++) press(BTN_DOWN);                        /* every Gameplay row */
+        for (int i = 0; i < 15; i++) press(BTN_DOWN);                        /* every Gameplay row */
         press(BTN_CIRCLE);
         soft_draw = 0;
         file_put("settings.bin", set, nt);
         game_init();
+        G.set.start_in = 1;
         CHECK(game_load(), "the good save should load again");
     }
 }
@@ -4407,6 +4408,97 @@ static void war_end_test(const Airport *ap)
     campaign_save();
 }
 
+/* the barracks: the campaign day starts in your room, and the bed ends it and saves */
+static void barracks_test(const Airport *ap)
+{
+    static unsigned char camp[4096];
+    const float FWD = 1.5708f;   /* facing +across, away from the runway */
+    AirportBuilding br;
+    double x, z, al, ac;
+    CHECK(room_of(ap, BB_BARRACKS, &br), "the base has your barracks");
+    park_at(ap);
+    G.set.weather = WX_CLEAR; G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    /* a new war starts in your barracks room, with the Day card */
+    G.set.start_in = 0;
+    game_new_war();
+    CHECK(G.mode == M_WALK && inside_room(ap, &br), "a new war starts in your barracks room (mode %d)", G.mode);
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac > br.across + 8.2, "in your own room at the back, past the bunk bay (%.1f)", ac - br.across);
+    CHECK(G.day_card_t > 0 && G.day_card_day == 1, "the Day 1 card shows (%.1f s, day %d)", G.day_card_t, G.day_card_day);
+    airport_local(ap, G.car_x, G.car_z, &al, &ac);
+    CHECK(G.car_placed && ac < br.across - br.wide / 2 - 2 && fabs(al - br.along) < 12, "the car waits outside the barracks (%.1f, %.1f)", al - br.along, ac - br.across);
+    run(2.6f);
+    snap("193_day_card");
+    run(2.5f);
+    walk_at(ap, br.along + 0.6, br.across + 8.6, FWD + 0.15f, -0.22f);
+    snap("194_your_room");
+    walk_at(ap, br.along + 0.4, br.across - br.wide / 2 + 1.2, FWD, -0.06f);
+    snap("195_bunk_bay");
+    /* in through the front door, and through the doorway to your room */
+    walk_at(ap, br.along, br.across - br.wide / 2 - 3, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    CHECK(inside_room(ap, &br), "walking through the barracks door takes you inside");
+    walk_at(ap, br.along, br.across + 4, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac > br.across + 8.2, "through the doorway into your room (%.1f)", ac - br.across);
+    walk_at(ap, br.along + 3.5, br.across + 4, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    airport_local(ap, G.walk_x, G.walk_z, &al, &ac);
+    CHECK(ac < br.across + 7.9, "the wall beside the doorway stops you (%.1f)", ac - br.across);
+    /* the bed: not while a sortie is on */
+    rooms_spot(ap, 9, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_BED && strstr(G.walk_prompt, "Sleep"), "at the bed X sleeps (target %d, '%s')", G.walk_target, G.walk_prompt);
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    double t0 = G.env.time;
+    CAMP.state = CS_ACTIVE;
+    press(BTN_CROSS);
+    CHECK(toast_has("Not yet") && fabs(G.env.time - t0) < 5, "no sleeping with a sortie on");
+    CAMP.state = CS_NONE;
+    /* sleep: the next morning, the jet cold and dark, saved */
+    G.ac.eng_state[0] = G.ac.eng_state[1] = SYS_RUN;
+    panels_all_normal();
+    int day = CAMP.day;
+    press(BTN_CROSS);
+    float hr = env_hour(&G.env);
+    CHECK(hr > 5.4f && hr < 5.6f && G.env.time > t0, "sleeping wakes you at 05:30 the next day (%.2f)", hr);
+    CHECK(CAMP.day == day && CAMP.slept_day == day, "the first sleep after a new war is still day %d (day %d, slept %d)", day, CAMP.day, CAMP.slept_day);
+    CHECK(G.ac.eng_state[0] == SYS_OFF && !panels_dc(&G.ac), "overnight the jet goes cold and dark");
+    CHECK(toast_has("Good morning") && G.day_card_t > 4, "good morning, with the Day card");
+    run(2.6f);
+    snap("196_morning");
+    /* sleeping again without flying: a day off, with new missions */
+    press(BTN_CROSS);
+    CHECK(CAMP.day == day + 1 && CAMP.slept_day == day + 1 && toast_has("A day off"), "a second sleep without flying is a day off (day %d)", CAMP.day);
+    CHECK(G.day_card_day == day + 1, "the card says Day %d (%d)", day + 1, G.day_card_day);
+    /* Continue puts you back in your room */
+    G.mode = M_TITLE;
+    CHECK(game_load() && G.mode == M_WALK && inside_room(ap, &br) && CAMP.slept_day == day + 1, "Continue wakes you in the barracks (mode %d)", G.mode);
+    /* a campaign.bin from before the barracks (version 5) still loads: not slept yet */
+    long n = file_get("campaign.bin", camp, sizeof camp);
+    unsigned v5 = 5;
+    memcpy(camp + 4, &v5, 4);
+    file_put("campaign.bin", camp, n - 4);
+    campaign_load();
+    CHECK(CAMP.day == day + 1 && CAMP.slept_day == 0, "an older war file loads, not slept yet (day %d, slept %d)", CAMP.day, CAMP.slept_day);
+    campaign_save();
+    /* the pause menu still skips to the cockpit */
+    G.mode = M_WALK; G.back_mode = M_FLY;
+    press(BTN_START);
+    CHECK(G.mode == M_PAUSE && find_pause("Back to the cockpit"), "the pause menu has Back to the cockpit");
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_FLY, "Back to the cockpit puts you in the jet (mode %d)", G.mode);
+    /* Settings > Start the day in > The cockpit: Continue starts in the jet */
+    G.set.start_in = 1;
+    G.mode = M_TITLE;
+    CHECK(game_load() && G.mode == M_FLY, "with the cockpit setting Continue starts in the jet (mode %d)", G.mode);
+    park_at(ap);
+    G.mode = M_FLY;
+    run(0.2f);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -4423,6 +4515,7 @@ int main(int argc, char **argv)
 #endif
     game_init();
     btn_reset();   /* a run that stopped half way may have saved swapped buttons */
+    G.set.start_in = 1;   /* the tests start in the cockpit; the barracks test turns the barracks on */
     run(3);
     snap("01_title");
     CHECK(listen("title_music", 3) > 0.02f, "the title music should play");
@@ -5058,6 +5151,7 @@ int main(int argc, char **argv)
     enemy_test(&ap);
     damage_test(&ap);
     war_end_test(&ap);
+    barracks_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

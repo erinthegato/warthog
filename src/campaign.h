@@ -66,6 +66,7 @@ typedef struct {
     float strip_hdg;          /* its runway */
     double strip_x, strip_z;  /* its middle */
     int over;                 /* the war is over: WAR_WON or WAR_LOST (WAR_ON while it goes on) */
+    int slept_day;            /* the day you last went to bed in the barracks (0: not yet) */
     /* ---- this sortie (not kept) ---- */
     int end_now;              /* this debrief ends the war: WAR_WON or WAR_LOST */
     float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
@@ -130,7 +131,10 @@ int campaign_talking(void);   /* the newest radio message is being spoken now */
 int campaign_voice(const char *who, float *pitch);   /* the radio voice (SND_VOICE_*) and its pitch for a speaker */
 int campaign_say_again(void);             /* they repeat their last call; 0 if there is none */
 const char *campaign_prompt(void);        /* what to do next on this sortie, or NULL */
-int campaign_at_base(void);        /* parked at the campaign base (the briefing is open here) */
+int campaign_at_base(void);
+/* you went to bed in the barracks: 1 if it was a day off (you slept again without flying), which
+ * moves the war on a day with new missions. Saving is up to the caller. */
+int campaign_sleep(void);        /* parked at the campaign base (the briefing is open here) */
 const char *campaign_type_name(int type);
 /* the briefing lines for an offer (n lines into out, returns how many) */
 int campaign_brief(const Mission *m, char out[][96], int max);
