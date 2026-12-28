@@ -16,6 +16,7 @@
 #include "mesh.h"
 #include "model.h"
 #include "tgp.h"
+#include "hmcs.h"
 #include "migs.h"
 #include "replay.h"
 #include "damage.h"
@@ -494,6 +495,7 @@ void weapons_reset(void)
     W.firing = 0;
     W.respawn_t = 0;
     tgp_reset();
+    hmcs_reset();
     weapons_rearm();
     find_range();
     spawn_range();
@@ -663,6 +665,16 @@ static int next_lock(int from)
     return best >= 0 ? best : first;
 }
 
+/* the lock button (square while armed): with the helmet sight on, what the pilot looks at (a vehicle
+ * under the sight, or a spot when looking off the nose); otherwise the next target ahead of the nose */
+static void lock_button(void)
+{
+    if (hmcs_on() && (hmcs_aim() >= 0 || hmcs_off_nose())) { hmcs_mark(); return; }
+    int n = next_lock(W.lock);
+    if (n < 0) toast(RGB(255, 200, 90), "No target ahead of the nose (within 9 km)");
+    else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
+}
+
 /* ------------------------------------------------------------------ firing */
 
 static int pick_station(int store, int want_side)
@@ -780,11 +792,7 @@ unsigned weapons_input(const Input *in, float dt)
         weapons_next();
         audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
     }
-    if (in->pressed & BTN_SQUARE) {
-        int n = next_lock(W.lock);
-        if (n < 0) toast(RGB(255, 200, 90), "No target in front of the nose (within 9 km)");
-        else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
-    }
+    if (in->pressed & BTN_SQUARE) lock_button();
     return used;
 }
 
@@ -810,11 +818,7 @@ int weapons_ext_input(const Input *in)
         weapons_next();
         audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
     }
-    if (p & EXT_LOCK) {
-        int n = next_lock(W.lock);
-        if (n < 0) toast(RGB(255, 200, 90), "No target in front of the nose (within 9 km)");
-        else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
-    }
+    if (p & EXT_LOCK) lock_button();
     return 0;
 }
 
@@ -2178,6 +2182,7 @@ void weapons_update(float dt)
     if (dt <= 0) return;
     if (dt > 0.1f) dt = 0.1f;
     tgp_update(dt);
+    hmcs_update(dt);
     if (!a10()) { W.armed = 0; W.firing = 0; }
     if (W.armed && (G.ac.crashed || G.mode == M_WALK || G.mode == M_DRIVE)) { W.armed = 0; W.firing = 0; }
     update_gun(dt);

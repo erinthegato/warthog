@@ -19,7 +19,7 @@
 /* I_MFDL and I_MFDR are the two side screens (MFCDs), left and right */
 enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_MFDR, I_GEARP, I_RPLATE, I_START, I_LCON, I_MFDL, I_FUEL,
        I_EGAUGE, I_LIGHTS, I_FUELP, I_CAUTION, I_MCAUTION, I_AHCP, I_FCTL, I_CMSP, I_ELEC, I_ENV, I_RADIO,
-       I_UFC, I_CDU, I_STBY, I_CANOPY, I_COUNT };
+       I_HMCSP, I_UFC, I_CDU, I_STBY, I_CANOPY, I_COUNT };
 /* these never change, so they are drawn once */
 #define I_FIRST_STATIC I_UFC
 /* K_HOT is a place to touch with nothing drawn (a side screen, the master caution light) */
@@ -1308,6 +1308,10 @@ static const PanelSw RADIO_SW[5] = {{SW_UHF, "UHF", 17, 38}, {KN_UHF_VOL, "VOL",
                                     {SW_IFF, "IFF", 12, 100}, {SW_CDU, "CDU", 32, 100}, {SW_EGI, "EGI", 52, 100}};
 static void draw_radio(R3DTex *t, const Aircraft *a) { panel_paint(t, "RADIO", panels_dc(a) && panels_get(SW_UHF), RADIO_SW, 5, 64, 128); }
 
+/* right at the back (128 x 64): the helmet sight and night vision */
+static const PanelSw HMCS_SW[2] = {{SW_HMCS, "HMCS", 40, 34}, {SW_NVG, "NVG", 88, 34}};
+static void draw_hmcsp(R3DTex *t, const Aircraft *a) { panel_paint(t, "HMCS", panels_dc(a) && panels_get(SW_HMCS), HMCS_SW, 2, 128, 64); }
+
 /* the small standby gauges beside the HUD (32 x 32) */
 static void draw_stby(R3DTex *t)
 {
@@ -1397,7 +1401,7 @@ static void build_parts(void)
     static const int BIG[][3] = {{I_GEARP, 7, 6}, {I_RPLATE, 7, 6}, {I_START, 7, 8}, {I_LCON, 6, 7}, {I_EGAUGE, 7, 6},
                                  {I_LIGHTS, 6, 7}, {I_FUELP, 6, 7}, {I_CAUTION, 7, 6}, {I_MCAUTION, 5, 5}, {I_UFC, 6, 5},
                                  {I_STBY, 5, 5}, {I_CANOPY, 6, 5}, {I_AHCP, 7, 6}, {I_FCTL, 7, 6}, {I_CMSP, 7, 6},
-                                 {I_RADIO, 6, 7}, {I_CDU, 8, 7}};
+                                 {I_RADIO, 6, 7}, {I_HMCSP, 7, 6}, {I_CDU, 8, 7}};
     for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = g_tex1[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
@@ -1780,6 +1784,7 @@ static void build(Cockpit *ck, int type)
     small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
     small_panel(ck, FR_ROVER, I_ENV, 0, -0.32f, 0.13f, 0.12f, 64, 64, ENV_SW, 3);
     small_panel(ck, FR_ROVER, I_RADIO, 0, -0.47f, 0.13f, 0.16f, 64, 128, RADIO_SW, 5);
+    small_panel(ck, FR_ROVER, I_HMCSP, 0, -0.588f, 0.13f, 0.062f, 128, 64, HMCS_SW, 2);
     /* the three fire T-handles in a row across the glareshield's face, under the keypad, as in the
      * A-10C: left engine, APU in the middle, right engine; each on a grey plate, pulled toward the
      * pilot. Yellow and black stripes mark the ends of the row. */
@@ -1992,6 +1997,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             draw_elec(g_tex[I_ELEC], a);
             draw_env(g_tex[I_ENV], a);
             draw_radio(g_tex[I_RADIO], a);
+            draw_hmcsp(g_tex[I_HMCSP], a);
         }
         /* the CDU: four times a second, when its words change */
         static float cdu_t;
@@ -2320,6 +2326,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
                 t->text = tb[i];
                 int fire = (id == SW_FIRE_L && weapons_engine_fire(0)) || (id == SW_FIRE_R && weapons_engine_fire(1));
                 t->state = fire ? 3 : panels_state_good(id) ? 0 : (id >= SW_FIRE_L && id <= SW_FIRE_R) ? 3 : 2;
+                if (id == SW_HMCS || id == SW_NVG) t->state = panels_get(id);   /* green when on */
             }
             break;
         }

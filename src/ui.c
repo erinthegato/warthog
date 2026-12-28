@@ -15,6 +15,7 @@
 #include "audio.h"
 #include "cockpit.h"
 #include "panels.h"
+#include "hmcs.h"
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
@@ -123,6 +124,7 @@ static int hud_items(HudItem *it)
 #define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
     if (G.mode == M_FLY) {
         if (a->type == PLANE_A10) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (hmcs_power()) ADD(HB_MARK, hmcs_on(), "MARK", hmcs_aim() >= 0 ? "lock" : NULL);
         if (!a->crashed) ADD(HB_RADIO, 1, "RADIO", NULL);
         ADD(HB_CAM, 1, "CAM", NULL);
         ADD(HB_MAP, 1, "MAP", NULL);
@@ -169,7 +171,7 @@ static void item_pos(int i, int n, float *x, float *y)
 
 int ui_hud_item_pos(int id, float *x, float *y)
 {
-    HudItem it[10];
+    HudItem it[12];
     int n = hud_items(it);
     for (int i = 0; i < n; i++)
         if (it[i].id == id) { item_pos(i, n, x, y); return 1; }
@@ -197,7 +199,7 @@ int ui_hud_touch(float x, float y)
 {
     if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_DRIVE && G.mode != M_CABIN) return 0;
     if (ui_ring_open()) {
-        HudItem it[10];
+        HudItem it[12];
         int n = hud_items(it), best = -1;
         float bd = (ITEM_R + HUD_SLOP) * (ITEM_R + HUD_SLOP);
         for (int i = 0; i < n; i++) {
@@ -257,7 +259,7 @@ static void draw_buttons(void)
     }
     int armed = G.mode == M_FLY && G.ac.type == PLANE_A10 && weapons_armed();
     if (ui_ring_open()) {
-        HudItem it[10];
+        HudItem it[12];
         int n = hud_items(it);
         gfx_circle(hx, hy, (n > 4 ? RING2 : RING1) + ITEM_R + 14, RGBA(0, 0, 0, 90));   /* a shade behind the rings */
         for (int i = 0; i < n; i++) {
@@ -568,6 +570,7 @@ static void hud_fly(void)
     int pod_live = cockpit && cockpit_tgp_live(NULL, NULL, NULL);
     if (cockpit && !pod_live) {
         draw_hud(a);
+        hmcs_draw();
         if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
     }
     /* the next step of the engine start, while the jet is cold */
