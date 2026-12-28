@@ -25,6 +25,9 @@ enum {
     ACT_LASER,                         /* armament panel: laser arm */
     ACT_FLARE,                         /* countermeasures panel: drop a pair of flares now */
     ACT_TOTRIM,                        /* take-off trim button */
+    /* added in v0.65 */
+    ACT_CDU,                           /* tap the CDU (centre pedestal) to bring it up big */
+    ACT_CDU_KEY,                       /* a CDU key (delta = which, CDU_KEY_* of cdu.h) */
     ACT_PANEL0,                        /* ACT_PANEL0 + SW_...: a switch, knob or handle of panels.h */
     ACT_COUNT = ACT_PANEL0 + SW_COUNT
 };
@@ -51,18 +54,20 @@ enum {
 unsigned cockpit_cautions(const Aircraft *a);
 
 /* the two side screens (MFCDs): pages, zoom and the 20 buttons round a zoomed screen */
-enum { PG_TAD, PG_WPN, PG_ENG, PG_TGP, PG_COUNT };
-void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, -1 close */
+enum { PG_TAD, PG_WPN, PG_ENG, PG_TGP, PG_CDU, PG_COUNT };
+#define ZOOM_CDU 2                       /* cockpit_mfd_zoom(ZOOM_CDU): the CDU instead of a screen */
+void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, ZOOM_CDU the CDU, -1 close */
 int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
 /* the zoomed screen is the pod's, showing its live picture (a Maverick or a GBU-12 picked):
  * the 3D view is then drawn from the pod, and the picture fills this square of the screen */
 int cockpit_tgp_live(float *x, float *y, float *w);
 int cockpit_mfd_page(int side);
-/* a tap while zoomed: returns ACT_MFD_OSB with *osb set, or ACT_NONE (a tap outside closes it) */
+/* a tap while zoomed: returns ACT_MFD_OSB with *osb set, ACT_CDU_KEY with *osb the key (the CDU
+ * zoomed), or ACT_NONE (a tap outside closes it) */
 int cockpit_mfd_touch(float tx, float ty, int *osb);
 /* a zoomed screen's button was pressed: does the screen's own part (pages, range) and returns
- * an action for the game to do, or ACT_NONE */
-int cockpit_mfd_osb(int osb);
+ * an action for the game to do (with *delta), or ACT_NONE */
+int cockpit_mfd_osb(int osb, int *delta);
 /* draw the zoomed screen over everything (2D, after the HUD) */
 void cockpit_mfd_draw_zoom(const Aircraft *a);
 /* where a control for an action is on the screen (the robot test taps it); 0 if not seen */

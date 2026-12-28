@@ -20,6 +20,7 @@
 #include "replay.h"
 #include "damage.h"
 #include "panels.h"
+#include "cdu.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -481,6 +482,7 @@ void weapons_reload(void)
 void weapons_reset(void)
 {
     panels_reset();   /* the cockpit's small switches go back to their usual places */
+    cdu_reset();      /* and the CDU to its first page, with no mark */
     memset(slugs, 0, sizeof slugs);
     memset(proj, 0, sizeof proj);
     memset(parts, 0, sizeof parts);

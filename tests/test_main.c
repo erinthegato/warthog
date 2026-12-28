@@ -15,6 +15,7 @@
 #include "../src/game.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
+#include "../src/cdu.h"
 #include "../src/r3d.h"
 #ifdef R3D_GPU
 #include "../src/r3d_gpu.h"
@@ -255,6 +256,78 @@ static void test_switch_panels(void)
     CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "APU fire handle back in");
     CHECK(!panels_get(SW_FIRE_APU), "APU fire handle in");
     look(0, 0);
+}
+
+/* the CDU (v0.65): tap it big, pick a steerpoint, change pages, type BINGO; then the same
+ * screen on the left side screen, where its side buttons are the CDU's line select keys */
+static void cdu_key(int key)
+{
+    float x, y;
+    if (key < 10) {   /* the line select keys, beside rows 1-5 */
+        int right = key >= CDU_LSK_R, row = key % 5;
+        x = right ? 292 + 376 + 8 + 20 : 232 + 12 + 20;
+        y = 14 + (row + 1) * 29 + 14.5f;
+    } else if (key <= CDU_KEY_SYS || key == CDU_KEY_CLR) {
+        int i = key == CDU_KEY_CLR ? 3 : key - CDU_KEY_WP;
+        x = 292 + i * 96 + 44; y = 282;
+    } else {
+        int k = (key - CDU_KEY_0 + 9) % 10;   /* 1-5 on the top row, 6-9 and 0 under them */
+        x = 292 + (k % 5) * 77 + 34; y = 318 + (k / 5) * 66 + 28;
+    }
+    soft_draw = 1; tap(x, y); soft_draw = 0;
+}
+
+static void test_cdu(void)
+{
+    Aircraft *a = &G.ac;
+    CHECK(cdu_on(a), "the CDU should be on with the engines running");
+    CHECK(look_tap(ACT_CDU), "the CDU on the centre pedestal");
+    CHECK(cockpit_mfd_zoomed() == ZOOM_CDU, "tapping the CDU should bring it up big (%d)", cockpit_mfd_zoomed());
+    snap("06l_cdu_zoom");
+    cdu_key(CDU_LSK_L + 1);
+    CHECK(cdu_steer_kind() == ST_HOME, "L2 should pick HOME (%d)", cdu_steer_kind());
+    double x, z;
+    float h;
+    char code[6];
+    CHECK(cdu_steer(a, &x, &z, &h, code) && code[0], "HOME should be a field with a name");
+    printf("  CDU steerpoint HOME: %s, %.1f km away\n", code, sqrt((x - a->x) * (x - a->x) + (z - a->z) * (z - a->z)) / 1000);
+    cdu_key(CDU_KEY_NAV);
+    CHECK(cdu_page() == CDU_NAV, "NAV key should show the NAV page (%d)", cdu_page());
+    snap("06m_cdu_nav");
+    cdu_key(CDU_KEY_SYS);
+    CHECK(cdu_page() == CDU_SYS, "SYS page");
+    float bingo = a->bingo;
+    cdu_key(CDU_KEY_0 + 9); cdu_key(CDU_KEY_0 + 0); cdu_key(CDU_KEY_0 + 0);
+    CHECK(strcmp(cdu_scratch(), "900") == 0, "typed 900 (%s)", cdu_scratch());
+    cdu_key(CDU_LSK_L + 0);
+    float want = G.set.units ? 900 : 900 / 2.2046f;
+    CHECK(fabsf(a->bingo - want) < 1, "BINGO should be 900 now (%.0f kg, was %.0f)", a->bingo, bingo);
+    CHECK(cdu_scratch()[0] == 0, "the scratchpad clears once used");
+    snap("06n_cdu_sys");
+    a->bingo = bingo;
+    cdu_key(CDU_KEY_WP);
+    tap(100, 300);
+    CHECK(cockpit_mfd_zoomed() < 0, "a tap beside the CDU should close it");
+    look(0, -0.75f);
+    for (int i = 0; i < 20; i++) frame();   /* (the CDU's own picture is painted 4 times a second) */
+    snap("06l2_cdu_pedestal");
+    /* the CDU page on the left side screen */
+    look(0, 0);
+    CHECK(tap_action(ACT_MFD_L), "left screen on view");
+    tap_osb(4);
+    CHECK(cockpit_mfd_page(0) == PG_CDU, "the CDU button should show the CDU on the screen (%d)", cockpit_mfd_page(0));
+    snap("06o_mfd_cdu");
+    tap_osb(16);   /* L2 again: HOME picked twice goes back to AUTO */
+    CHECK(cdu_steer_kind() == ST_AUTO, "L2 on the side screen should work as the CDU's key (%d)", cdu_steer_kind());
+    tap_osb(11);
+    CHECK(cdu_page() == CDU_NAV, "the bottom NAV button turns the CDU's page");
+    tap_osb(10);
+    tap(60, 300);
+    snap("06p_mfd_small_cdu");
+    CHECK(tap_action(ACT_MFD_L), "left screen again");
+    tap_osb(0);
+    tap(60, 300);
+    CHECK(cockpit_mfd_page(0) == PG_TAD, "left screen back on TAD");
 }
 
 /* the v0.25 cockpit systems, parked with both engines running: side screens, lights, fuel */
@@ -4118,6 +4191,7 @@ int main(int argc, char **argv)
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
     snap("06_cockpit_running");
     test_cockpit_systems();
+    test_cdu();
     test_switch_panels();
     /* looking back over each shoulder: no holes behind the seat */
     look(-2.6f, 0.1f);

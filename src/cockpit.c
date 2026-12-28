@@ -12,6 +12,7 @@
 #include "game.h"
 #include "platform.h"
 #include "model.h"
+#include "cdu.h"
 
 #define PI_F 3.14159265f
 
@@ -280,7 +281,7 @@ static void pn_text_r(const Pen *p, float rx, float y, u32 c, const char *s) { p
 #define MCYAN RGB(80, 220, 235)
 #define MRED RGB(250, 80, 60)
 
-static const char *PAGE_NAME[PG_COUNT] = {"TAD", "WPN", "ENG", "TGP"};
+static const char *PAGE_NAME[PG_COUNT] = {"TAD", "WPN", "ENG", "TGP", "CDU"};
 static int g_page[2] = {PG_TAD, PG_ENG};
 static int g_zoom = -1;
 static const float TAD_KM[3] = {10, 20, 40};
@@ -300,20 +301,26 @@ static void page_eng(const Pen *p, const Aircraft *a, const CockpitInfo *in)
         pn_text_c(p, x + 4, 49, c, b);
     }
     u32 ac = a->apu_state == SYS_RUN ? MG : a->apu_state == SYS_STARTING ? MAMB : MGREY;
+    float f = a->fuel * (in->metric ? 1.0f : 2.2046f) / 1000;
+    if (p->t) {
+        /* the small screen keeps to the fuel (and the APU while it runs): the rest is zoomed */
+        pn_text_c(p, 32, 18, MGREY, "FUEL");
+        snprintf(b, sizeof b, "%.1f", f);
+        pn_text_c(p, 32, 27, a->fuel <= a->bingo ? MAMB : MWHITE, b);
+        if (a->apu_state) pn_text_c(p, 32, 40, ac, "APU");
+        return;
+    }
     pn_text_c(p, 32, 15, ac, "APU");
     snprintf(b, sizeof b, "%d", (int)(a->apu_rpm * 100 + 0.5f));
     pn_text_c(p, 32, 23, ac, b);
     snprintf(b, sizeof b, "F%s", flap_name(a->flaps));
     pn_text_c(p, 32, 33, MWHITE, b);
-    float f = a->fuel * (in->metric ? 1.0f : 2.2046f) / 1000;
     snprintf(b, sizeof b, "%.1f", f);
     pn_text_c(p, 32, 43, a->fuel <= a->bingo ? MAMB : MWHITE, b);
 }
 
-/* a simple map, heading up: the airfield (or the job's airport) and the locked target */
-static Airport g_tad_ap;
-static int g_tad_ok;
-static float g_tad_t;
+/* a simple map, heading up: the CDU's steerpoint (the job's airport, home, a field...) and the
+ * locked target */
 
 static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, float dt)
 {
@@ -326,16 +333,12 @@ static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
         float n = -a->heading;
         pn_line(p, c + sinf(n) * (r - 3), cy - cosf(n) * (r - 3), c + sinf(n) * (r + 2), cy - cosf(n) * (r + 2), 2, MG);
     }
-    /* where to: the job's airport if there is one, else the nearest field (looked up now and then) */
-    double tx = 0, tz = 0, rhdg = 0;
-    int have = 0;
+    /* where to: the steerpoint picked on the CDU (on its own, the job's airport, else the nearest field) */
+    double tx = 0, tz = 0;
+    float rhdg = -1;
     char code[6] = "";
-    g_tad_t -= dt;
-    if (in->has_dest) { tx = in->dest_x; tz = in->dest_z; have = 1; snprintf(code, sizeof code, "%s", in->dest_code); rhdg = -1; }
-    else {
-        if (g_tad_t <= 0) { g_tad_ok = airport_nearest(a->x, a->z, 2, &g_tad_ap); g_tad_t = 1.0f; }
-        if (g_tad_ok) { tx = g_tad_ap.x; tz = g_tad_ap.z; rhdg = g_tad_ap.hdg; have = 1; snprintf(code, sizeof code, "%s", g_tad_ap.code); }
-    }
+    (void)dt;
+    int have = cdu_steer(a, &tx, &tz, &rhdg, code);
     /* without the navigator (EGI, right console) the map doesn't know where the jet is */
     int egi = panels_get(SW_EGI);
     if (!egi) pn_text_c(p, 32, 50, MAMB, "EGI OFF");
@@ -373,12 +376,10 @@ static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
     /* our plane in the middle, pointing up */
     pn_line(p, c, cy - 4, c, cy + 4, 2, MWHITE);
     pn_line(p, c - 4, cy - 1, c + 4, cy - 1, 1, MWHITE);
-    char h[8];
-    snprintf(h, sizeof h, "%03d", ((int)(wrap2pi(a->heading) * 57.2958f + 0.5f)) % 360);
-    pn_text(p, 7, 15, MG, h);
-    if (p->t) {   /* (zoomed, the range buttons show it) */
-        snprintf(h, sizeof h, "%dK", (int)TAD_KM[g_tad_rng]);
-        pn_text_r(p, 57, 15, MG, h);
+    if (!p->t) {   /* the heading, zoomed (the small screen leaves it to the HUD) */
+        char h[8];
+        snprintf(h, sizeof h, "%03d", ((int)(wrap2pi(a->heading) * 57.2958f + 0.5f)) % 360);
+        pn_text(p, 7, 15, MG, h);
     }
 }
 
@@ -391,9 +392,13 @@ static void page_wpn(const Pen *p, const Aircraft *a, const CockpitInfo *in)
     snprintf(b, sizeof b, "GUN %d", weapons_gun_rounds());
     pn_text(p, 8, 14, weapons_gun_rounds() > 0 ? MWHITE : MGREY, b);
     int sel = weapons_selected();
-    for (int k = 0; k < WPN_COUNT; k++) {
+    /* the small screen lists only what is carried (and the picked one), 8 squares apart */
+    int row = 0, rows = p->t ? 3 : WPN_COUNT;
+    for (int k = 0; k < WPN_COUNT && row < rows; k++) {
         int n = weapons_count(k);
-        float y = 21 + k * 6;
+        if (p->t && n <= 0 && k != sel) continue;
+        float y = p->t ? 23 + row * 8 : 21 + k * 6;
+        row++;
         if (k == sel) pn_rect(p, 6, y - 1, 52, 7, RGB(20, 60, 30));
         pn_text(p, 8, y, n > 0 ? (k == sel ? MG : MWHITE) : MGREY, WPN_SHORT[k]);
         snprintf(b, sizeof b, "%d", n);
@@ -533,6 +538,46 @@ static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
     pn_text_r(p, 57, 51, tgp_laser_armed() ? MG : MAMB, tgp_laser_armed() ? "ARM" : "SAFE");
 }
 
+/* the CDU on a side screen. Small: the steerpoint, its bearing and distance. Zoomed: the CDU's
+ * own rows beside the screen's side buttons (they work as its line select keys), what was
+ * typed at the bottom, and its pages on the bottom buttons */
+static void page_cdu(const Pen *p, const Aircraft *a, const CockpitInfo *in)
+{
+    if (!cdu_on(a)) {
+        pn_text_c(p, 32, 24, MAMB, "CDU OFF");
+        pn_text_c(p, 32, 34, MGREY, panels_dc(a) ? "RIGHT CONSOLE" : "NO POWER");
+        return;
+    }
+    if (p->t) {
+        double x, z;
+        float h;
+        char code[6], b[16];
+        pn_text_c(p, 32, 15, MG, cdu_steer_name(cdu_steer_kind()));
+        if (!cdu_steer(a, &x, &z, &h, code)) { pn_text_c(p, 32, 27, MGREY, "----"); return; }
+        pn_text_c(p, 32, 25, MCYAN, code);
+        int brg = (int)lroundf(world_bearing(a->x, a->z, x, z) * 57.29578f) % 360;
+        double d = sqrt((x - a->x) * (x - a->x) + (z - a->z) * (z - a->z)) / (in->metric ? 1000.0 : 1852.0);
+        snprintf(b, sizeof b, "%03d", brg == 0 ? 360 : brg);
+        pn_text_c(p, 32, 35, MWHITE, b);
+        snprintf(b, sizeof b, d < 10 ? "%.1f%s" : "%.0f%s", d, in->metric ? "KM" : "NM");
+        pn_text_c(p, 32, 44, MWHITE, b);
+        return;
+    }
+    CduRow r[CDU_ROWS];
+    cdu_lines(a, in->metric, r);
+    Pen t = *p;
+    t.ts = 3.2f;
+    for (int i = 1; i <= 5; i++) {
+        float y = 14 + (i - 1) * 9 - 3.5f;
+        if (r[i].lit) pn_rect(p, 6, y + 1.6f, 52, 3.8f, RGB(20, 60, 30));
+        pn_text(&t, 7, y, r[i].lit ? MG : MWHITE, r[i].l);
+        pn_text_r(&t, 57, y, r[i].lit ? MG : MCYAN, r[i].r);
+    }
+    t.ts = 2.8f;
+    pn_text(&t, 7, 50.5f, MG, r[7].l);
+    pn_text_r(&t, 57, 50.5f, MAMB, r[6].l);
+}
+
 static void mfd_page(const Pen *p, int page, const Aircraft *a, const CockpitInfo *in, float dt)
 {
     /* the screens need AC power and their computer (CICU on the armament panel) */
@@ -544,6 +589,7 @@ static void mfd_page(const Pen *p, int page, const Aircraft *a, const CockpitInf
     case PG_TGP: page_tgp(p, a, in, dt); break;
     case PG_TAD: page_tad(p, a, in, dt); break;
     case PG_WPN: page_wpn(p, a, in); break;
+    case PG_CDU: page_cdu(p, a, in); break;
     default: page_eng(p, a, in); break;
     }
 }
@@ -586,6 +632,12 @@ static const char *osb_label(int side, int i, int *lit)
         if (i < PG_COUNT) { *lit = pg == i; return PAGE_NAME[i]; }
         return "";
     }
+    if (pg == PG_CDU) {
+        /* the side buttons are the CDU's line select keys; the bottom ones its pages */
+        static const char *K[4] = {"WP", "NAV", "SYS", "CLR"};
+        if (i >= 10 && i < 14) { *lit = i < 13 && cdu_page() == i - 10; return K[i - 10]; }
+        return i / 5 == 1 || i / 5 == 3 ? " " : "";
+    }
     if (pg == PG_TAD && i >= 5 && i < 8) {
         *lit = g_tad_rng == i - 5;
         snprintf(buf, sizeof buf, "%dKM", (int)TAD_KM[i - 5]);
@@ -606,7 +658,80 @@ static const char *osb_label(int side, int i, int *lit)
     return "";
 }
 
-void cockpit_mfd_zoom(int side) { g_zoom = side < 0 || side > 1 ? -1 : side; }
+/* ---- the CDU zoomed: its screen at the top, the line select keys beside it, then the page
+ * keys and the number pad (screen pixels) */
+#define CDU_PX 232.0f
+#define CDU_PW 496.0f
+#define CDU_GX 292.0f            /* the glass */
+#define CDU_GY 14.0f
+#define CDU_GW 376.0f
+#define CDU_RH 29.0f             /* a row's height */
+typedef struct { float x, y, w, h; int key; const char *lab; } CduKey;
+#define CK_COUNT 24
+static CduKey CK[CK_COUNT];
+static int g_cdu_flash = -1;
+static float g_cdu_flash_t;
+
+static void cdu_keys(void)
+{
+    if (CK[0].w > 0) return;
+    int n = 0;
+    for (int i = 0; i < 5; i++) {   /* the line select keys, beside rows 1-5 */
+        float y = CDU_GY + (i + 1) * CDU_RH + CDU_RH / 2 - 11;
+        CK[n++] = (CduKey){CDU_PX + 12, y, 40, 22, CDU_LSK_L + i, ""};
+        CK[n++] = (CduKey){CDU_GX + CDU_GW + 8, y, 40, 22, CDU_LSK_R + i, ""};
+    }
+    static const char *PN[4] = {"WP", "NAV", "SYS", "CLR"};
+    for (int i = 0; i < 4; i++)
+        CK[n++] = (CduKey){CDU_GX + i * 96, 262, 88, 40, i < 3 ? CDU_KEY_WP + i : CDU_KEY_CLR, PN[i]};
+    /* the digits in two rows, 1-5 and 6-0 (the bottom of the screen is left for messages) */
+    static const char *DG[10] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+    for (int k = 0; k < 10; k++) {
+        int d = (k + 1) % 10;
+        CK[n++] = (CduKey){CDU_GX + (k % 5) * 77, 318 + (k / 5) * 66, 68, 56, CDU_KEY_0 + d, DG[d]};
+    }
+}
+
+static void draw_cdu_zoom(const Aircraft *a)
+{
+    cdu_keys();
+    g_cdu_flash_t -= 1 / 60.0f;
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, 110));
+    gfx_rect(CDU_PX, 4, CDU_PW, SCREEN_H - 8, RGB(38, 40, 43));
+    gfx_frame(CDU_PX, 4, CDU_PW, SCREEN_H - 8, 2, RGB(70, 72, 76));
+    float gh = CDU_RH * CDU_ROWS + 8;
+    gfx_rect(CDU_GX, CDU_GY, CDU_GW, gh, RGB(4, 8, 6));
+    gfx_frame(CDU_GX - 1, CDU_GY - 1, CDU_GW + 2, gh + 2, 1, RGB(14, 16, 15));
+    if (cdu_on(a)) {
+        CduRow r[CDU_ROWS];
+        cdu_lines(a, g_info.metric, r);
+        for (int i = 0; i < CDU_ROWS; i++) {
+            float y = CDU_GY + 4 + i * CDU_RH + 4;
+            u32 lc = i == 0 ? MG : i == 6 ? MAMB : i == 7 ? MG : MWHITE, rc = i == 0 || i == 7 ? MGREY : MCYAN;
+            if (r[i].lit) {
+                gfx_rect(CDU_GX + 3, y - 3, CDU_GW - 6, CDU_RH - 2, RGB(20, 60, 30));
+                lc = rc = MG;
+            }
+            gfx_text(CDU_GX + 10, y, 19, lc, r[i].l);
+            gfx_text_r(CDU_GX + CDU_GW - 10, y, 19, rc, r[i].r);
+        }
+    } else {
+        gfx_text_c(CDU_GX + CDU_GW / 2, CDU_GY + 90, 19, MAMB, "CDU OFF");
+        gfx_text_c(CDU_GX + CDU_GW / 2, CDU_GY + 120, 15, MGREY,
+                   panels_dc(a) ? "Switch it on: right console" : "No power");
+    }
+    for (int i = 0; i < CK_COUNT; i++) {
+        const CduKey *k = &CK[i];
+        int lit = i == g_cdu_flash && g_cdu_flash_t > 0;
+        gfx_rect(k->x, k->y, k->w, k->h, lit ? RGB(150, 152, 158) : RGB(78, 80, 86));
+        gfx_frame(k->x, k->y, k->w, k->h, 1, RGB(24, 25, 27));
+        if (*k->lab) gfx_text_c(k->x + k->w / 2, k->y + k->h / 2 - 10, 20, RGB(235, 235, 238), k->lab);
+    }
+    gfx_text_c(CDU_PX / 2, SCREEN_H - 40, 13, RGB(200, 200, 205), "tap outside");
+    gfx_text_c(CDU_PX / 2, SCREEN_H - 24, 13, RGB(200, 200, 205), "to close");
+}
+
+void cockpit_mfd_zoom(int side) { g_zoom = side < 0 || side > ZOOM_CDU ? -1 : side; }
 int cockpit_mfd_zoomed(void) { return g_zoom; }
 int cockpit_mfd_page(int side) { return g_page[side & 1]; }
 
@@ -614,6 +739,20 @@ int cockpit_mfd_touch(float tx, float ty, int *osb)
 {
     *osb = -1;
     if (g_zoom < 0) return ACT_NONE;
+    if (g_zoom == ZOOM_CDU) {
+        cdu_keys();
+        for (int i = 0; i < CK_COUNT; i++) {
+            const CduKey *k = &CK[i];
+            if (tx >= k->x - 4 && tx <= k->x + k->w + 4 && ty >= k->y - 4 && ty <= k->y + k->h + 4) {
+                *osb = k->key;
+                g_cdu_flash = i;
+                g_cdu_flash_t = 0.15f;
+                return ACT_CDU_KEY;
+            }
+        }
+        if (tx < CDU_PX - 10 || tx > CDU_PX + CDU_PW + 10) g_zoom = -1;
+        return ACT_NONE;
+    }
     for (int i = 0; i < 20; i++) {
         float x, y;
         osb_pos(i, &x, &y);
@@ -640,9 +779,10 @@ int cockpit_mfd_touch(float tx, float ty, int *osb)
     return ACT_NONE;
 }
 
-int cockpit_mfd_osb(int i)
+int cockpit_mfd_osb(int i, int *delta)
 {
-    if (g_zoom < 0 || i < 0 || i >= 20) return ACT_NONE;
+    *delta = 0;
+    if (g_zoom < 0 || g_zoom > 1 || i < 0 || i >= 20) return ACT_NONE;
     int side = g_zoom, pg = g_page[side];
     if (i < PG_COUNT) {
         static int told;
@@ -654,6 +794,15 @@ int cockpit_mfd_osb(int i)
         return ACT_NONE;
     }
     if (pg == PG_TAD && i >= 5 && i < 8) { g_tad_rng = i - 5; return ACT_NONE; }
+    if (pg == PG_CDU) {
+        /* left 15-19 are L1-L5, right 5-9 R1-R5, bottom WP NAV SYS CLR */
+        if (i >= 15) *delta = CDU_LSK_L + i - 15;
+        else if (i >= 5 && i < 10) *delta = CDU_LSK_R + i - 5;
+        else if (i >= 10 && i < 13) *delta = CDU_KEY_WP + i - 10;
+        else if (i == 13) *delta = CDU_KEY_CLR;
+        else return ACT_NONE;
+        return ACT_CDU_KEY;
+    }
     if (pg == PG_TGP) {
         if (i >= 5 && i < 5 + TGP_FOVS) tgp_set_fov(i - 5);
         else if (i == 15) tgp_track_toggle();
@@ -700,7 +849,7 @@ static void draw_osbs(int side, int backing)
 
 int cockpit_tgp_live(float *x, float *y, float *w)
 {
-    if (g_zoom < 0 || g_page[g_zoom] != PG_TGP || !tgp_live_weapon() || !view_in_cockpit()) return 0;
+    if (g_zoom < 0 || g_zoom > 1 || g_page[g_zoom] != PG_TGP || !tgp_live_weapon() || !view_in_cockpit()) return 0;
     if (x) *x = LV_X;
     if (y) *y = LV_Y;
     if (w) *w = LV_W;
@@ -785,6 +934,7 @@ static void draw_tgp_live(void)
 void cockpit_mfd_draw_zoom(const Aircraft *a)
 {
     if (g_zoom < 0) return;
+    if (g_zoom == ZOOM_CDU) { draw_cdu_zoom(a); return; }
     if (cockpit_tgp_live(NULL, NULL, NULL)) {
         /* the live picture is the 3D view under this: cover the rest of the screen, not the glass */
         int side = g_zoom;
@@ -815,6 +965,7 @@ void cockpit_mfd_draw_zoom(const Aircraft *a)
     gfx_rect(x0 + 5 * ZS, y0 + 5 * ZS, 54 * ZS, 54 * ZS, RGB(4, 8, 6));
     /* the page itself, a bit smaller than the screen so the buttons' words fit round it */
     float k = ZK;
+    if (g_page[side] == PG_CDU) k = 1;   /* the CDU's rows sit beside the side buttons */
     Pen pg = {NULL, x0 + 32 * ZS * (1 - k), y0 + 32 * ZS * (1 - k), ZS * k, 5.5f};
     mfd_page(&pg, g_page[side], a, &g_info, 0);
     draw_osbs(side, 0);
@@ -1054,14 +1205,27 @@ static void draw_ufc(R3DTex *t)
     cv_rect(t, 3, 1, 58, 2, C(20, 60, 30));
 }
 
-/* the keypad and screen on the centre pedestal (64 x 64) */
-static void draw_cdu(R3DTex *t, int on)
+/* the CDU on the centre pedestal (256 x 128, squeezed onto a square face): its eight rows of
+ * words at the top, the keys below */
+static void draw_cdu(R3DTex *t, const CduRow *r, int on)
 {
     plate(t, C(36, 38, 40));
-    cv_rect(t, 6, 3, 52, 18, C(4, 8, 6));
-    if (on) for (int k = 0; k < 4; k++) cv_rect(t, 9, 5 + k * 4, 30 - k * 5, 1, C(70, 235, 100));
-    for (int r = 0; r < 5; r++)
-        for (int k = 0; k < 6; k++) cv_rect(t, 4 + k * 10, 25 + r * 8, 7, 5, C(80, 82, 86));
+    cv_rect(t, 4, 2, 248, 66, C(4, 8, 6));
+    if (on && r)
+        for (int i = 0; i < CDU_ROWS; i++) {
+            int y = 3 + i * 8;
+            px16 lc = i == 6 ? C(250, 175, 40) : r[i].lit || i == 0 || i == 7 ? C(70, 235, 100) : C(210, 230, 215);
+            px16 rc = r[i].lit ? C(70, 235, 100) : C(80, 220, 235);
+            cv_text(t, 8, y, 1, lc, r[i].l);
+            cv_text(t, 248 - cv_text_w(1, r[i].r), y, 1, rc, r[i].r);
+        }
+    for (int k = 0; k < 5; k++) {   /* the line select keys at the glass's sides */
+        cv_rect(t, 0, 11 + k * 8, 3, 5, C(80, 82, 86));
+        cv_rect(t, 253, 11 + k * 8, 3, 5, C(80, 82, 86));
+    }
+    for (int k = 0; k < 4; k++) cv_rect(t, 24 + k * 54, 73, 44, 9, C(80, 82, 86));
+    for (int rr = 0; rr < 2; rr++)
+        for (int k = 0; k < 5; k++) cv_rect(t, 24 + k * 43, 88 + rr * 16, 36, 12, C(80, 82, 86));
 }
 
 /* the small switch panels: each switch gets a short name above it and a lamp beside the
@@ -1149,7 +1313,7 @@ static void draw_stby(R3DTex *t)
 static void draw_static(void)
 {
     draw_ufc(g_tex[I_UFC]);
-    draw_cdu(g_tex[I_CDU], 1);
+    draw_cdu(g_tex[I_CDU], NULL, 0);
     draw_stby(g_tex[I_STBY]);
 }
 
@@ -1226,7 +1390,7 @@ static void build_parts(void)
     static const int BIG[][3] = {{I_GEARP, 7, 6}, {I_RPLATE, 7, 6}, {I_START, 7, 8}, {I_LCON, 6, 7}, {I_EGAUGE, 7, 6},
                                  {I_LIGHTS, 6, 7}, {I_FUELP, 6, 7}, {I_CAUTION, 7, 6}, {I_MCAUTION, 5, 5}, {I_UFC, 6, 5},
                                  {I_STBY, 5, 5}, {I_CANOPY, 6, 5}, {I_AHCP, 7, 6}, {I_FCTL, 7, 6}, {I_CMSP, 7, 6},
-                                 {I_RADIO, 6, 7}};
+                                 {I_RADIO, 6, 7}, {I_CDU, 8, 7}};
     for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
@@ -1523,6 +1687,7 @@ static void build(Cockpit *ck, int type)
     face(ck, FR_PANEL, I_MFDR, 0.225f, 0.055f, 0.15f, 0.15f);
     add_ctl(ck, K_HOT, ACT_MFD_L, FR_PANEL, -0.225f, 0.055f, 0, 0);
     add_ctl(ck, K_HOT, ACT_MFD_R, FR_PANEL, 0.225f, 0.055f, 0, 1);
+    add_ctl(ck, K_HOT, ACT_CDU, FR_PANEL, 0, -0.31f, -0.08f, 0);   /* the CDU's face: tap to bring it up */
     /* the caution panel low on the right (clear of the stick), and the master caution light up
      * at the left edge of the panel, where the eye passes on the way to the left screen */
     face(ck, FR_PANEL, I_CAUTION, 0.125f, -0.148f, 0.12f, 0.06f);
@@ -1761,7 +1926,23 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             draw_elec(g_tex[I_ELEC], a);
             draw_env(g_tex[I_ENV], a);
             draw_radio(g_tex[I_RADIO], a);
-            draw_cdu(g_tex[I_CDU], panels_get(SW_CDU) && panels_dc(a));
+        }
+        /* the CDU: four times a second, when its words change */
+        static float cdu_t;
+        static unsigned cdu_key = ~0u;
+        cdu_set_mission(in->has_dest, in->dest_x, in->dest_z, in->dest_code);
+        cdu_t -= dt;
+        if (cdu_t <= 0) {
+            cdu_t = 0.25f;
+            CduRow r[CDU_ROWS];
+            cdu_lines(a, metric, r);
+            unsigned k = (unsigned)cdu_on(a);
+            for (int i = 0; i < CDU_ROWS; i++) {
+                for (const char *s = r[i].l; *s; s++) k = k * 31u + (unsigned char)*s;
+                for (const char *s = r[i].r; *s; s++) k = k * 37u + (unsigned char)*s;
+                k = k * 3u + (unsigned)r[i].lit;
+            }
+            if (k != cdu_key) { cdu_key = k; draw_cdu(g_tex[I_CDU], r, cdu_on(a)); }
         }
     }
 
@@ -1958,7 +2139,7 @@ static const char *NAMES[ACT_COUNT] = {"", "Throttle", "Flaps", "Landing gear", 
     "Left throttle", "Right throttle", "Canopy",
     "Taxi light", "Cockpit lights", "Drop tank feed", "Crossfeed", "Bingo fuel", "Master caution",
     "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm", "Ejection handle",
-    "Laser arm", "Flares", "Take-off trim"};
+    "Laser arm", "Flares", "Take-off trim", "CDU", "CDU key"};
 
 static const char *sys_word(int st) { return st == SYS_RUN ? "RUNNING" : st == SYS_STARTING ? "STARTING" : "OFF"; }
 
@@ -2004,6 +2185,7 @@ const char *cockpit_label(const Aircraft *a)
     case ACT_LASER: snprintf(buf, sizeof buf, "%s %s", n, tgp_laser_armed() ? "ARM" : "SAFE"); break;
     case ACT_FLARE: snprintf(buf, sizeof buf, "%s: %d left", n, weapons_flares()); break;
     case ACT_TOTRIM: snprintf(buf, sizeof buf, "%s button", n); break;
+    case ACT_CDU: snprintf(buf, sizeof buf, "%s: %s", n, cdu_on(a) ? cdu_page_name(cdu_page()) : "off"); break;
     default:
         if (c->action >= ACT_PANEL0) {
             int id = c->action - ACT_PANEL0;
@@ -2060,6 +2242,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_LASER: t->text = tgp_laser_armed() ? "LASER ARM" : "LASER SAFE"; t->state = tgp_laser_armed(); break;
         case ACT_FLARE: t->text = "FLARE"; t->state = weapons_flares() ? 0 : 3; break;
         case ACT_TOTRIM: t->text = "T/O TRIM"; break;
+        case ACT_CDU: t->text = "CDU"; t->state = cdu_on(a); break;
         default:
             if (c->action >= ACT_PANEL0 && c->action < ACT_COUNT) {
                 /* "GUN ARM", "OXY OFF": the switch's name and where it is, coloured when it is not

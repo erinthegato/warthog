@@ -109,6 +109,8 @@ int ui_hud_touch(float x, float y)
 {
     int best = 0;
     float bd = HUD_SLOP * HUD_SLOP + 0.5f;
+    /* a zoomed side screen or CDU is drawn over the buttons: its own buttons there win */
+    if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && x > 220 && x < 740) return 0;
     for (int i = 0; i < NUM_HUD_BTN; i++) {
         if (!((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && (i != HB_RADIO - 1 || (G.mode == M_FLY && !G.ac.crashed)))) continue;
         const Button *b = &HUD_BTN[i];
@@ -125,6 +127,8 @@ static void draw_buttons(const int *on, const char *walk_label)
     for (int i = 0; i < NUM_HUD_BTN; i++) {
         const Button *b = &HUD_BTN[i];
         const char *label = i == 2 && walk_label ? walk_label : b->label;
+        /* (a zoomed side screen or CDU covers the ones over it, and takes their taps) */
+        if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && b->x + b->w > 220 && b->x < 740) continue;
         if (i == HB_EJECT - 1) {
             if (!on[i]) continue;
             int pulse = fmodf(G.time_real, 1.0f) < 0.5f;

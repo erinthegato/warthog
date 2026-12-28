@@ -23,6 +23,7 @@
 #include "model.h"
 #include "cockpit.h"
 #include "panels.h"
+#include "cdu.h"
 #include "tgp.h"
 
 Game G;
@@ -838,10 +839,12 @@ void game_action(int act, int delta)
     case ACT_MCAUTION: G.master_caution = 0; break;
     case ACT_MFD_L: case ACT_MFD_R: cockpit_mfd_zoom(act == ACT_MFD_R); break;
     case ACT_MFD_OSB: {
-        int more = cockpit_mfd_osb(delta);
-        if (more != ACT_NONE && more != ACT_MFD_OSB) { game_action(more, 0); return; }
+        int d2 = 0, more = cockpit_mfd_osb(delta, &d2);
+        if (more != ACT_NONE && more != ACT_MFD_OSB) { game_action(more, d2); return; }
         break;
     }
+    case ACT_CDU: cockpit_mfd_zoom(ZOOM_CDU); break;
+    case ACT_CDU_KEY: cdu_press(a, delta, G.set.units); break;
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
@@ -895,11 +898,11 @@ void game_action(int act, int delta)
     /* each kind of control has its own click */
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
-    case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
+    case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_CDU_KEY: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
     case ACT_PANEL0 + KN_UHF_VOL: case ACT_PANEL0 + KN_DEFOG:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
-    case ACT_MFD_L: case ACT_MFD_R: break;
+    case ACT_MFD_L: case ACT_MFD_R: case ACT_CDU: break;
     case ACT_HDG: case ACT_ALT: case ACT_SPD: case ACT_LT_CKPT: case ACT_BINGO:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
     case ACT_THROTTLE:
