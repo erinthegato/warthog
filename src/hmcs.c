@@ -125,7 +125,11 @@ int hmcs_mark(void)
         t->marked = 1;
         weapons_set_lock(H.aim);   /* the pod follows the new lock by itself */
         say_dist(d, sizeof d, H.aim_dist);
-        toast(RGB(140, 240, 160), "Locked the %s, %s out. The pod's on it", weapons_target_name(t->kind), d);
+        char nm[32];
+        snprintf(nm, sizeof nm, "%s", weapons_target_name(t->kind));
+        for (char *c = nm; *c; c++) if (*c >= 'A' && *c <= 'Z' && (c == nm || c[-1] == ' ')) *c += 'a' - 'A';
+        if (nm[0] && nm[1] >= 'A' && nm[1] <= 'Z') snprintf(nm, sizeof nm, "%s", weapons_target_name(t->kind));
+        toast(RGB(140, 240, 160), "Locked the %s, %s out. The pod's on it", nm, d);
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.5f);
         H.flash = 0.6f;
         return 1;
@@ -208,7 +212,7 @@ void hmcs_draw(void)
         say_dist(d, sizeof d, H.aim_dist);
         snprintf(buf, sizeof buf, "%s %s", weapons_target_name(t[H.aim].kind), d);
         gfx_text_c(cx, cy + 24, 12, RGB(255, 230, 120), buf);
-        gfx_text_c(cx, cy + 38, 11, VISOR, "MARK to lock");
+        gfx_text_c(cx, cy + 38, 11, VISOR, H.aim == weapons_lock() ? "LOCKED" : "MARK to lock");
     }
     /* speed, height and heading, beside the sight, wherever the pilot looks */
     float ias = a->ias * (G.set.units ? 3.6f : 1.943844f);

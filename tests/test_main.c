@@ -221,6 +221,17 @@ static int look_tap(int act)
             if (d < best) { best = d; by = yaw; bp = pit; }
         }
     if (best > 1e8f) { printf("  control %d never on screen\n", act); return 0; }
+    /* then closer, so the control sits in the middle of the picture */
+    float cy = by, cp = bp;
+    for (int i = -4; i <= 4; i++)
+        for (int k = -3; k <= 3; k++) {
+            float x, y, yaw = cy + i * 0.05f, pit = cp + k * 0.05f;
+            look(yaw, pit);
+            soft_draw = 1; frame(); soft_draw = 0;
+            if (!cockpit_find_action(act, &x, &y)) continue;
+            float d = fabsf(x - SCREEN_W / 2) + fabsf(y - SCREEN_H / 2);
+            if (d < best) { best = d; by = yaw; bp = pit; }
+        }
     look(by, bp);
     return tap_action(act);
 }
@@ -299,6 +310,8 @@ static float look_at(double x, double y, double z)
 static void test_hmcs(void)
 {
     Aircraft *a = &G.ac;
+    int spring = G.set.look_spring;
+    G.set.look_spring = 0;   /* the view stays where it's put, for the pictures */
     CHECK(panels_get(SW_HMCS) && hmcs_power(), "the helmet sight starts on, with power");
     CHECK(look_tap(ACT_PANEL0 + SW_HMCS), "HMCS switch at the back of the right console");
     CHECK(!panels_get(SW_HMCS) && !hmcs_power(), "helmet sight off");
@@ -319,7 +332,7 @@ static void test_hmcs(void)
     double tz = a->z + (a->rot[8] * cosf(side) + a->rot[2] * sinf(side)) * dist;
     int ti = weapons_add_target(TGT_TRUCK, tx, tz, 0);
     CHECK(ti >= 0, "a truck to look at");
-    if (ti < 0) { look(0, 0); return; }
+    if (ti < 0) { look(0, 0); G.set.look_spring = spring; return; }
     Target *t = weapons_target(ti);
     float miss = look_at(t->x, t->y + 1, t->z);
     printf("  sight %.0f px off the truck (look %.2f %.2f)\n", miss, G.look_yaw, G.look_pitch);
@@ -359,6 +372,7 @@ static void test_hmcs(void)
     soft_draw = 1; frame(); soft_draw = 0;
     CHECK(!hmcs_on(), "the sight blanks looking into the cockpit");
     look(0, 0);
+    G.set.look_spring = spring;
 }
 
 /* the CDU (v0.65): tap it big, pick a steerpoint, change pages, type BINGO; then the same
