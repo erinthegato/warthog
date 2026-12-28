@@ -1843,6 +1843,8 @@ static const HelpPage HELP[] = {
         "for its heat camera, then click a vehicle to lock it",
         "MiGs: pick AIM-9, put the MiG in the circle, wait for the tone, release",
         "Gun on a MiG: put the small ring on it",
+        "Helmet sight: HMCS switch, back of the right console. Look at a target,",
+        "and T (armed) locks it. The NVG switch is beside it",
         "Load weapons: pause menu, when parked at a base"}},
     {"War & radio", {
         "The war: main menu > Campaign",
@@ -1904,6 +1906,8 @@ static const HelpPage HELP[] = {
         "for its heat camera, then tap a vehicle to lock it",
         "MiGs: pick AIM-9, put the MiG in the circle, wait for the tone, Circle",
         "Gun on a MiG: put the small ring on it",
+        "Helmet sight: HMCS switch, back of the right console. Look at a target,",
+        "and Square (armed) locks it. The NVG switch is beside it",
         "Load weapons: pause menu, when parked at a base"}},
     {"War & radio", {
         "The war: main menu > Campaign",
