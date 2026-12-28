@@ -10,6 +10,7 @@ enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_COUNT };
 void radio_reset(void);        /* close the menu and forget answers still to come */
 void radio_toggle(void);       /* the RADIO button */
 int radio_open(void);          /* the menu is showing */
+int radio_row_pos(int r, float *x, float *y);   /* the middle of row r of the list showing, for the tests */
 int radio_page(void);          /* -1 the list of stations, or the station (RS_*) whose calls show */
 int radio_touch(float x, float y);   /* a tap while the menu shows: 1 if it was on the menu */
 void radio_update(float dt);   /* answers come in; the menu closes when you can't use it */

@@ -260,6 +260,9 @@ static void a_belly(const Airport *ap)
 static void sc_crash(void)
 {
     chapter = "crash";
+    /* the robot jumps straight into the air: a wrecked jet, or a walk after an ejection, is put
+     * right first, as the game does when a new jet is fetched */
+    if (G.ac.crashed || eject_active()) game_recover();
     Airport ap;
     if (!base_airport(&ap)) return;
     double x, z;

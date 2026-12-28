@@ -59,8 +59,17 @@ static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame()
 static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held &= ~b; frame(); }
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
 
-/* the middle of a button at the top right: 0 CAM, 1 TIME, 2 WALK, 3 MAP, 4 MENU */
-static void tap_hud(int i) { tap(566 + i * 55 + 26, 27); }   /* 0 CAM 1 TIME 2 WALK 3 MAP 4 MENU 5 NVG 6 ARM */
+/* a button of the round menu in the bottom right corner: open its rings, then tap the button
+   (HB_*). One this screen hasn't: the rings just close again */
+static void tap_hud_id(int id)
+{
+    float hx, hy, x, y;
+    ui_hub_pos(&hx, &hy);
+    if (!ui_ring_open()) tap(hx, hy);
+    if (ui_hud_item_pos(id, &x, &y)) tap(x, y);
+    else tap(hx, hy);
+}
+static void tap_hud(int i) { tap_hud_id(i + 1); }   /* 0 CAM 1 TIME 2 WALK 3 MAP 4 MENU 5 NVG 6 ARM */
 
 /* speed test (WARTHOG_TIMING=frames): at every screenshot, draw the same picture this many times
    and print how long one picture takes. It only draws, so the flight goes on the same way. */
@@ -389,7 +398,7 @@ static void test_cockpit_systems(void)
     CHECK(tap_action(ACT_MFD_R), "right screen on view");
     tap_osb(2);
     CHECK(cockpit_mfd_page(1) == PG_ENG, "right screen on ENG");
-    tap(900, 500);
+    tap(60, 440);
     CHECK(cockpit_mfd_zoomed() < 0, "closed again");
 
     /* the lights panel on the right console */
@@ -2114,7 +2123,7 @@ static void eject_test(const Airport *ap)
     G.look_pitch = 0;
     game_action(ACT_EJECT, 0); run(0.2f);
     CHECK(G.mode == M_FLY && !eject_active(), "one pull only arms the handle (mode %d)", G.mode);
-    tap(640 + 38, 60 + 19);
+    { float ex, ey; ui_eject_pos(&ex, &ey); tap(ex, ey); }
     CHECK(G.mode == M_EJECT && eject_in_air(), "the second pull (a tap on EJECT) fires the seat (mode %d)", G.mode);
     double y0 = 0, px, py, pz;
     eject_pos(&px, &y0, &pz);
@@ -2669,7 +2678,7 @@ static void crew_test(const Airport *ap)
     CHECK(G.mode == M_FLY && (crew_jobs() & CREW_ARM), "closing the loadout sends the loaders out (mode %d jobs %d)", G.mode, crew_jobs());
     run(0.1f);
     /* SKIP on the panel: done at once */
-    tap(560 + 390 - 37 - 4, SCREEN_H - 50 - 50 + 15);
+    tap(SCREEN_W - 500 + 390 - 37 - 4, SCREEN_H - 50 - 50 + 15);
     CHECK(!crew_busy(), "SKIP on the ground crew panel finishes the work (jobs %d)", crew_jobs());
 
     /* the fuel truck from the pause menu, then the jet rolls away: they hurry and finish */
@@ -2701,7 +2710,7 @@ static void crew_test(const Airport *ap)
 }
 
 /* the radio menu: who it calls, what makes sense when, and the answers */
-static void radio_tap_row(int r) { tap(10 + 150, 62 + 30 + r * 44 + 22); }
+static void radio_tap_row(int r) { float x, y; if (radio_row_pos(r, &x, &y)) tap(x, y); }
 static int radio_said(const char *who, const char *text)
 {
     for (int i = 0; i < 2; i++)
@@ -2719,8 +2728,12 @@ static void radio_test(const Airport *ap)
     G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     look(0, 0);
     run(0.3f);
-    /* the RADIO button opens the list of who to call */
-    tap(566 + 35, 52 + 17);
+    /* the round button in the corner opens its rings; RADIO there opens the list of who to call */
+    { float hx, hy; ui_hub_pos(&hx, &hy); tap(hx, hy); }
+    CHECK(ui_ring_open(), "the corner button opens the menu's rings");
+    snap("114_thumb_menu");
+    tap_hud_id(HB_RADIO);
+    CHECK(!ui_ring_open(), "picking RADIO closes the rings");
     CHECK(radio_open() && radio_page() == -1, "RADIO opens the list of stations (open %d page %d)", radio_open(), radio_page());
     CHECK(radio_station_ok(RS_TOWER) && radio_station_ok(RS_AWACS), "the tower and Magic answer at the base");
     CHECK(!radio_station_ok(RS_WING) && !radio_station_ok(RS_MISSION), "no wingman and no mission at the base");
@@ -2731,6 +2744,9 @@ static void radio_test(const Airport *ap)
     radio_tap_row(RS_TOWER);
     CHECK(radio_page() == RS_TOWER, "picking the tower shows its calls (page %d)", radio_page());
     snap("115b_radio_tower");
+    { float hx, hy; ui_hub_pos(&hx, &hy); tap(hx, hy); }
+    CHECK(radio_open() && radio_page() == -1, "the corner button goes back to the stations (page %d)", radio_page());
+    radio_tap_row(RS_TOWER);
     CHECK(radio_call_ok(RS_TOWER, 0, NULL), "start-up can be asked for with the engines off");
     CHECK(!radio_call_ok(RS_TOWER, 2, NULL) && !radio_call_ok(RS_TOWER, 3, NULL), "take-off and landing calls wait");
     /* ask for start-up: your call at once, the tower's answer a moment later */
@@ -2742,9 +2758,9 @@ static void radio_test(const Airport *ap)
     CHECK(radio_said("Tower", "start-up approved"), "the tower approves the start-up (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
     snap("116_radio_answer");
     /* a tap outside the menu closes it */
-    tap(566 + 35, 52 + 17);
+    tap_hud_id(HB_RADIO);
     CHECK(radio_open(), "RADIO opens the menu again");
-    tap(700, 400);
+    tap(300, 300);
     CHECK(!radio_open(), "a tap anywhere else closes it");
 
     /* with the engines running: taxi and take-off */
@@ -2812,7 +2828,7 @@ static void radio_test(const Airport *ap)
     run(0.5f);
     CHECK(radio_station_ok(RS_MISSION) && radio_call_ok(RS_AWACS, 2, NULL), "on a mission the mission station and the target vector open up");
     CHECK(radio_call_ok(RS_MISSION, 0, NULL), "the JTAC has something to say again (%s)", radio_station_name(RS_MISSION));
-    tap(566 + 35, 52 + 17);
+    tap_hud_id(HB_RADIO);
     radio_tap_row(RS_MISSION);
     snap("117_radio_mission");
     radio_tap_row(0);
@@ -2823,7 +2839,7 @@ static void radio_test(const Airport *ap)
     CHECK(radio_said("Magic", "target area grid"), "Magic gives the way to the target (%s)", CAMP.radio[0].text);
     campaign_abort();
     /* crashed: the menu can't open */
-    tap(566 + 35, 52 + 17);
+    tap_hud_id(HB_RADIO);
     CHECK(radio_open(), "the menu opens in flight");
     a->crashed = CRASH_DEAD;
     run(0.1f);
@@ -4538,11 +4554,17 @@ int main(int argc, char **argv)
         CHECK(G.mode != M_HELP, "O should close the controls");
         int back = G.mode;
         G.mode = M_HELP; tap(40 + tw / 2, 58 + 22); run(0.1f);
+        /* the round menu button (on foot here): a thumb a little off it still opens it, a tap on nothing closes it */
+        G.mode = M_WALK;
+        float hx, hy, mx, my;
+        ui_hub_pos(&hx, &hy);
+        CHECK(ui_hud_touch(hx - 40, hy) == HB_HUB && ui_ring_open(), "a tap just off the corner button opens the menu");
+        CHECK(ui_hud_item_pos(HB_MAP, &mx, &my), "MAP is in the menu");
+        CHECK(ui_hud_touch(mx + 14, my - 10) == HB_MAP && !ui_ring_open(), "a tap a little off MAP counts, and closes the menu");
+        ui_hud_touch(hx, hy);
+        CHECK(ui_hud_touch(300, 200) == HB_HUB && !ui_ring_open(), "a tap away from the buttons only closes the menu");
+        CHECK(ui_hud_touch(300, 200) == 0, "with the menu shut, a tap away hits nothing");
         G.mode = back;
-        /* a thumb a little off a HUD button still hits it */
-        CHECK(ui_hud_touch(566 + 26, 8 + 38 + 10) == HB_CAM, "a tap just under CAM should count as CAM (%d)", ui_hud_touch(566 + 26, 56));
-        CHECK(ui_hud_touch(566 + 26, 8 + 38 + 30) == 0, "a tap well away from the buttons should hit none");
-        CHECK(ui_hud_touch(618, 27) == HB_CAM && ui_hud_touch(620, 27) == HB_TIME, "the gap between buttons splits down the middle");
     }
     game_start_walk();   /* back at the foot of the ladder */
     run(2.5f);

@@ -91,70 +91,187 @@ static void fmt_bearing(char *buf, int n, double x0, double z0, double x1, doubl
     snprintf(buf, n, "%03d", deg);
 }
 
-/* the buttons along the top right */
-typedef struct { float x, y, w, h; const char *label; } Button;
-#define NUM_HUD_BTN 10
-static const Button HUD_BTN[NUM_HUD_BTN] = {
-    {566, 8, 52, 38, "CAM"}, {621, 8, 52, 38, "TIME"}, {676, 8, 52, 38, "WALK"}, {731, 8, 52, 38, "MAP"}, {786, 8, 52, 38, "MENU"},
-    {841, 8, 52, 38, "NVG"}, {896, 8, 54, 38, "ARM"},
-    {486, 8, 76, 38, "ATTACK"},   /* your wingman: only while one flies with you */
-    {640, 60, 76, 38, "EJECT"},   /* only when the jet is hurt or an engine is out (tap twice) */
-    {566, 52, 70, 34, "RADIO"},   /* the radio menu, while flying */
-};
+/* ---- the thumb menu: one round button in the bottom right corner, under the right thumb. A tap
+ * opens the other buttons in two rings around it (the ones used most on the inner ring); a tap on
+ * one does it and closes the rings, a tap anywhere else just closes them. The radio's list opens
+ * from the same corner (radio.c). */
+#define HUB_R 34.0f
+#define ITEM_R 30.0f
+#define RING1 128.0f
+#define RING2 200.0f
+#define HUD_SLOP 12
 
-/* A thumb is wider than these buttons: a tap up to HUD_SLOP pixels outside one still counts,
-   and where two are close the nearer edge wins. */
-#define HUD_SLOP 14
-int ui_hud_touch(float x, float y)
+typedef struct { int id, on; const char *label, *sub; } HudItem;
+static struct { int open, mode; } RING = {0, -1};
+
+void ui_hub_pos(float *x, float *y) { *x = SCREEN_W - 58; *y = SCREEN_H - 58; }
+int ui_hub_hit(float x, float y)
 {
-    int best = 0;
-    float bd = HUD_SLOP * HUD_SLOP + 0.5f;
-    /* a zoomed side screen or CDU is drawn over the buttons: its own buttons there win */
-    if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && x > 220 && x < 740) return 0;
-    for (int i = 0; i < NUM_HUD_BTN; i++) {
-        if (!((i != HB_WING - 1 || weapons_wing_up()) && (i != HB_EJECT - 1 || (G.mode == M_FLY && game_eject_button())) && (i != HB_RADIO - 1 || (G.mode == M_FLY && !G.ac.crashed)))) continue;
-        const Button *b = &HUD_BTN[i];
-        float dx = x < b->x ? b->x - x : x > b->x + b->w ? x - (b->x + b->w) : 0;
-        float dy = y < b->y ? b->y - y : y > b->y + b->h ? y - (b->y + b->h) : 0;
-        float d = dx * dx + dy * dy;
-        if (d < bd) { bd = d; best = i + 1; }
+    float hx, hy;
+    ui_hub_pos(&hx, &hy);
+    float dx = x - hx, dy = y - hy, r = HUB_R + HUD_SLOP;
+    return dx * dx + dy * dy <= r * r;
+}
+int ui_ring_open(void) { return RING.open && RING.mode == (int)G.mode; }
+void ui_ring_close(void) { RING.open = 0; }
+
+/* the buttons this screen has, in their order around the rings */
+static int hud_items(HudItem *it)
+{
+    const Aircraft *a = &G.ac;
+    int n = 0;
+#define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
+    if (G.mode == M_FLY) {
+        if (a->type == PLANE_A10) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (!a->crashed) ADD(HB_RADIO, 1, "RADIO", NULL);
+        ADD(HB_CAM, 1, "CAM", NULL);
+        ADD(HB_MAP, 1, "MAP", NULL);
+        ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
+        ADD(HB_TIME, a->ap_on && !a->on_ground, "TIME", NULL);
+        ADD(HB_WALK, game_can_walk(), "WALK", NULL);
+        ADD(HB_MENU, 1, "PAUSE", NULL);
+        if (weapons_wing_up()) ADD(HB_WING, 1, "WING", weapons_wing_state() == WG_ATTACK ? "rejoin" : "attack");
+    } else if (G.mode == M_WALK) {
+        int t = G.walk_target;
+        ADD(HB_WALK, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO || t >= WT_MAPTABLE,
+            t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : t == WT_HELO ? "BOARD" : t >= WT_MAPTABLE ? "USE" : "PLANE", NULL);
+        ADD(HB_MAP, 1, "MAP", NULL);
+        ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
+        ADD(HB_MENU, 1, "PAUSE", NULL);
+    } else if (G.mode == M_DRIVE) {
+        ADD(HB_WALK, fabsf(G.car_speed) < 3, "OUT", NULL);
+        ADD(HB_MAP, 1, "MAP", NULL);
+        ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
+        ADD(HB_MENU, 1, "PAUSE", NULL);
+    } else if (G.mode == M_CABIN) {
+        ADD(HB_WALK, 1, "SEAT", NULL);
+        ADD(HB_TIME, a->ap_on, "TIME", NULL);
+        ADD(HB_MAP, 1, "MAP", NULL);
+        ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
+        ADD(HB_MENU, 1, "PAUSE", NULL);
     }
-    return best;
+#undef ADD
+    return n;
 }
 
-static void draw_buttons(const int *on, const char *walk_label)
+/* where button i of n sits: the inner ring holds the first four, the outer ring the rest, spread
+ * from straight left of the corner button to straight above it */
+static void item_pos(int i, int n, float *x, float *y)
 {
-    for (int i = 0; i < NUM_HUD_BTN; i++) {
-        const Button *b = &HUD_BTN[i];
-        const char *label = i == 2 && walk_label ? walk_label : b->label;
-        /* (a zoomed side screen or CDU covers the ones over it, and takes their taps) */
-        if (G.mode == M_FLY && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && b->x + b->w > 220 && b->x < 740) continue;
-        if (i == HB_EJECT - 1) {
-            if (!on[i]) continue;
-            int pulse = fmodf(G.time_real, 1.0f) < 0.5f;
-            gfx_rect(b->x, b->y, b->w, b->h, pulse ? RGBA(200, 150, 10, 220) : RGBA(60, 40, 0, 200));
-            gfx_frame(b->x, b->y, b->w, b->h, 2, RGBA(20, 20, 20, 255));
-            gfx_text_c(b->x + b->w / 2, b->y + 11, 15, pulse ? RGB(20, 20, 20) : RGB(255, 210, 60), b->label);
-            continue;
+    float hx, hy;
+    ui_hub_pos(&hx, &hy);
+    int inner = n < 4 ? n : 4, ring = i >= 4, k = ring ? i - 4 : i, m = ring ? n - 4 : inner;
+    float r = ring ? RING2 : RING1;
+    float ang = m > 1 ? k * (1.5707963f / (m - 1)) : 0.785398f;
+    *x = hx - r * cosf(ang);
+    *y = hy - r * sinf(ang);
+}
+
+int ui_hud_item_pos(int id, float *x, float *y)
+{
+    HudItem it[10];
+    int n = hud_items(it);
+    for (int i = 0; i < n; i++)
+        if (it[i].id == id) { item_pos(i, n, x, y); return 1; }
+    return 0;
+}
+
+/* the ejection handle, when the jet is hurt: a button of its own beside the corner one (tap twice) */
+static int eject_shown(void) { return G.mode == M_FLY && game_eject_button() && !ui_ring_open() && !radio_open(); }
+static void eject_rect(float *x, float *y, float *w, float *h)
+{
+    float hx, hy;
+    ui_hub_pos(&hx, &hy);
+    *w = 84; *h = 40;
+    *x = hx - HUB_R - 16 - *w;
+    *y = hy - *h / 2;
+}
+void ui_eject_pos(float *x, float *y)
+{
+    float ex, ey, ew, eh;
+    eject_rect(&ex, &ey, &ew, &eh);
+    *x = ex + ew / 2; *y = ey + eh / 2;
+}
+
+int ui_hud_touch(float x, float y)
+{
+    if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_DRIVE && G.mode != M_CABIN) return 0;
+    if (ui_ring_open()) {
+        HudItem it[10];
+        int n = hud_items(it), best = -1;
+        float bd = (ITEM_R + HUD_SLOP) * (ITEM_R + HUD_SLOP);
+        for (int i = 0; i < n; i++) {
+            float ix, iy;
+            item_pos(i, n, &ix, &iy);
+            float d = (x - ix) * (x - ix) + (y - iy) * (y - iy);
+            if (d < bd) { bd = d; best = i; }
         }
-        if (i == HB_WING - 1) {
-            if (!on[i]) continue;
-            if (weapons_wing_state() == WG_ATTACK) label = "REJOIN";
-            gfx_text_c(b->x + b->w / 2, b->y + b->h + 3, 11, RGBA(120, 200, 255, 220), "WINGMAN");
-        }
-        if (i == HB_RADIO - 1 && !on[i]) continue;
-        int armed = i == HB_ARM - 1 && on[i] && weapons_armed();
-        int nvg = (i == HB_NVG - 1 && G.nvg) || (i == HB_RADIO - 1 && radio_open());
-        if (armed) label = "ARMED";
-        float size = 16, tw = gfx_text_width(size, label);
-        if (tw > b->w - 8) size *= (b->w - 8) / tw;
-        u32 fill = armed ? RGBA(90, 16, 12, 200) : nvg ? RGBA(20, 70, 24, 210) : RGBA(8, 14, 24, on[i] ? 170 : 90);
-        u32 edge = armed ? RGBA(255, 110, 90, 220) : nvg ? RGBA(120, 255, 130, 220) : on[i] ? RGBA(120, 200, 255, 170) : RGBA(120, 140, 160, 80);
-        u32 text = armed ? RGB(255, 150, 130) : nvg ? RGB(170, 255, 170) : on[i] ? C_TEXT : RGBA(150, 160, 170, 120);
-        gfx_rect(b->x, b->y, b->w, b->h, fill);
-        gfx_frame(b->x, b->y, b->w, b->h, 2, edge);
-        gfx_text_c(b->x + b->w / 2, b->y + 19 - size * 0.5f, size, text, label);
+        RING.open = 0;
+        audio_play(SND_CLICK, 0.4f, 0.9f);
+        return best >= 0 ? it[best].id : HB_HUB;     /* anywhere else: only closes the rings */
     }
+    if (ui_hub_hit(x, y)) {
+        RING.open = 1;
+        RING.mode = (int)G.mode;
+        audio_play(SND_CLICK, 0.5f, 1.15f);
+        return HB_HUB;
+    }
+    if (eject_shown()) {
+        float ex, ey, ew, eh;
+        eject_rect(&ex, &ey, &ew, &eh);
+        if (x > ex - HUD_SLOP && x < ex + ew + HUD_SLOP && y > ey - HUD_SLOP && y < ey + eh + HUD_SLOP) return HB_EJECT;
+    }
+    return 0;
+}
+
+static void round_button(float x, float y, float r, int on, int lit, int red, const char *label, const char *sub)
+{
+    u32 fill = red ? RGBA(90, 16, 12, 215) : lit ? RGBA(20, 70, 24, 215) : RGBA(8, 14, 24, on ? 200 : 120);
+    u32 edge = red ? RGBA(255, 110, 90, 230) : lit ? RGBA(120, 255, 130, 230) : on ? RGBA(120, 200, 255, 200) : RGBA(120, 140, 160, 90);
+    u32 text = red ? RGB(255, 150, 130) : lit ? RGB(170, 255, 170) : on ? C_TEXT : RGBA(150, 160, 170, 130);
+    gfx_circle(x, y, r, fill);
+    gfx_ring(x, y, r, 2, edge);
+    float size = 15, tw = gfx_text_width(size, label), room = 2 * r - 10;
+    if (tw > room) size *= room / tw;
+    float ty = sub ? y - size * 0.5f - 6 : y - size * 0.5f;
+    gfx_text_c(x, ty, size, text, label);
+    if (sub) {
+        float ss = 10, sw = gfx_text_width(ss, sub);
+        if (sw > room) ss *= room / sw;
+        gfx_text_c(x, ty + size + 2, ss, text, sub);
+    }
+}
+
+static void draw_buttons(void)
+{
+    if (RING.mode != (int)G.mode) RING.open = 0;
+    float hx, hy;
+    ui_hub_pos(&hx, &hy);
+    if (eject_shown()) {
+        float ex, ey, ew, eh;
+        eject_rect(&ex, &ey, &ew, &eh);
+        int pulse = fmodf(G.time_real, 1.0f) < 0.5f;
+        gfx_rect(ex, ey, ew, eh, pulse ? RGBA(200, 150, 10, 220) : RGBA(60, 40, 0, 200));
+        gfx_frame(ex, ey, ew, eh, 2, RGBA(20, 20, 20, 255));
+        gfx_text_c(ex + ew / 2, ey + 12, 15, pulse ? RGB(20, 20, 20) : RGB(255, 210, 60), "EJECT");
+    }
+    int armed = G.mode == M_FLY && G.ac.type == PLANE_A10 && weapons_armed();
+    if (ui_ring_open()) {
+        HudItem it[10];
+        int n = hud_items(it);
+        gfx_circle(hx, hy, (n > 4 ? RING2 : RING1) + ITEM_R + 14, RGBA(0, 0, 0, 90));   /* a shade behind the rings */
+        for (int i = 0; i < n; i++) {
+            float ix, iy;
+            item_pos(i, n, &ix, &iy);
+            int lit = it[i].id == HB_NVG && G.nvg;
+            round_button(ix, iy, ITEM_R, it[i].on, lit, it[i].id == HB_ARM && armed, it[i].label, it[i].sub);
+        }
+        round_button(hx, hy, HUB_R, 1, 0, 0, "CLOSE", NULL);
+        return;
+    }
+    if (radio_open()) { round_button(hx, hy, HUB_R, 1, 1, 0, radio_page() < 0 ? "CLOSE" : "BACK", "radio"); return; }
+    /* closed: the corner button shows when the guns are armed or night vision is on */
+    round_button(hx, hy, HUB_R, 1, G.nvg && !armed, armed, "MENU", armed ? "armed" : G.nvg ? "nvg" : NULL);
 }
 
 static void bar(float x, float y, float w, float h, float frac, u32 c)
@@ -337,28 +454,28 @@ static void draw_hud(const Aircraft *a)
     if (a->on_ground && a->brake_p > 0.1f) gfx_text_r(b.x1 - 2, b.y1 - (a->spd_brake > 0.05f ? 42 : 28), 11, HUD_GREEN, "BRAKES");
 }
 
-/* sharp labels next to the cockpit's switches and levers */
+/* one sharp label, for the switch or lever in the middle of the view: look at a control to read
+ * it, and the rest of the cockpit stays clear (a touched control still shows its name at the top) */
 static void draw_cockpit_tags(const Aircraft *a)
 {
     CockpitTag t[96];
     int n = cockpit_tags(a, t, 96);
-    /* the small panels crowd: a tag that would cover one already drawn is left out (it shows
-     * when that part of the cockpit is looked at more closely, or when the switch is touched) */
-    float bx0[96], by0[96], bx1[96], by1[96];
-    int nb = 0;
+    const float cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.5f, reach = 64;
+    int best = -1;
+    float bd = reach * reach;
     for (int i = 0; i < n; i++) {
-        u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(215, 215, 220);
-        float size = 12, w = gfx_text_width(size, t[i].text);
-        float y = t[i].y + 15;
-        if (y > SCREEN_H - 16) y = t[i].y - 30;
-        float x0 = t[i].x - w / 2 - 3, x1 = t[i].x + w / 2 + 3, y0 = y - 2, y1 = y + 14;
-        int hit = 0;
-        for (int k = 0; k < nb && !hit; k++) hit = x0 < bx1[k] && x1 > bx0[k] && y0 < by1[k] && y1 > by0[k];
-        if (hit) continue;
-        bx0[nb] = x0; bx1[nb] = x1; by0[nb] = y0; by1[nb] = y1; nb++;
-        gfx_rect(x0, y0, w + 6, 16, RGBA(0, 0, 0, 150));
-        gfx_text_c(t[i].x, y, size, c, t[i].text);
+        float dx = t[i].x - cx, dy = t[i].y - cy, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
     }
+    if (best < 0) return;
+    const CockpitTag *g = &t[best];
+    u32 c = g->state == 1 ? C_GOOD : g->state == 2 ? C_WARN : g->state == 3 ? C_BAD : RGB(215, 215, 220);
+    float size = 13, w = gfx_text_width(size, g->text);
+    float y = g->y + 16;
+    if (y > SCREEN_H - 18) y = g->y - 32;
+    gfx_ring(g->x, g->y, 9, 1.5f, RGBA(255, 255, 255, 140));
+    gfx_rect(g->x - w / 2 - 4, y - 2, w + 8, 17, RGBA(0, 0, 0, 160));
+    gfx_text_c(g->x, y, size, c, g->text);
 }
 
 static void hud_fly(void)
@@ -444,7 +561,7 @@ static void hud_fly(void)
         else if (a->brake_p > 0.1f && a->on_ground) gfx_text_r(rx - 10, 62, 16, C_WARN, "BRAKES");
         else if (a->spd_brake > 0.05f) gfx_text_r(rx - 10, 62, 16, C_WARN, "SPEED BRAKES");
     } else if (cockpit && level < 2 && a->park_brake) {
-        gfx_text_r(SCREEN_W - 12, 52, 16, C_WARN, "PARK BRAKE");
+        gfx_text_r(SCREEN_W - 12, 122, 16, C_WARN, "PARK BRAKE");   /* under the weapons panel */
     }
     /* the pod's live picture is up: the 3D view is the pod's, so the HUD's marks would be in the wrong
      * places (the zoomed screen covers the rest anyway) */
@@ -503,8 +620,7 @@ static void hud_fly(void)
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
         gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "PULL UP");
     else if (!a->engine_on && !a->on_ground && blink) gfx_text_c(SCREEN_W / 2, 170, 30, C_BAD, "NO ENGINE - GLIDE");
-    int on[NUM_HUD_BTN] = {1, a->ap_on && !a->on_ground, game_can_walk(), 1, 1, 1, a->type == PLANE_A10, weapons_wing_up(), game_eject_button(), !a->crashed};
-    draw_buttons(on, NULL);
+    draw_buttons();
     if (G.set.show_fps) { snprintf(buf, sizeof buf, "%d fps  %.1f ms  3D %.1f  %s", (int)(G.fps + 0.5f), G.work_ms, G.d3_ms, r3d_mode()); gfx_text_r(SCREEN_W - 12, 164, 14, C_DIM, buf); }
 }
 
@@ -524,9 +640,7 @@ static void hud_walk(void)
     gfx_text(SCREEN_W - 318, 58, 15, C_DIM, buf);
     prompt_box(G.walk_prompt);
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Move: left stick   Look: right stick   Run: hold R   Jump: circle   Use: X");
-    int t = G.walk_target;
-    int on[NUM_HUD_BTN] = {0, 0, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO || t >= WT_MAPTABLE, 1, 1, 1, 0};
-    draw_buttons(on, t == WT_CAR ? "CAR" : t == WT_HQ ? "OPS" : t == WT_HELO ? "BOARD" : t >= WT_MAPTABLE ? "USE" : "PLANE");
+    draw_buttons();
 }
 
 /* driving the base car: the speed, the gear, what the buttons do */
@@ -555,8 +669,7 @@ static void hud_drive(void)
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 56, 14, v < -0.3f ? C_WARN : C_DIM, v < -0.3f ? "REVERSE" : G.car_lights ? "LIGHTS ON" : "DRIVE");
     if (fabsf(v) < 3) prompt_box("X: Get out");
     gfx_text(14, SCREEN_H - 26, 14, RGBA(255, 255, 255, 170), "Drive: R   Brake, reverse: L   Steer: left stick   Camera: triangle   Lights: square");
-    int on[NUM_HUD_BTN] = {0, 0, fabsf(v) < 3, 1, 1, 1, 0};
-    draw_buttons(on, "OUT");
+    draw_buttons();
 }
 
 static void hud_cabin(void)
@@ -573,8 +686,7 @@ static void hud_cabin(void)
     gfx_text(22, 38, 15, C_DIM, buf);
     if (G.tc_idx > 0) { snprintf(buf, sizeof buf, "TIME x%d", (int)game_tc()); gfx_text_r(546, 38, 15, C_WARN, buf); }
     prompt_box(G.walk_prompt);
-    int on[NUM_HUD_BTN] = {0, a->ap_on, 1, 1, 1, 1, 0};
-    draw_buttons(on, "SEAT");
+    draw_buttons();
 }
 
 static void hud_board(void)
