@@ -43,8 +43,8 @@ typedef struct {
     int touching;       /* finger on the front screen */
     int tapped;         /* finger went down this frame */
     float tx, ty;       /* touch position in screen pixels */
-    float pinch;        /* two fingers pinching on the rear touchpad (the mouse wheel on the PC): how much
-                           further apart they are than last frame (1.1 = 10 % wider), 0 when nobody pinches */
+    float zoom;         /* a swipe up or down on the rear touchpad (the mouse wheel on the PC): how much
+                           to zoom the cockpit view this frame (1.1 = 10 % closer), 0 when nothing zooms */
     /* ---- the PC only (plat_pc.c): a flight stick such as the X52, and the keyboard's flying keys.
      * The Vita leaves all of these at 0. ---- */
     int ext_axes;               /* which of the stick's own axes are in use: EXT_AX_* */

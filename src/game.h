@@ -116,7 +116,7 @@ typedef struct {
     int cam_shown;        /* the one in use (differs in cinematic mode) */
     float cam_t;          /* time on this shot (cinematic mode) */
     float look_yaw, look_pitch;     /* looking around (cockpit, walking, cabin) */
-    float cock_zoom, cock_zoom_shown; /* the cockpit view's zoom, 1..3 (pinch on the rear touchpad,
+    float cock_zoom, cock_zoom_shown; /* the cockpit view's zoom, 1..3 (swipe on the rear touchpad,
                                          the mouse wheel on the PC), and where it has eased to */
     float orbit_yaw, orbit_pitch, orbit_dist;
     double spot_x, spot_y, spot_z;  /* where the tower or fly-by camera stands */

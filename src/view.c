@@ -121,7 +121,7 @@ static void cam_cockpit(const Aircraft *a)
         sh = a->buffet * 0.006f * (sinf(ph) + 0.6f * sinf(ph * 2.3f + 1.0f));
     }
     xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch + sh);
-    /* zoomed in (pinch, mouse wheel): a narrower view */
+    /* zoomed in (rear touchpad swipe, mouse wheel): a narrower view */
     float zm = G.cock_zoom_shown < 1 ? 1 : G.cock_zoom_shown;
     cam_from_xf(&v2, x, y, z, 2.0f * atanf(tanf(0.525f) / zm), 0.05f);
 }
@@ -465,9 +465,9 @@ void view_update(const Input *in, float dt)
         float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
         int cs = G.cam_shown;
         int zs = cockpit_mfd_zoomed();
-        /* pinch on the rear touchpad (the mouse wheel on the PC) zooms the cockpit view */
-        if (cs == CAM_COCKPIT && in->pinch > 0 && zs < 0)
-            G.cock_zoom = clampf(G.cock_zoom * in->pinch, 1.0f, 3.0f);
+        /* a swipe up or down on the rear touchpad (the mouse wheel on the PC) zooms the cockpit view */
+        if (cs == CAM_COCKPIT && in->zoom > 0 && zs < 0)
+            G.cock_zoom = clampf(G.cock_zoom * in->zoom, 1.0f, 3.0f);
         if (cs != CAM_COCKPIT) G.cock_zoom = 1;
         float zk = G.cock_zoom_shown > 1 ? 1.0f / G.cock_zoom_shown : 1.0f;   /* look slower when zoomed */
         rx *= zk; ry *= zk;
