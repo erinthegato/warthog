@@ -92,6 +92,16 @@ R3DTex *tex_new(int wbits, int hbits)
     return t;
 }
 
+int r3d_canvas_scale = 1;
+
+R3DTex *tex_new_canvas(int wbits, int hbits)
+{
+    int sb = r3d_canvas_scale >= 4 ? 2 : r3d_canvas_scale >= 2 ? 1 : 0;
+    R3DTex *t = tex_new(wbits + sb, hbits + sb);
+    if (t) t->cs = 1 << sb;
+    return t;
+}
+
 void tex_free(R3DTex *t)
 {
     if (!t) return;
@@ -961,6 +971,8 @@ void cv_clear(R3DTex *t, px16 c)
 
 void cv_rect(R3DTex *t, int x, int y, int w, int h, px16 c)
 {
+    int k = cv_scale(t);
+    x *= k; y *= k; w *= k; h *= k;
     int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
     int x1 = x + w > t->w ? t->w : x + w, y1 = y + h > t->h ? t->h : y + h;
     t->rev++;
@@ -970,6 +982,10 @@ void cv_rect(R3DTex *t, int x, int y, int w, int h, px16 c)
 
 void cv_tri(R3DTex *t, float x0, float y0, float x1, float y1, float x2, float y2, px16 c)
 {
+    if (t->cs > 1) {
+        float k = (float)t->cs;
+        x0 *= k; y0 *= k; x1 *= k; y1 *= k; x2 *= k; y2 *= k;
+    }
     float area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (fabsf(area) < 1e-6f) return;
     int ix0 = (int)floorf(fminf(x0, fminf(x1, x2))), ix1 = (int)ceilf(fmaxf(x0, fmaxf(x1, x2)));
@@ -1028,6 +1044,10 @@ static int ring_span(float cx, float dy2, float lim, int x0, int x1, int *a, int
 
 void cv_ring(R3DTex *t, float cx, float cy, float r, float width, px16 c)
 {
+    if (t->cs > 1) {
+        float k = (float)t->cs;
+        cx = (cx + 0.5f) * k - 0.5f; cy = (cy + 0.5f) * k - 0.5f; r *= k; width *= k;
+    }
     float ro = r * r, ri = (r - width) > 0 ? (r - width) * (r - width) : -1;
     int y0 = (int)floorf(cy - r), y1 = (int)ceilf(cy + r), x0 = (int)floorf(cx - r), x1 = (int)ceilf(cx + r);
     if (y0 < 0) y0 = 0;
@@ -1054,8 +1074,32 @@ void cv_circle(R3DTex *t, float cx, float cy, float r, px16 c) { cv_ring(t, cx, 
 
 int cv_text_w(int scale, const char *s) { return (int)strlen(s) * 6 * scale - scale; }
 
+#ifdef WARTHOG_PC
+/* smooth letters on the PC (font.c); 0 when they could not be drawn */
+int font_canvas_text(R3DTex *t, float x, float y, float h, float boxw, int centre, px16 c, const char *s);
+#endif
+
 void cv_text(R3DTex *t, int x, int y, int scale, px16 c, const char *s)
 {
+#ifdef WARTHOG_PC
+    if (t->cs > 1) {
+        float k = (float)t->cs;
+        if (font_canvas_text(t, x * k, y * k, 7.0f * scale * k, cv_text_w(scale, s) * k, 0, c, s)) return;
+    }
+#endif
+    int k = cv_scale(t);
+    if (k > 1) {   /* the square letters, drawn straight into the real pixels */
+        int cs = t->cs;
+        t->cs = 1;
+        for (; *s; s++, x += 6 * scale) {
+            const unsigned char *g = font5x7_glyph((unsigned char)*s);
+            for (int col = 0; col < 5; col++)
+                for (int row = 0; row < 7; row++)
+                    if (g[col] & (1 << row)) cv_rect(t, (x + col * scale) * k, (y + row * scale) * k, scale * k, scale * k, c);
+        }
+        t->cs = cs;
+        return;
+    }
     for (; *s; s++, x += 6 * scale) {
         const unsigned char *g = font5x7_glyph((unsigned char)*s);
         for (int col = 0; col < 5; col++)
@@ -1066,5 +1110,11 @@ void cv_text(R3DTex *t, int x, int y, int scale, px16 c, const char *s)
 
 void cv_text_c(R3DTex *t, int cx, int y, int scale, px16 c, const char *s)
 {
+#ifdef WARTHOG_PC
+    if (t->cs > 1) {
+        float k = (float)t->cs, w = (float)cv_text_w(scale, s);
+        if (font_canvas_text(t, (cx - w / 2) * k, y * k, 7.0f * scale * k, w * k, 1, c, s)) return;
+    }
+#endif
     cv_text(t, cx - cv_text_w(scale, s) / 2, y, scale, c, s);
 }

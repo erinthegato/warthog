@@ -31,7 +31,8 @@ X52 FLIGHT STICK
   Trigger: gun (wheel brakes on the ground)    Fire: release weapon    A: next weapon    B: lock target
   C: master arm    Pinkie (hold): speed brakes    Hat 1: look around    D: radio    E: camera
   T1: gear    T2: parking brake    T3 / T4: flaps up / down    T5: autopilot    T6: night vision
-  If a button does the wrong thing, the button numbers can be changed in pc.ini (a controls screen is coming).
+  If a button does the wrong thing: Settings > Flight stick and gamepad > Stick buttons, pick the job, press Enter,
+  then press the stick button you want. The same page picks the axes, turns one round, and sets dead zones.
   Any other flight stick works too, with plainer buttons.
 
 GAMEPAD (Xbox, PlayStation, Switch Pro and most others)
@@ -41,11 +42,21 @@ GAMEPAD (Xbox, PlayStation, Switch Pro and most others)
   Left stick click: camera    Right stick click: look ahead    Both bumpers: arm the weapons
   In menus, walking and driving it works like the Vita's buttons. Plug it in any time.
 
+SETTINGS (Settings in the pause menu, or F10 anywhere)
+  PC display: full screen or window, window size, v-sync, 3D sharpness, smooth edges, textures, and
+  HUD and menu size (smaller shows more of the view).
+  Flight stick and gamepad: live axis bars, axis picks, dead zones and softness, and the button list.
+
+FLYING ON THE PC
+  The PC works the flight out four times as finely as the Vita. Rudder banks the jet a little as it slips,
+  rolling swings the nose the wrong way at first when slow (a touch of rudder fixes it), and a stall with
+  rudder held drops a wing into a spin: stick forward and rudder centred to fly out.
+
 NEEDS
   Windows 10 or 11, 64-bit, and graphics with OpenGL 3.3 (anything from the last ten years).
   Laptops: built-in graphics (Intel Iris Xe / UHD, AMD Radeon Graphics) are found by themselves, and the game
   draws at most a 1920x1080 picture with lighter edge smoothing there. A laptop that also has a graphics card
-  uses the card. If it still stutters, set msaa=0 or render_pct=75 in pc.ini.
+  uses the card. If it still stutters, lower 3D sharpness to 75 % or Smooth edges to Off in Settings > PC display.
 
 CREDITS
   A-10 model: "A-10 Thunderbolt II - Free" by bohmerang (https://skfb.ly/oLXBn),

@@ -80,6 +80,34 @@ int pc_demo_run(const char *dir)
     printf("stick test: bank %.0f degrees after a second of full right stick, throttle %.2f\n", bank0 * 57.3f, G.ac.throttle);
     g_in.ext_roll = 0;
     shot("05_rolling");
+    /* hands off for ten seconds: the jet should stay in the air and not run away */
+    fly_at(&ap, -6000, 0, 600, 150);
+    g_in.ext_roll = 0; g_in.ext_pitch = 0; g_in.ext_yaw = 0;
+    frames(600);
+    printf("hands off: bank %.0f, pitch %.0f degrees, %.0f m up, crashed %d\n", G.ac.bank * 57.3f, G.ac.pitch * 57.3f, G.ac.agl, G.ac.crashed);
+    if (G.ac.crashed) { printf("the jet crashed with hands off\n"); return 1; }
+    /* rudder alone: the nose swings and the slip banks the jet the same way */
+    fly_at(&ap, -6000, 0, 600, 150);
+    g_in.ext_axes = EXT_AX_STICK | EXT_AX_THROTTLE | EXT_AX_RUDDER;
+    g_in.ext_yaw = 1;
+    frames(120);
+    float rb = G.ac.bank;
+    printf("rudder test: bank %.0f degrees after two seconds of full right rudder\n", rb * 57.3f);
+    g_in.ext_yaw = 0;
+    if (rb < 3 / 57.3f) { printf("the rudder did not bank the jet\n"); return 1; }
+    /* a stall: slow, stick right back and right rudder, then stick forward to fly out of it */
+    fly_at(&ap, -6000, 0, 1500, 75);
+    g_in.ext_throttle = 0;
+    g_in.ext_pitch = 1; g_in.ext_yaw = 1;
+    int stalled = 0;
+    for (int i = 0; i < 300; i++) { frames(1); stalled |= G.ac.stall; }
+    printf("stall test: stalled %d, bank %.0f, yaw rate %.0f deg/s\n", stalled, G.ac.bank * 57.3f, G.ac.rate[2] * 57.3f);
+    g_in.ext_pitch = -0.6f; g_in.ext_yaw = 0; g_in.ext_throttle = 1;
+    frames(240);
+    printf("recovery: stalled %d, %.0f m up, crashed %d\n", G.ac.stall, G.ac.agl, G.ac.crashed);
+    if (G.ac.crashed || G.ac.stall) { printf("the jet did not fly out of the stall\n"); return 1; }
+    g_in.ext_pitch = 0;
+    g_in.ext_axes = EXT_AX_STICK | EXT_AX_THROTTLE;
     /* the PC settings screens, over the pause menu */
     memset(&g_in, 0, sizeof g_in);
     G.mode = M_PAUSE;

@@ -1158,9 +1158,16 @@ static void sim_run(float dt_real)
 {
     float tc = game_tc();
     float total = dt_real * tc;
-    int n = (int)ceilf(total / (1.0f / 60.0f));
+#ifdef WARTHOG_PC
+    const float step = 1.0f / 240.0f;   /* the PC works the flight out in finer steps: smoother and steadier */
+    const int nmax = 800;
+#else
+    const float step = 1.0f / 60.0f;
+    const int nmax = 200;
+#endif
+    int n = (int)ceilf(total / step);
     if (n < 1) n = 1;
-    if (n > 200) n = 200;
+    if (n > nmax) n = nmax;
     float h = total / n;
     G.ac.assist = G.set.assist == 0;
     for (int i = 0; i < n; i++) {
