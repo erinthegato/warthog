@@ -16,6 +16,7 @@
 #include "env.h"
 #include "tanker.h"
 #include "fob.h"
+#include "panels.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -226,6 +227,12 @@ const char *radio_station_name(int st)
 static const char *station_why(int st)
 {
     Airport ap;
+    /* the radio and IFF switches on the right console */
+    if (G.ac.type == PLANE_A10) {
+        if (!panels_get(SW_UHF)) return "The radio is OFF (UHF, right console)";
+        if (!panels_dc(&G.ac)) return "No power for the radio";
+        if ((st == RS_AWACS || st == RS_MISSION) && !panels_get(SW_IFF)) return "IFF is OFF: they can't tell who you are";
+    }
     switch (st) {
     case RS_TOWER: return tower_airport(&ap) ? NULL : "Too far from an airfield";
     case RS_WING: return weapons_wing_up() ? NULL : "No wingman with you";

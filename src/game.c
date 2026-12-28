@@ -22,6 +22,8 @@
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
+#include "panels.h"
+#include "tgp.h"
 
 Game G;
 
@@ -713,6 +715,36 @@ int game_switch_plane(int type)
 
 /* ------------------------------------------------------------------ cockpit actions (touch and pad) */
 
+/* one of the cockpit's smaller switches (panels.h): flip it, or turn a knob, and do what it does */
+static void panel_action(Aircraft *a, int id, int delta)
+{
+    int steps = panels_steps(id), v = panels_get(id);
+    if (id == SW_FIRE_L || id == SW_FIRE_R || id == SW_FIRE_APU) {
+        int pulled = panels_set(id, !v);
+        const char *what = id == SW_FIRE_L ? "Left engine" : id == SW_FIRE_R ? "Right engine" : "APU";
+        if (pulled) {
+            /* the handle shuts off that engine's fuel and fires the extinguisher bottle */
+            if (id == SW_FIRE_APU) a->apu_sw = 0;
+            else {
+                int e = id == SW_FIRE_R;
+                if (!a->thr_cut[e]) ac_set_cut(a, e, 1);
+                weapons_extinguish(e);
+            }
+            toast(RGB(255, 170, 110), "%s fire handle PULLED: fuel off, bottle fired. Touch it again to push it in", what);
+        } else toast(RGB(200, 230, 255), "%s fire handle in", what);
+        return;
+    }
+    if (steps > 2) v = delta == 0 ? (v + 1) % steps : v + delta;
+    else v = !v;
+    v = panels_set(id, v);
+    /* (the big label over the view already says the new position) */
+    /* what some of them do at once */
+    if (id == SW_EAC && !v && a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off: it needs EAC on (left console)"); }
+    if ((id == SW_GEN_L || id == SW_GEN_R || id == SW_GEN_APU) && !panels_ac(a) && (a->engine_on || a->apu_state == SYS_RUN))
+        toast(RGB(255, 200, 90), "No AC power: the HUD, screens and pod are off. Generators are on the right console");
+    if (id == SW_BATT && !v && !panels_ac(a)) toast(RGB(255, 200, 90), "No power at all: the APU can't start without the battery");
+}
+
 static void pad_action(int act, int delta);
 void game_action(int act, int delta)
 {
@@ -745,6 +777,8 @@ void game_action(int act, int delta)
         game_autostart();
         break;
     case ACT_APU:
+        if (!a->apu_sw && panels_get(SW_FIRE_APU)) { toast(RGB(255, 210, 120), "The APU fire handle is pulled (glareshield): push it in first"); break; }
+        if (!a->apu_sw && !panels_dc(a)) { toast(RGB(255, 210, 120), "No power for the APU: battery is OFF (right console)"); break; }
         a->apu_sw = !a->apu_sw;
         toast(RGB(200, 230, 255), "APU %s", a->apu_sw ? "on: wait for APU READY" : "off");
         break;
@@ -755,10 +789,12 @@ void game_action(int act, int delta)
         break;
     }
     case ACT_START_L: case ACT_START_R:
+        if (panels_get(act == ACT_START_R ? SW_FIRE_R : SW_FIRE_L)) { toast(RGB(255, 210, 120), "That engine's fire handle is pulled (glareshield): push it in first"); break; }
         ac_engine_start(a, act == ACT_START_R);
         break;
     case ACT_CUT_L: case ACT_CUT_R: {
         int e = act == ACT_CUT_R;
+        if (a->thr_cut[e] && panels_get(e ? SW_FIRE_R : SW_FIRE_L)) { toast(RGB(255, 210, 120), "That engine's fire handle is pulled (glareshield): push it in first"); break; }
         ac_set_cut(a, e, !a->thr_cut[e]);
         if (!a->thr_cut[e]) toast(RGB(200, 230, 255), "%s throttle to IDLE", e ? "Right" : "Left");
         break;
@@ -811,6 +847,7 @@ void game_action(int act, int delta)
     case ACT_AP:
         if (a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off"); }
         else if (a->on_ground) toast(RGB(255, 210, 120), "Take off first, then switch on the autopilot");
+        else if (a->type == PLANE_A10 && !panels_get(SW_EAC)) toast(RGB(255, 210, 120), "The autopilot needs EAC on (left console, in front of the throttles)");
         else {
             int mode = a->ap_mode;
             if (a->ap_alt < 150) a->ap_alt = (float)a->y;
@@ -823,6 +860,7 @@ void game_action(int act, int delta)
     case ACT_AP_NAV:
         if (a->ap_mode == AP_NAV) { a->ap_mode = AP_HDG; a->ap_hdg = a->heading; toast(RGB(200, 230, 255), "Autopilot: hold heading"); }
         else if (!G.job.active) toast(RGB(255, 210, 120), "NAV flies to your job's airport. Take a job first.");
+        else if (a->type == PLANE_A10 && !panels_get(SW_EGI)) toast(RGB(255, 210, 120), "NAV needs the navigator: EGI is OFF (right console)");
         else { a->ap_mode = AP_NAV; nav_to_job(); toast(RGB(150, 255, 170), "Autopilot: fly to %s", G.job.to_code); }
         break;
     case ACT_HDG:
@@ -844,12 +882,23 @@ void game_action(int act, int delta)
         else a->ap_spd = fmaxf(s->vr, a->ap_spd + delta * step);
         break;
     }
+    case ACT_LASER:
+        tgp_laser_toggle();
+        toast(RGB(200, 230, 255), "Laser %s", tgp_laser_armed() ? "ARM: it shines while a GBU-12 falls" : "SAFE");
+        break;
+    case ACT_FLARE: weapons_flare_button(); break;
+    case ACT_TOTRIM: toast(RGB(200, 230, 255), "Trim set for take-off"); break;
+    default:
+        if (act >= ACT_PANEL0 && act < ACT_COUNT) panel_action(a, act - ACT_PANEL0, delta);
+        break;
     }
     /* each kind of control has its own click */
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
-    case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_WPN_NEXT: case ACT_MASTER_ARM:
+    case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
+    case ACT_PANEL0 + KN_UHF_VOL: case ACT_PANEL0 + KN_DEFOG:
+        audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
     case ACT_MFD_L: case ACT_MFD_R: break;
     case ACT_HDG: case ACT_ALT: case ACT_SPD: case ACT_LT_CKPT: case ACT_BINGO:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
@@ -901,6 +950,12 @@ void game_autostart(void)
     if (a->fuel <= 0) { toast(RGB(255, 150, 120), "No fuel!"); return; }
     G.autostart = 1;
     G.autostart_t = 0;
+    /* the switches it needs: the battery and generators on, the fire handles in */
+    if (a->type == PLANE_A10) {
+        static const int NEED[] = {SW_BATT, SW_GEN_L, SW_GEN_R, SW_GEN_APU};
+        for (unsigned i = 0; i < sizeof NEED / sizeof NEED[0]; i++) panels_set(NEED[i], 1);
+        panels_set(SW_FIRE_L, 0); panels_set(SW_FIRE_R, 0); panels_set(SW_FIRE_APU, 0);
+    }
     toast(RGB(150, 255, 170), "Starting the engines for you. Watch the switches.");
 }
 
@@ -1170,6 +1225,12 @@ static void sim_run(float dt_real)
     if (n > nmax) n = nmax;
     float h = total / n;
     G.ac.assist = G.set.assist == 0;
+    /* the cockpit's stability and anti-skid switches (they work with power on) */
+    if (G.ac.type == PLANE_A10) {
+        int dc = panels_dc(&G.ac);
+        G.ctl.sas_off = (!panels_get(SW_YAW_SAS) || !dc ? 1 : 0) | (!panels_get(SW_PITCH_SAS) || !dc ? 2 : 0);
+        G.ctl.no_antiskid = !panels_get(SW_ANTISKID) || !dc;
+    }
     for (int i = 0; i < n; i++) {
         ac_step(&G.ac, h, &G.ctl, &G.env);
         if (G.ac.touchdown) break;
@@ -1177,6 +1238,8 @@ static void sim_run(float dt_real)
         if (G.tc_idx > 0) { tc_check(); if (G.tc_idx == 0) break; }
     }
     env_update(&G.env, total * day_rate(), dt_real, G.ac.x, G.ac.z);
+    if (G.ac.type == PLANE_A10)
+        panels_update(&G.ac, total, fmaxf(env_rain(&G.env, G.ac.x, G.ac.z), env_fog(&G.env, G.ac.x, G.ac.z)));
 }
 
 static void flight_events(void)
@@ -2076,11 +2139,13 @@ static void sounds_update(float dt)
         {
             int talk = world && m != M_CRASH && campaign_talking();
             if (talk) {
-                want[SND_RADIO] = 0.25f; pitch[SND_RADIO] = 1.0f;
+                /* the radio's volume knob and power switch (right console) */
+                float rk = G.ac.type == PLANE_A10 ? panels_radio_volume() / 0.9375f : 1.0f;
+                want[SND_RADIO] = 0.25f * rk; pitch[SND_RADIO] = 1.0f;
                 /* the speaker's voice under the words: made-up radio chatter, not real speech */
                 float vp;
                 int v = campaign_voice(CAMP.radio[0].who, &vp);
-                if (G.set.voices) { want[v] = 0.7f; pitch[v] = vp; }
+                if (G.set.voices) { want[v] = fminf(1, 0.7f * rk); pitch[v] = vp; }
             }
             if (prev_talk && !talk && world) audio_play(SND_RADIO_OFF, 0.5f, 1.0f);
             prev_talk = talk;

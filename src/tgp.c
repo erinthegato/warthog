@@ -1,6 +1,7 @@
 /* the targeting pod: see tgp.h */
 #include <math.h>
 #include <string.h>
+#include "panels.h"
 #include "tgp.h"
 #include "game.h"
 #include "weapons.h"
@@ -18,8 +19,15 @@ static struct {
     int laser;            /* laser armed */
     int lasing;
     int masked;
-    float mask_t, find_t;
+    int limit;            /* at a gimbal stop */
+    float mask_t, find_t, limit_toast;
 } T;
+
+/* where the pod hangs: under the right wing (station 10), its ball a little below the pylon */
+static const float POD_AT[3] = {4.779f, 0.249f - 0.35f, 1.014f + 1.2f};
+/* how far it can turn: up to about 8 degrees above the wing, and back to 150 degrees from the nose */
+#define LIM_UP 0.14f
+#define LIM_BACK -0.866f
 
 void tgp_reset(void)
 {
@@ -38,22 +46,29 @@ int tgp_have(void)
     return 0;
 }
 
-/* where a line from the jet along d first meets the ground; 0 if it never does (within 25 km) */
+/* the pod's ball, in the world: the camera's eye */
+static void pod_pos(double *o)
+{
+    ac_to_world(&G.ac, POD_AT[0], POD_AT[1], POD_AT[2], &o[0], &o[1], &o[2]);
+}
+
+/* where a line from the pod along d first meets the ground; 0 if it never does (within 25 km) */
 static int ray_ground(const float *d, double *out)
 {
-    const Aircraft *a = &G.ac;
+    double o[3];
+    pod_pos(o);
     double s = 0, prev = 0;
     for (int k = 0; k < 160 && s < 25000; k++) {
         double step = s < 600 ? 40 : s * 0.06;
         s += step;
-        double x = a->x + d[0] * s, y = a->y + d[1] * s, z = a->z + d[2] * s;
+        double x = o[0] + d[0] * s, y = o[1] + d[1] * s, z = o[2] + d[2] * s;
         if (y < scene_ground(x, z)) {
             double lo = prev, hi = s;
             for (int i = 0; i < 10; i++) {
                 double m = (lo + hi) * 0.5;
-                if (a->y + d[1] * m < scene_ground(a->x + d[0] * m, a->z + d[2] * m)) hi = m; else lo = m;
+                if (o[1] + d[1] * m < scene_ground(o[0] + d[0] * m, o[2] + d[2] * m)) hi = m; else lo = m;
             }
-            out[0] = a->x + d[0] * hi; out[2] = a->z + d[2] * hi;
+            out[0] = o[0] + d[0] * hi; out[2] = o[2] + d[2] * hi;
             out[1] = scene_ground(out[0], out[2]);
             return 1;
         }
@@ -62,20 +77,75 @@ static int ray_ground(const float *d, double *out)
     return 0;
 }
 
-/* look along heading az, angle el below the horizon (el negative = down) */
-static void look_dir(float az, float el)
+/* a world direction in the jet's own frame (x right, y up, z forward) and back */
+static void to_body(const double *w, double *b)
 {
-    if (el > -0.015f) el = -0.015f;
-    if (el < -1.55f) el = -1.55f;
-    float d[3] = {sinf(az) * cosf(el), sinf(el), cosf(az) * cosf(el)};
+    const float *r = G.ac.rot;
+    b[0] = w[0] * r[0] + w[1] * r[1] + w[2] * r[2];
+    b[1] = w[0] * r[3] + w[1] * r[4] + w[2] * r[5];
+    b[2] = w[0] * r[6] + w[1] * r[7] + w[2] * r[8];
+}
+
+static void to_world(const double *b, double *w)
+{
+    const float *r = G.ac.rot;
+    for (int i = 0; i < 3; i++) w[i] = r[i] * b[0] + r[3 + i] * b[1] + r[6 + i] * b[2];
+}
+
+/* keep a direction (length 1, world) inside the pod's gimbal; 1 if it had to be pulled in */
+static int clamp_gimbal(double *w)
+{
+    double b[3];
+    to_body(w, b);
+    int hit = 0;
+    if (b[1] > LIM_UP) {
+        double h = sqrt(b[0] * b[0] + b[2] * b[2]), k = sqrt(1 - LIM_UP * LIM_UP);
+        if (h < 1e-6) { b[0] = 0; b[2] = k; } else { b[0] *= k / h; b[2] *= k / h; }
+        b[1] = LIM_UP;
+        hit = 1;
+    }
+    if (b[2] < LIM_BACK) {
+        double rest = 1 - LIM_BACK * LIM_BACK;      /* what is left for right and up */
+        double s = sqrt(b[0] * b[0] + b[1] * b[1]);
+        if (s < 1e-6) { b[0] = sqrt(rest); b[1] = 0; } else { b[0] *= sqrt(rest) / s; b[1] *= sqrt(rest) / s; }
+        b[2] = LIM_BACK;
+        hit = 1;
+    }
+    if (hit) to_world(b, w);
+    return hit;
+}
+
+/* point the pod along a world direction: it looks where that line meets the ground */
+static void look_vec(double *w)
+{
+    double l = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (l < 1e-9) return;
+    w[0] /= l; w[1] /= l; w[2] /= l;
+    clamp_gimbal(w);
+    /* never at or above the horizon: it has to find the ground */
+    if (w[1] > -0.015) {
+        double h = sqrt(w[0] * w[0] + w[2] * w[2]), k = sqrt(1 - 0.015 * 0.015);
+        if (h < 1e-6) return;
+        w[0] *= k / h; w[2] *= k / h; w[1] = -0.015;
+    }
+    float d[3] = {(float)w[0], (float)w[1], (float)w[2]};
     double p[3];
     if (ray_ground(d, p)) { T.p[0] = p[0]; T.p[1] = p[1]; T.p[2] = p[2]; }
     else {
         /* past 25 km: park the point far out along that line */
-        const Aircraft *a = &G.ac;
-        T.p[0] = a->x + d[0] * 25000; T.p[2] = a->z + d[2] * 25000;
+        double o[3];
+        pod_pos(o);
+        T.p[0] = o[0] + d[0] * 25000; T.p[2] = o[2] + d[2] * 25000;
         T.p[1] = scene_ground(T.p[0], T.p[2]);
     }
+}
+
+/* look along heading az, angle el below the horizon (el negative = down) */
+static void look_dir(float az, float el)
+{
+    if (el < -1.55f) el = -1.55f;
+    double w[3] = {sinf(az) * cosf(el), sinf(el), cosf(az) * cosf(el)};
+    look_vec(w);
 }
 
 void tgp_bore(void)
@@ -91,8 +161,9 @@ void tgp_bore(void)
 
 static void los(float *az, float *el, float *dist)
 {
-    const Aircraft *a = &G.ac;
-    double dx = T.p[0] - a->x, dy = T.p[1] - a->y, dz = T.p[2] - a->z;
+    double o[3];
+    pod_pos(o);
+    double dx = T.p[0] - o[0], dy = T.p[1] - o[1], dz = T.p[2] - o[2];
     double h = sqrt(dx * dx + dz * dz);
     *az = (float)atan2(dx, dz);
     *el = (float)atan2(dy, h);
@@ -108,7 +179,13 @@ void tgp_slew(float dx, float dy)
     az += dx * f / fmaxf(0.2f, cosf(el));
     el -= dy * f;
     T.track = -1;
-    look_dir(az, el);
+    if (el < -1.55f) el = -1.55f;
+    double w[3] = {sinf(az) * cosf(el), sinf(el), cosf(az) * cosf(el)};
+    double b[3];
+    to_body(w, b);
+    /* at a stop it goes no further that way, and says so */
+    if (b[1] > LIM_UP || b[2] < LIM_BACK) T.limit = 1;
+    look_vec(w);
 }
 
 /* the vehicle nearest a spot in the picture (u, v), within r of it; -1 if none */
@@ -185,8 +262,9 @@ int tgp_spot(double *p)
 
 int tgp_project(double x, double y, double z, float *u, float *v, float *dist)
 {
-    const Aircraft *a = &G.ac;
-    double fx = T.p[0] - a->x, fy = T.p[1] - a->y, fz = T.p[2] - a->z;
+    double o[3];
+    pod_pos(o);
+    double fx = T.p[0] - o[0], fy = T.p[1] - o[1], fz = T.p[2] - o[2];
     double fl = sqrt(fx * fx + fy * fy + fz * fz);
     if (fl < 1) return 0;
     fx /= fl; fy /= fl; fz /= fl;
@@ -195,7 +273,7 @@ int tgp_project(double x, double y, double z, float *u, float *v, float *dist)
     if (rl < 1e-6) { rx = 1; rz = 0; rl = 1; }
     rx /= rl; rz /= rl;
     double ux = rz * fy, uy = rx * fz - rz * fx, uz = -rx * fy;   /* up = forward x right */
-    double qx = x - a->x, qy = y - a->y, qz = z - a->z;
+    double qx = x - o[0], qy = y - o[1], qz = z - o[2];
     double cz = qx * fx + qy * fy + qz * fz;
     if (cz < 1) return 0;
     double cx = qx * rx + qz * rz;
@@ -210,13 +288,16 @@ int tgp_project(double x, double y, double z, float *u, float *v, float *dist)
 int tgp_live_weapon(void)
 {
     int w = weapons_selected();
-    return T.init && tgp_have() && !G.ac.crashed && (w == WPN_MAVERICK || w == WPN_GBU12);
+    return T.init && tgp_have() && !G.ac.crashed && panels_tgp_on(&G.ac) && (w == WPN_MAVERICK || w == WPN_GBU12);
 }
 
 void tgp_camera(R3DCam *c, float frac)
 {
     const Aircraft *a = &G.ac;
-    double fx = T.p[0] - a->x, fy = T.p[1] - a->y, fz = T.p[2] - a->z;
+    /* the eye is the pod's own ball under the right wing: the picture moves with the jet */
+    double o[3];
+    pod_pos(o);
+    double fx = T.p[0] - o[0], fy = T.p[1] - o[1], fz = T.p[2] - o[2];
     double d = sqrt(fx * fx + fy * fy + fz * fz);
     if (d < 1) { fx = a->rot[6]; fy = a->rot[7]; fz = a->rot[8]; d = 1; }
     else { fx /= d; fy /= d; fz /= d; }
@@ -227,28 +308,59 @@ void tgp_camera(R3DCam *c, float frac)
     c->right[0] = (float)rx; c->right[1] = 0; c->right[2] = (float)rz;
     c->up[0] = (float)(rz * fy); c->up[1] = (float)(rx * fz - rz * fx); c->up[2] = (float)(-rx * fy);
     c->fwd[0] = (float)fx; c->fwd[1] = (float)fy; c->fwd[2] = (float)fz;
-    /* a long way off, the eye moves up the line of sight (with a wider lens), so the ground and the
-     * vehicles there are drawn in full detail. With the narrow lenses the picture looks the same. */
-    double cd = d < 1500 ? d : 1500;
-    c->x = T.p[0] - fx * cd; c->y = T.p[1] - fy * cd; c->z = T.p[2] - fz * cd;
-    float half = (float)(d * tanf(FOV[T.fov] * 0.5f) / cd);   /* tan of half the picture's width */
+    c->x = o[0]; c->y = o[1]; c->z = o[2];
+    float half = tanf(FOV[T.fov] * 0.5f);                       /* tan of half the picture's width */
     float tx = half / (frac > 0.05f ? frac : 0.05f);            /* ... of the whole screen's width */
     c->fov_y = 2 * atanf(tx * R3D_H / (float)R3D_W);
-    c->znear = cd > 300 ? (float)(cd * 0.004) : 0.5f;
+    /* nothing is closer than the ground below: a far near plane keeps the far ground sharp */
+    double agl = o[1] - scene_ground(o[0], o[2]);
+    double zn = agl * 0.4;
+    if (zn > d * 0.3) zn = d * 0.3;
+    c->znear = zn > 0.5 ? (float)zn : 0.5f;
 }
+
+void tgp_focus(double *x, double *z, float *fog_add)
+{
+    double o[3];
+    pod_pos(o);
+    double dx = T.p[0] - o[0], dy = T.p[1] - o[1], dz = T.p[2] - o[2];
+    float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
+    *x = T.p[0]; *z = T.p[2];
+    /* a heat camera sees through haze better than the eye: the spot looks as clear as from 1.5 km */
+    *fog_add = d > 1500 ? d - 1500 : 0;
+}
+
+int tgp_gimbal(float *az, float *el)
+{
+    double o[3];
+    pod_pos(o);
+    double w[3] = {T.p[0] - o[0], T.p[1] - o[1], T.p[2] - o[2]};
+    double l = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (l < 1e-6) { *az = 0; *el = 0; return T.limit; }
+    w[0] /= l; w[1] /= l; w[2] /= l;
+    double b[3];
+    to_body(w, b);
+    *az = (float)atan2(b[0], b[2]);
+    *el = (float)asin(b[1] > 1 ? 1 : b[1] < -1 ? -1 : b[1]);
+    return T.limit;
+}
+
+int tgp_at_limit(void) { return T.limit; }
 
 /* can the pod see the point? not above the wing, and no hill in the way */
 static int can_see(const double *p)
 {
     const Aircraft *a = &G.ac;
-    double dx = p[0] - a->x, dy = p[1] - a->y, dz = p[2] - a->z;
+    double o[3];
+    pod_pos(o);
+    double dx = p[0] - o[0], dy = p[1] - o[1], dz = p[2] - o[2];
     double d = sqrt(dx * dx + dy * dy + dz * dz);
     if (d < 1) return 1;
     double up = (dx * a->rot[3] + dy * a->rot[4] + dz * a->rot[5]) / d;
     if (up > 0.17) return 0;
     for (int k = 1; k < 8; k++) {
         double f = k / 8.0;
-        double x = a->x + dx * f, y = a->y + dy * f, z = a->z + dz * f;
+        double x = o[0] + dx * f, y = o[1] + dy * f, z = o[2] + dz * f;
         if (y < scene_ground(x, z) + 1) return 0;
     }
     return 1;
@@ -279,9 +391,38 @@ void tgp_update(float dt)
         if (T.track >= n || !t[T.track].alive || t[T.track].hidden) T.track = -1;   /* stays on the wreck's spot */
         else { T.p[0] = t[T.track].x; T.p[1] = t[T.track].y + 1; T.p[2] = t[T.track].z; }
     }
+    /* the gimbal: when the jet turns the spot out of the pod's reach, the pod stops at its limit,
+     * lets go of the vehicle and gets dragged along the ground until it is slewed back */
+    {
+        double o[3];
+        pod_pos(o);
+        double w[3] = {T.p[0] - o[0], T.p[1] - o[1], T.p[2] - o[2]};
+        double l = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+        int was = T.limit;
+        T.limit = 0;
+        if (l > 1) {
+            w[0] /= l; w[1] /= l; w[2] /= l;
+            double c[3] = {w[0], w[1], w[2]};
+            if (clamp_gimbal(c)) {
+                T.limit = 1;
+                if (T.track >= 0) T.track = -1;
+                look_vec(c);
+            } else {
+                /* still resting against a stop after a slew: say so until it moves off it */
+                double b[3];
+                to_body(w, b);
+                if (was && (b[1] > LIM_UP - 0.01 || b[2] < LIM_BACK + 0.01)) T.limit = 1;
+            }
+        }
+        T.limit_toast -= dt;
+        if (T.limit && !was && T.limit_toast <= 0 && !a->on_ground) {
+            T.limit_toast = 6;
+            toast(RGB(255, 200, 90), "Pod: at its gimbal limit");
+        }
+    }
     T.mask_t -= dt;
     if (T.mask_t <= 0) { T.mask_t = 0.1f; T.masked = !can_see(T.p); }
-    T.lasing = T.laser && !T.masked && !a->on_ground && weapons_gbu_falling();
+    T.lasing = T.laser && !T.masked && !a->on_ground && weapons_gbu_falling() && panels_tgp_on(a);
     /* looking closely at hidden vehicles finds them (they get the HUD box) */
     T.find_t -= dt;
     if (T.find_t <= 0 && !T.masked) {

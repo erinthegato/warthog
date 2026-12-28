@@ -14,6 +14,8 @@ typedef struct {
     float roll;      /* -1..1, + rolls right */
     float yaw;       /* -1..1, + yaws right (rudder), also steers on the ground */
     int brakes;      /* wheel brakes held */
+    int sas_off;     /* the cockpit's stability switches: 1 yaw SAS off, 2 pitch SAS off (0: both on) */
+    int no_antiskid; /* the anti-skid switch is off: the wheels lock and skid when braked hard and fast */
 } Controls;
 
 /* outside lights, switched in the cockpit */

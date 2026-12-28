@@ -30,6 +30,12 @@ typedef struct {
 void scene_light(const Env *env, double x, double z, double alt);
 /* shade a colour for a surface facing direction n (length 1) */
 void scene_shade(const float *n, int r, int g, int b, uint8_t *out);
+/* the targeting pod's picture: lay the fine ground out around x, z (where it looks) instead of
+   around the eye, and push the fog out by fog_add metres. Clear it after drawing that picture. */
+void scene_set_focus(double x, double z, float fog_add);
+void scene_clear_focus(void);
+/* where things are drawn in full detail: the pod's spot, or else the eye */
+void scene_detail_point(double *x, double *z);
 /* draw sky, terrain, sea, airports, trees and clouds */
 void scene_draw(const Env *env, const SceneOptions *opt, float time_real);
 /* the ground height the renderer actually shows here (sea counts as 0) */

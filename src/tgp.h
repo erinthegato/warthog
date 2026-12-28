@@ -1,4 +1,5 @@
-/* the targeting pod (Litening style) under the right wing: a zoomable heat camera on a side screen.
+/* the targeting pod (Litening style) under the right wing: a zoomable heat camera on a side screen,
+ * its eye on the pod itself, turning on a gimbal with stops (not above the wing, not far behind).
  * It looks at a point on the ground (it stays on that spot as the jet flies), can lock onto a
  * vehicle and follow it, finds hidden targets it looks at closely, and shines the laser that
  * guides GBU-12s (by itself while a bomb falls). */
@@ -31,6 +32,12 @@ int tgp_spot(double *p);            /* the laser spot (for a GBU-12), or 0 when 
 int tgp_live_weapon(void);
 /* the camera for the live picture. frac: how much of the screen's width the picture fills */
 void tgp_camera(R3DCam *c, float frac);
+/* where the fine ground is laid out for the pod's picture (the spot it looks at), and how far to
+   push the fog out (see scene_set_focus) */
+void tgp_focus(double *x, double *z, float *fog_add);
+/* where the pod points on the jet: az right of the nose, el above the wing (radians); 1 at a stop */
+int tgp_gimbal(float *az, float *el);
+int tgp_at_limit(void);
 /* where a point shows in the picture: u, v in -1..1 across (the same scale down); 0 if behind */
 int tgp_project(double x, double y, double z, float *u, float *v, float *dist);
 

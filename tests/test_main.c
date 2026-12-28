@@ -161,9 +161,9 @@ static float line_bank(const Airport *ap)
 /* tap the cockpit control whose label starts with these letters; 0 if it can't be seen */
 static int tap_tag(const char *prefix)
 {
-    CockpitTag t[40];
+    CockpitTag t[96];
     soft_draw = 1; frame(); soft_draw = 0;
-    int n = cockpit_tags(&G.ac, t, 40);
+    int n = cockpit_tags(&G.ac, t, 96);
     for (int i = 0; i < n; i++)
         if (strncmp(t[i].text, prefix, strlen(prefix)) == 0) {
             float x = t[i].x, y = t[i].y;
@@ -194,6 +194,67 @@ static void tap_osb(int i)
     float p = 12 + (i % 5) * 9 + 2, x, y;
     switch (i / 5) { case 0: x = p; y = 2.5f; break; case 1: x = 61.5f; y = p; break; case 2: x = p; y = 61.5f; break; default: x = 2.5f; y = p; }
     soft_draw = 1; tap(264 + x * 6.75f, 56 + y * 6.75f); soft_draw = 0;
+}
+
+/* turn the head until a control is near the middle of the view, then tap it */
+static int look_tap(int act)
+{
+    float best = 1e9f, by = 0, bp = 0;
+    for (float yaw = -1.6f; yaw <= 1.61f; yaw += 0.2f)
+        for (float pit = -0.9f; pit <= 0.31f; pit += 0.15f) {
+            float x, y;
+            look(yaw, pit);
+            soft_draw = 1; frame(); soft_draw = 0;
+            if (!cockpit_find_action(act, &x, &y)) continue;
+            float d = fabsf(x - SCREEN_W / 2) + fabsf(y - SCREEN_H / 2);
+            if (d < best) { best = d; by = yaw; bp = pit; }
+        }
+    if (best > 1e8f) { printf("  control %d never on screen\n", act); return 0; }
+    look(by, bp);
+    return tap_action(act);
+}
+
+/* the switch panels: armament, flight controls, countermeasures, electrics, oxygen, radio, fire handles */
+static void test_switch_panels(void)
+{
+    Aircraft *a = &G.ac;
+    CHECK(panels_get(SW_GUN) && panels_get(SW_BATT) && panels_get(SW_UHF), "switches start in their usual places");
+    CHECK(look_tap(ACT_PANEL0 + SW_GUN), "GUN switch on the armament panel");
+    CHECK(!panels_get(SW_GUN), "GUN should go to SAFE");
+    snap("06h_armament_panel");
+    CHECK(tap_action(ACT_PANEL0 + SW_GUN), "GUN switch again");
+    CHECK(panels_get(SW_GUN), "GUN back to ARM");
+
+    CHECK(look_tap(ACT_PANEL0 + SW_YAW_SAS), "yaw SAS switch by the throttles");
+    CHECK(!panels_get(SW_YAW_SAS), "yaw SAS off");
+    snap("06i_flight_control_panel");
+    CHECK(tap_action(ACT_PANEL0 + SW_YAW_SAS), "yaw SAS again");
+    CHECK(panels_get(SW_YAW_SAS), "yaw SAS on again");
+
+    CHECK(look_tap(ACT_PANEL0 + SW_UHF), "UHF radio switch on the right console");
+    CHECK(!panels_get(SW_UHF), "radio off");
+    snap("06j_right_console_panels");
+    CHECK(tap_action(ACT_PANEL0 + SW_UHF), "radio switch again");
+    CHECK(panels_get(SW_UHF), "radio on again");
+    int vol = panels_get(KN_UHF_VOL);
+    CHECK(tap_action(ACT_PANEL0 + KN_UHF_VOL), "volume knob");
+    CHECK(panels_get(KN_UHF_VOL) != vol, "volume knob should turn (%d)", panels_get(KN_UHF_VOL));
+    panels_set(KN_UHF_VOL, vol);
+
+    /* a generator off is fine while the other one runs */
+    CHECK(look_tap(ACT_PANEL0 + SW_GEN_L), "left generator switch");
+    CHECK(!panels_get(SW_GEN_L) && panels_ac(a), "left generator off, AC still on from the right one");
+    CHECK(tap_action(ACT_PANEL0 + SW_GEN_L), "left generator again");
+
+    /* the APU fire handle: pulled, the APU won't start */
+    CHECK(look_tap(ACT_PANEL0 + SW_FIRE_APU), "APU fire handle on the glareshield");
+    CHECK(panels_get(SW_FIRE_APU), "APU fire handle pulled");
+    snap("06k_fire_handles");
+    game_action(ACT_APU, 0);
+    CHECK(!a->apu_sw, "the APU should not start with its fire handle pulled");
+    CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "APU fire handle back in");
+    CHECK(!panels_get(SW_FIRE_APU), "APU fire handle in");
+    look(0, 0);
 }
 
 /* the v0.25 cockpit systems, parked with both engines running: side screens, lights, fuel */
@@ -4057,6 +4118,7 @@ int main(int argc, char **argv)
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
     snap("06_cockpit_running");
     test_cockpit_systems();
+    test_switch_panels();
     /* looking back over each shoulder: no holes behind the seat */
     look(-2.6f, 0.1f);
     snap("06b_look_back_left");
@@ -4204,7 +4266,7 @@ int main(int argc, char **argv)
             a->vel[0] /= sp; a->vel[2] /= sp;
             run(1);
         }
-        /* dragging a finger across the windscreen looks around, and the view springs back after */
+        /* dragging a finger across the windscreen no longer moves the view (only the right stick does) */
         {
             G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
             G.look_yaw = 0; G.look_pitch = 0;
@@ -4213,12 +4275,13 @@ int main(int argc, char **argv)
             CHECK(!cockpit_touch_held(), "the windscreen has no switch to hold");
             for (int i = 0; i < 20; i++) { in.tx -= 8; in.ty += 2; frame(); }
             float yaw = G.look_yaw, pit = G.look_pitch;
-            snap("14b_touch_look_around");
             in.touching = 0;
             frame();
-            CHECK(yaw > 0.5f && pit > 0.1f, "dragging left and down should turn the view right and up (yaw %.2f, pitch %.2f)", yaw, pit);
-            run(2);
-            CHECK(fabsf(G.look_yaw) < 0.2f, "the view should spring back after the drag (%.2f)", G.look_yaw);
+            CHECK(fabsf(yaw) < 0.01f && fabsf(pit) < 0.01f, "dragging a finger should not turn the view (yaw %.2f, pitch %.2f)", yaw, pit);
+            in.rx = 1;
+            run(0.4f);
+            in.rx = 0;
+            CHECK(G.look_yaw > 0.3f, "the right stick should still look around (%.2f)", G.look_yaw);
             G.look_yaw = 0; G.look_pitch = 0;
         }
         /* bingo fuel reached in the air: the BINGO light and the master caution come on */
