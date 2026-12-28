@@ -55,6 +55,13 @@ typedef struct {
 
 static Cockpit g_ck[NUM_PLANES];
 static R3DTex *g_tex[I_COUNT];
+/* the textures come in two sets: the usual ones, and (made the first time the view zooms in, the Vita
+ * only: the PC's are sharp already) ones with twice the pixels each way, so the dials and letters
+ * stay sharp up close. g_tex points at the set in use */
+static R3DTex *g_tex1[I_COUNT], *g_tex2[I_COUNT];
+static int g_tex_size[I_COUNT][2];
+static int g_sharp;          /* the sharp set is in use */
+static int g_repaint = 1;    /* every panel is painted again on the next frame (after a swap) */
 static Mesh m_bat, m_plate, m_btn, m_btn_lit, m_knob, m_plunger, m_lever_thr, m_lever_flap, m_lever_park, m_gear, m_pull, m_stick, m_flapsw, m_fire, m_fire_lit;
 static int g_parts_built;
 
@@ -1385,16 +1392,44 @@ static void build_parts(void)
     Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick, &m_fire};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
     /* each texture's size as powers of two (64 x 64 unless named) */
-    int sizes[I_COUNT][2];
+    int (*sizes)[2] = g_tex_size;
     for (int i = 0; i < I_COUNT; i++) { sizes[i][0] = 6; sizes[i][1] = 6; }
     static const int BIG[][3] = {{I_GEARP, 7, 6}, {I_RPLATE, 7, 6}, {I_START, 7, 8}, {I_LCON, 6, 7}, {I_EGAUGE, 7, 6},
                                  {I_LIGHTS, 6, 7}, {I_FUELP, 6, 7}, {I_CAUTION, 7, 6}, {I_MCAUTION, 5, 5}, {I_UFC, 6, 5},
                                  {I_STBY, 5, 5}, {I_CANOPY, 6, 5}, {I_AHCP, 7, 6}, {I_FCTL, 7, 6}, {I_CMSP, 7, 6},
                                  {I_RADIO, 6, 7}, {I_CDU, 8, 7}};
     for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
-    for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
+    for (int i = 0; i < I_COUNT; i++) g_tex[i] = g_tex1[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
     g_parts_built = 1;
+}
+
+int cockpit_sharp(void) { return g_sharp; }
+
+/* swap to the sharp textures (zoomed in) or back. They are painted again at once, so nothing shows
+ * a blank panel. On the PC (whose textures already have 4 times the pixels) it does nothing. */
+void cockpit_set_sharp(int on)
+{
+    if (r3d_canvas_scale > 1) on = 0;
+    on = on ? 1 : 0;
+    if (on == g_sharp || !g_parts_built) return;
+    if (on && !g_tex2[0]) {
+        int keep = r3d_canvas_scale, ok = 1;
+        r3d_canvas_scale = 2;
+        for (int i = 0; i < I_COUNT; i++) {
+            g_tex2[i] = tex_new_canvas(g_tex_size[i][0], g_tex_size[i][1]);
+            if (!g_tex2[i]) ok = 0;
+        }
+        r3d_canvas_scale = keep;
+        if (!ok) {   /* no memory for them: stay as we are */
+            for (int i = 0; i < I_COUNT; i++) { tex_free(g_tex2[i]); g_tex2[i] = NULL; }
+            return;
+        }
+    }
+    g_sharp = on;
+    for (int i = 0; i < I_COUNT; i++) g_tex[i] = on ? g_tex2[i] : g_tex1[i];
+    draw_static();
+    g_repaint = 1;
 }
 
 static Xform frame_tilt(float ox, float oy, float oz, float t)
@@ -1845,12 +1880,38 @@ typedef struct {
     const Aircraft *a;
     const CockpitInfo *in;
     float kt, kt_max, alt;
+    unsigned skip;           /* gauges not painted this frame (off the screen while zoomed in) */
 } GaugeJob;
+static const int GAUGE_INST[G_COUNT] = {I_ATT, I_HDG, I_EGAUGE, I_ASI, I_ALT, I_VSI, I_FUEL, I_START, I_GEARP,
+                                        I_LCON, I_RPLATE, I_CANOPY};
+
+/* is some of instrument i on the screen? (asked while zoomed in, so the sharp textures of the ones
+ * out of sight are not painted: a 2x texture has 4 times the pixels) */
+static int inst_on_screen(const Cockpit *ck, int i, const Xform *pl)
+{
+    const Mesh *m = &ck->inst[i];
+    if (!m->nv) return 0;
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (int k = 0; k < m->nv; k++) {
+        const float *p = m->v[k].p;
+        double wx = pl->x + pl->rot[0] * p[0] + pl->rot[3] * p[1] + pl->rot[6] * p[2];
+        double wy = pl->y + pl->rot[1] * p[0] + pl->rot[4] * p[1] + pl->rot[7] * p[2];
+        double wz = pl->z + pl->rot[2] * p[0] + pl->rot[5] * p[1] + pl->rot[8] * p[2];
+        float sx, sy, d;
+        if (!r3d_project(wx, wy, wz, &sx, &sy, &d)) {
+            if (d > -0.3f) return 1;   /* right beside the eye: say yes */
+            continue;
+        }
+        x0 = fminf(x0, sx); x1 = fmaxf(x1, sx); y0 = fminf(y0, sy); y1 = fmaxf(y1, sy);
+    }
+    return x1 >= -4 && x0 <= R3D_W + 4 && y1 >= -4 && y0 <= R3D_H + 4;
+}
 
 static void paint_gauge(int i, void *user)
 {
     const GaugeJob *j = user;
     const Aircraft *a = j->a;
+    if (j->skip >> i & 1) return;
     switch (i) {
     case G_ATT:
         draw_att(g_tex[I_ATT], a->pitch, a->bank);
@@ -1886,7 +1947,10 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     /* the round gauges and plain panels only read the plane and paint their own picture, so the
        other cores paint them while this one does the two screens (which read the weapons and the pod) */
     GaugeJob gj = {a, in, panels_ias(a) * (metric ? 3.6f : 1.944f), metric ? 800.0f : 450.0f,
-                   (float)a->y * (metric ? 1.0f : 3.281f)};
+                   (float)a->y * (metric ? 1.0f : 3.281f), 0};
+    if (g_sharp && !g_repaint)
+        for (int i = 0; i < G_COUNT; i++)
+            if (!inst_on_screen(ck, GAUGE_INST[i], plane)) gj.skip |= 1u << i;
     /* (with software drawing the other cores are busy with the picture, so they are painted here) */
     int par = r3d_uses_gpu();
     if (par) plat_parallel_start(G_COUNT, paint_gauge, &gj);
@@ -1899,6 +1963,9 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         static int lt_key = -1, cau_key = -1;
         static float fuel_t;
         static int fuel_key = -1;
+        static unsigned sw_key = ~0u;
+        static unsigned cdu_key = ~0u;
+        if (g_repaint) { lt_key = cau_key = fuel_key = -1; sw_key = cdu_key = ~0u; fuel_t = 0; }
         int k = a->lights * 8 + a->cockpit_lt;
         if (k != lt_key) { lt_key = k; draw_lights(g_tex[I_LIGHTS], a); }
         unsigned cau = cockpit_cautions(a);
@@ -1912,7 +1979,6 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         g_info_time = mc_time;
         draw_mcaution(g_tex[I_MCAUTION], in->master_caution, mc_time);
         /* the small switch panels: redrawn when a switch moves or the power changes */
-        static unsigned sw_key = ~0u;
         static int fl_key = -1;
         unsigned sk = (unsigned)panels_ac(a) | (unsigned)panels_dc(a) << 1 | (unsigned)weapons_armed() << 2 |
                       (unsigned)tgp_laser_armed() << 3;
@@ -1929,7 +1995,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         }
         /* the CDU: four times a second, when its words change */
         static float cdu_t;
-        static unsigned cdu_key = ~0u;
+        if (g_repaint) cdu_t = 0;
         cdu_set_mission(in->has_dest, in->dest_x, in->dest_z, in->dest_code);
         cdu_t -= dt;
         if (cdu_t <= 0) {
@@ -1944,6 +2010,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             }
             if (k != cdu_key) { cdu_key = k; draw_cdu(g_tex[I_CDU], r, cdu_on(a)); }
         }
+        g_repaint = 0;
     }
 
     /* the cockpit lights knob: floodlights over the panels at night, and how bright the

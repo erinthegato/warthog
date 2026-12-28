@@ -312,6 +312,7 @@ static void reset_view(void)
 {
     G.cam_t = 0;
     G.look_yaw = G.look_pitch = 0;
+    G.cock_zoom = G.cock_zoom_shown = 1;
     G.orbit_yaw = 0.6f;
     G.orbit_pitch = 0.25f;
     G.orbit_dist = 0;
@@ -1027,6 +1028,7 @@ void game_cam_next(int dir)
     G.cam_t = 0;
     G.spot_ok = 0;
     G.look_yaw = G.look_pitch = 0;
+    G.cock_zoom = 1;
     G.cam_msg_t = 2.0f;
 }
 
@@ -1146,7 +1148,7 @@ static void ext_flight(const Input *in, float dt, unsigned used)
     if (p & EXT_WING) hud_button(HB_WING);
     if (p & EXT_WALK) hud_button(HB_WALK);
     if ((p & EXT_EJECT) && a->type == PLANE_A10 && !a->on_ground && !eject_active()) eject_pull();
-    if (p & EXT_LOOK_CENTER) { G.look_yaw = 0; G.look_pitch = 0; }
+    if (p & EXT_LOOK_CENTER) { G.look_yaw = 0; G.look_pitch = 0; G.cock_zoom = 1; }
 }
 
 static void fly_input(const Input *in, float dt)

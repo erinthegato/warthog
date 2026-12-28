@@ -88,6 +88,9 @@ const CockpitGlass *cockpit_glass(int type, float *hinge);
 /* where the pilot's eye is in the plane */
 void cockpit_eye(int type, float *eye);
 /* draw the cockpit of plane a (call after the world, with depth cleared) */
+/* zoomed in: swap to textures with twice the pixels each way (the Vita; the PC's are sharp already) */
+void cockpit_set_sharp(int on);
+int cockpit_sharp(void);
 void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *info, float dt);
 /* a finger on the screen (960 x 544 pixels). Returns the action to do now (ACT_NONE for nothing)
  * and how: *delta is +1 or -1 for knobs and levers, 0 for switches and buttons (toggle). */

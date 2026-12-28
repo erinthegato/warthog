@@ -93,10 +93,12 @@ R3DTex *tex_new(int wbits, int hbits)
 }
 
 int r3d_canvas_scale = 1;
+static const uint16_t *epx_glyph(unsigned char ch);
 
 R3DTex *tex_new_canvas(int wbits, int hbits)
 {
     int sb = r3d_canvas_scale >= 4 ? 2 : r3d_canvas_scale >= 2 ? 1 : 0;
+    if (sb) for (int ch = 0; ch < 256; ch++) epx_glyph((unsigned char)ch);
     R3DTex *t = tex_new(wbits + sb, hbits + sb);
     if (t) t->cs = 1 << sb;
     return t;
@@ -1083,6 +1085,35 @@ int cv_text_w(int scale, const char *s) { return (int)strlen(s) * 6 * scale - sc
 int font_canvas_text(R3DTex *t, float x, float y, float h, float boxw, int centre, px16 c, const char *s);
 #endif
 
+/* a letter at twice the size with its steps smoothed (the "EPX" way: where two neighbours that touch
+ * corner to corner are both on, the corner between them is filled). Each row is 10 bits. Made once. */
+static const uint16_t *epx_glyph(unsigned char ch)
+{
+    static uint16_t cache[256][14];
+    static unsigned char made[256];
+    uint16_t *o = cache[ch];
+    if (made[ch]) return o;   /* (tex_new_canvas makes them all first, before the cores paint at once) */
+    const unsigned char *g = font5x7_glyph(ch);
+#define GP(cx, cy) ((cx) >= 0 && (cx) < 5 && (cy) >= 0 && (cy) < 7 && (g[cx] >> (cy) & 1))
+    memset(o, 0, sizeof cache[0]);
+    for (int y = 0; y < 7; y++)
+        for (int x = 0; x < 5; x++) {
+            int p = GP(x, y), a = GP(x, y - 1), b = GP(x + 1, y), c = GP(x - 1, y), d = GP(x, y + 1);
+            int e1 = p, e2 = p, e3 = p, e4 = p;
+            if (c == a && c != d && a != b) e1 = a;
+            if (a == b && a != c && b != d) e2 = b;
+            if (d == c && d != b && c != a) e3 = c;
+            if (b == d && b != a && d != c) e4 = d;
+            if (e1) o[y * 2] |= (uint16_t)(1u << (x * 2));
+            if (e2) o[y * 2] |= (uint16_t)(1u << (x * 2 + 1));
+            if (e3) o[y * 2 + 1] |= (uint16_t)(1u << (x * 2));
+            if (e4) o[y * 2 + 1] |= (uint16_t)(1u << (x * 2 + 1));
+        }
+#undef GP
+    made[ch] = 1;
+    return o;
+}
+
 void cv_text(R3DTex *t, int x, int y, int scale, px16 c, const char *s)
 {
 #ifdef WARTHOG_PC
@@ -1092,6 +1123,18 @@ void cv_text(R3DTex *t, int x, int y, int scale, px16 c, const char *s)
     }
 #endif
     int k = cv_scale(t);
+    if (k > 1 && !(k & 1)) {   /* the letters with their corners rounded (see epx_glyph), in the real pixels */
+        int cs = t->cs, cell = scale * k / 2;
+        t->cs = 1;
+        for (; *s; s++, x += 6 * scale) {
+            const uint16_t *g = epx_glyph((unsigned char)*s);
+            for (int row = 0; row < 14; row++)
+                for (int col = 0; col < 10; col++)
+                    if (g[row] >> col & 1) cv_rect(t, x * k + col * cell, y * k + row * cell, cell, cell, c);
+        }
+        t->cs = cs;
+        return;
+    }
     if (k > 1) {   /* the square letters, drawn straight into the real pixels */
         int cs = t->cs;
         t->cs = 1;

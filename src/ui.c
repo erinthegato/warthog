@@ -1659,7 +1659,7 @@ static const HelpPage HELP[] = {
         "N: night vision    R: radio    F1: camera    F2: map    F3: time faster",
         "K: wingman    Y: walk    Home / numpad 5: look ahead    Ctrl+E twice: eject",
         "Esc: pause    F11 or Alt+Enter: full screen / window    F12: screenshot",
-        "Mouse: click the switches and buttons, hold the right button to look around",
+        "Mouse: click the switches, hold the right button to look, wheel to zoom",
         "Menus: arrows and Enter, Backspace goes back. Walking: WASD, Shift runs",
         "Take-off: parking brake off, full power, flaps MVR, pull gently at 120 knots",
         "Landing: gear down, flaps DN, about 130 knots, then hold Space to brake"}},
@@ -1731,7 +1731,7 @@ static const HelpPage HELP[] = {
 static const HelpPage HELP[] = {
     {"Flying", {
         "Left stick: fly (pull back to climb)",
-        "Right stick: look around (the touch screen is for the switches)",
+        "Right stick: look around    Pinch the rear touchpad: zoom in",
         "L / R: rudder",
         "D-pad up / down: more / less power",
         "D-pad left / right: flaps up / down",
