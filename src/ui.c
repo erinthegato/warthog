@@ -20,6 +20,9 @@
 #include "replay.h"
 #include "fob.h"
 
+/* the day on screen: the day of the war in the campaign, the clock's own day in training and free flight */
+static int day_shown(void) { return !G.practice && CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1; }
+
 void game_enter_title(void);
 
 #define C_TEXT RGB(235, 242, 250)
@@ -517,7 +520,7 @@ static void hud_fly(void)
         }
         if (level == 0) {
             float h = env_hour(&G.env);
-            snprintf(buf, sizeof buf, "Day %d  %02d:%02d   %s   %s", env_day(&G.env) + 1, (int)h, (int)((h - (int)h) * 60),
+            snprintf(buf, sizeof buf, "Day %d  %02d:%02d   %s   %s", day_shown(), (int)h, (int)((h - (int)h) * 60),
                      env_weather_name(&G.env, a->x, a->z), s->name);
             gfx_text(22, 36, 14, C_DIM, buf);
         }
@@ -638,7 +641,7 @@ static void hud_walk(void)
         gfx_text(22, 38, 15, C_DIM, buf);
     }
     float h = env_hour(&G.env);
-    snprintf(buf, sizeof buf, "Day %d  %02d:%02d  %s", env_day(&G.env) + 1, (int)h, (int)((h - (int)h) * 60), env_weather_name(&G.env, G.walk_x, G.walk_z));
+    snprintf(buf, sizeof buf, "Day %d  %02d:%02d  %s", day_shown(), (int)h, (int)((h - (int)h) * 60), env_weather_name(&G.env, G.walk_x, G.walk_z));
     gfx_panel(SCREEN_W - 330, 52, 320, 30);
     gfx_text(SCREEN_W - 318, 58, 15, C_DIM, buf);
     prompt_box(G.walk_prompt);
@@ -1463,6 +1466,7 @@ static void setting_text(int i, char *name, char *val, int n)
         strcpy(name, "Enemies"); snprintf(val, n, "%s", lv[s->enemy]); break; }
     case 23: strcpy(name, "Radio voices"); snprintf(val, n, "%s", onoff[s->voices]); break;
     case 21: strcpy(name, "Ground crew"); snprintf(val, n, "%s", s->crew ? "Watch them work" : "Done at once"); break;
+    case 25: strcpy(name, "Start the day in"); snprintf(val, n, "%s", s->start_in ? "The cockpit" : "Your barracks room"); break;
     case SET_BUTTONS: strcpy(name, "Buttons"); snprintf(val, n, "%s", btn_changed() ? "Changed" : "Usual"); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
     }
@@ -1497,6 +1501,7 @@ static void setting_change(int i, int d)
     case 21: CYC(s->crew, 2); break;
     case 22: CYC(s->enemy, 3); break;
     case 23: CYC(s->voices, 2); break;
+    case 25: CYC(s->start_in, 2); break;
     case SET_BUTTONS: btn_page = 1; btn_cursor = 0; break;
     }
     #undef CYC
@@ -1578,7 +1583,7 @@ static int set_page;     /* SP_* */
 static int log_page;     /* Settings > Test log is open */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 24, 23, SET_BUTTONS, 21};
+static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 24, 23, SET_BUTTONS, 21, 25};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
 #ifdef WARTHOG_PC
@@ -2440,6 +2445,26 @@ static void confirm_draw(void)
     gfx_text_c(SCREEN_W / 2, 300, 18, C_ACC, "X: yes, start over      O: no");
 }
 
+/* the morning card: the screen comes up out of black, with the day of the war on it */
+static void day_card_draw(void)
+{
+    float t = G.day_card_t;
+    float dark = t > 3.6f ? 1 : t > 2.2f ? (t - 2.2f) / 1.4f : 0;
+    float txt = t > 0.9f ? 1 : t / 0.9f;
+    if (dark > 0) gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, (int)(255 * dark)));
+    int a = (int)(255 * txt);
+    char buf[96];
+    Airport ap;
+    float hr = env_hour(&G.env);
+    int hh = (int)hr, mm = (int)((hr - hh) * 60);
+    snprintf(buf, sizeof buf, "Day %d", G.day_card_day);
+    gfx_rect(SCREEN_W / 2 - 220, 176, 440, 112, RGBA(10, 16, 24, a * 3 / 4));
+    gfx_text_c(SCREEN_W / 2, 190, 44, RGBA(240, 236, 220, a), buf);
+    if (airport_at(G.walk_x, G.walk_z, &ap)) snprintf(buf, sizeof buf, "%02d:%02d   %s", hh, mm, ap.name);
+    else snprintf(buf, sizeof buf, "%02d:%02d", hh, mm);
+    gfx_text_c(SCREEN_W / 2, 250, 18, RGBA(180, 200, 220, a), buf);
+}
+
 /* ------------------------------------------------------------------ dispatch */
 
 void ui_draw_mode(void)
@@ -2463,6 +2488,7 @@ void ui_draw_mode(void)
     case M_WAREND: warend_draw(); break;
     default: break;
     }
+    if (G.mode == M_WALK && G.day_card_t > 0) day_card_draw();
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
        until you are back. Other menus show them near the bottom so they don't cover the title or the list */
     if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP || G.mode == M_REPLAY || G.mode == M_WAREND) return;
