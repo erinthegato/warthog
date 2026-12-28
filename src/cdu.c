@@ -256,3 +256,11 @@ void cdu_lines(const Aircraft *a, int metric, CduRow out[CDU_ROWS])
     snprintf(l, sizeof l, "[%-6s]", D.scratch);
     put(&out[7], l, cdu_page_name(D.page));
 }
+
+void cdu_set_mark(double x, double z)
+{
+    D.mark = 1;
+    D.mark_x = x;
+    D.mark_z = z;
+    snprintf(D.msg, sizeof D.msg, "MARK SET");
+}

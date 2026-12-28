@@ -24,6 +24,7 @@
 #include "../src/eject.h"
 #include "../src/migs.h"
 #include "../src/tgp.h"
+#include "../src/hmcs.h"
 #include "../src/campaign.h"
 #include "../src/training.h"
 #include "../src/radio.h"
@@ -210,7 +211,7 @@ static void tap_osb(int i)
 static int look_tap(int act)
 {
     float best = 1e9f, by = 0, bp = 0;
-    for (float yaw = -1.6f; yaw <= 1.61f; yaw += 0.2f)
+    for (float yaw = -2.6f; yaw <= 2.61f; yaw += 0.2f)
         for (float pit = -0.9f; pit <= 0.31f; pit += 0.15f) {
             float x, y;
             look(yaw, pit);
@@ -264,6 +265,99 @@ static void test_switch_panels(void)
     CHECK(!a->apu_sw, "the APU should not start with its fire handle pulled");
     CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "APU fire handle back in");
     CHECK(!panels_get(SW_FIRE_APU), "APU fire handle in");
+    look(0, 0);
+}
+
+/* turn the head until a world point is in the middle of the view; the miss in pixels */
+static float look_at(double x, double y, double z)
+{
+    float best = 1e9f, by = 0, bp = 0, step = 0.1f, cy0 = 0, cp0 = -0.1f;
+    for (int pass = 0; pass < 3; pass++, step *= 0.2f) {
+        float y0 = cy0, p0 = cp0;
+        for (int i = -12; i <= 12; i++)
+            for (int k = -6; k <= 6; k++) {
+                float yaw = y0 + i * step, pit = p0 + k * step;
+                if (pit < -0.29f || pit > 0.6f) continue;
+                look(yaw, pit);
+                soft_draw = 1; frame(); soft_draw = 0;
+                float sx, sy, d;
+                if (!r3d_project(x, y, z, &sx, &sy, &d)) continue;
+                sx *= SCREEN_W / (float)R3D_W; sy *= SCREEN_H / (float)R3D_H;
+                float m = fabsf(sx - SCREEN_W / 2) + fabsf(sy - SCREEN_H / 2);
+                if (m < best) { best = m; by = yaw; bp = pit; }
+            }
+        cy0 = by; cp0 = bp;
+    }
+    look(by, bp);
+    /* two frames: the sight works from the view the last frame drew */
+    soft_draw = 1; frame(); frame(); soft_draw = 0;
+    return best;
+}
+
+/* the helmet sight (v0.69): its switch and the night vision switch at the back of the right
+ * console, then a truck locked by looking at it, and a spot on the ground marked for the pod */
+static void test_hmcs(void)
+{
+    Aircraft *a = &G.ac;
+    CHECK(panels_get(SW_HMCS) && hmcs_power(), "the helmet sight starts on, with power");
+    CHECK(look_tap(ACT_PANEL0 + SW_HMCS), "HMCS switch at the back of the right console");
+    CHECK(!panels_get(SW_HMCS) && !hmcs_power(), "helmet sight off");
+    snap("06m_hmcs_panel");
+    CHECK(tap_action(ACT_PANEL0 + SW_NVG), "night vision switch beside it");
+    CHECK(G.nvg && panels_get(SW_NVG), "night vision on from the switch");
+    CHECK(tap_action(ACT_PANEL0 + SW_NVG), "night vision switch again");
+    CHECK(!G.nvg, "night vision off from the switch");
+    G.nvg = 1;
+    CHECK(panels_get(SW_NVG), "the switch follows the thumb menu's NVG");
+    G.nvg = 0;
+    CHECK(tap_action(ACT_PANEL0 + SW_HMCS), "HMCS switch again");
+    CHECK(hmcs_power(), "helmet sight back on");
+
+    /* a truck off to the left, 1.4 km out: look at it and mark it */
+    float side = -0.5f, dist = 1400;
+    double tx = a->x + (a->rot[6] * cosf(side) + a->rot[0] * sinf(side)) * dist;
+    double tz = a->z + (a->rot[8] * cosf(side) + a->rot[2] * sinf(side)) * dist;
+    int ti = weapons_add_target(TGT_TRUCK, tx, tz, 0);
+    CHECK(ti >= 0, "a truck to look at");
+    if (ti < 0) { look(0, 0); return; }
+    Target *t = weapons_target(ti);
+    float miss = look_at(t->x, t->y + 1, t->z);
+    printf("  sight %.0f px off the truck (look %.2f %.2f)\n", miss, G.look_yaw, G.look_pitch);
+    CHECK(hmcs_on(), "the sight draws while looking out");
+    CHECK(hmcs_aim() == ti, "the truck should be under the sight (aim %d)", hmcs_aim());
+    snap("06n_hmcs_on_truck");
+    CHECK(hmcs_mark() && weapons_lock() == ti, "MARK should lock the truck (lock %d)", weapons_lock());
+    for (int i = 0; i < 5; i++) frame();
+    if (tgp_have()) {
+        double p[3];
+        tgp_point(p);
+        CHECK(fabs(p[0] - t->x) < 5 && fabs(p[2] - t->z) < 5, "the pod should follow the truck");
+    }
+    snap("06o_hmcs_locked");
+
+    /* a spot on the ground, well off the nose to the other side */
+    t->alive = 0; t->hidden = 1;
+    weapons_set_lock(-1);
+    look(0.7f, -0.2f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(hmcs_aim() < 0 && hmcs_off_nose(), "nothing under the sight, looking off the nose");
+    CHECK(hmcs_mark(), "MARK on the ground");
+    double sx, sz;
+    float h;
+    char code[6];
+    cdu_press(a, CDU_KEY_WP, 0);
+    cdu_press(a, CDU_LSK_L + 4, 0);   /* pick the MARK steerpoint */
+    CHECK(cdu_steer(a, &sx, &sz, &h, code) && !strcmp(code, "MARK"), "the CDU's MARK steerpoint is the spot");
+    if (tgp_have()) {
+        double p[3];
+        tgp_point(p);
+        CHECK(fabs(p[0] - sx) < 10 && fabs(p[2] - sz) < 10, "the pod should look at the marked spot");
+    }
+    cdu_press(a, CDU_LSK_L + 4, 0);   /* back to AUTO */
+    /* looking down into the cockpit it blanks */
+    look(0, -0.6f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(!hmcs_on(), "the sight blanks looking into the cockpit");
     look(0, 0);
 }
 
@@ -4248,6 +4342,7 @@ int main(int argc, char **argv)
     test_cdu();
     test_cockpit_zoom();
     test_switch_panels();
+    test_hmcs();
     /* looking back over each shoulder: no holes behind the seat */
     look(-2.6f, 0.1f);
     snap("06b_look_back_left");

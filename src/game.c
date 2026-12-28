@@ -25,6 +25,7 @@
 #include "panels.h"
 #include "cdu.h"
 #include "tgp.h"
+#include "hmcs.h"
 
 Game G;
 
@@ -745,6 +746,11 @@ static void panel_action(Aircraft *a, int id, int delta)
     if ((id == SW_GEN_L || id == SW_GEN_R || id == SW_GEN_APU) && !panels_ac(a) && (a->engine_on || a->apu_state == SYS_RUN))
         toast(RGB(255, 200, 90), "No AC power: the HUD, screens and pod are off. Generators are on the right console");
     if (id == SW_BATT && !v && !panels_ac(a)) toast(RGB(255, 200, 90), "No power at all: the APU can't start without the battery");
+    if (id == SW_NVG) {
+        audio_play(SND_CLICK, 0.6f, 1.0f);
+        toast(v ? RGB(150, 255, 150) : RGB(200, 230, 255), v ? "Night vision on" : "Night vision off");
+    }
+    if (id == SW_HMCS && v && !panels_dc(a)) toast(RGB(255, 200, 90), "Helmet sight on, but there's no power yet");
 }
 
 static void pad_action(int act, int delta);
@@ -1049,6 +1055,7 @@ static int hud_button(int b)
         toast(G.nvg ? RGB(150, 255, 150) : RGB(200, 230, 255), G.nvg ? "Night vision on" : "Night vision off");
         return 1;
     case HB_ARM: weapons_set_armed(!weapons_armed()); return 1;
+    case HB_MARK: hmcs_mark(); return 1;
     case HB_WING:
         weapons_wing_order(weapons_wing_state() != WG_ATTACK);
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.2f);

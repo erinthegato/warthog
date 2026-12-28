@@ -2,7 +2,8 @@
  * fire handles on the glareshield, the flight control switches (SAS, EAC, take-off trim) and the
  * countermeasures, electrics, environment and radio panels on the side consoles.
  * Each one does something (see panels.c), and they all start in the usual flying position, so a
- * pilot who never touches them flies as before. They reset with each flight (not saved). */
+ * pilot who never touches them flies as before. They reset with each flight (not saved), except
+ * the night vision switch, which is the goggles themselves (G.nvg). */
 #ifndef PANELS_H
 #define PANELS_H
 
@@ -39,6 +40,9 @@ enum {
     SW_IFF,        /* identification: lets the controllers and the JTAC know who you are */
     SW_CDU,        /* the keypad screen on the centre pedestal */
     SW_EGI,        /* the inertial and GPS navigator: the map's own position and autopilot NAV */
+    /* the HMCS panel at the back of the right console */
+    SW_HMCS,       /* the helmet sight (hmcs.h) */
+    SW_NVG,        /* night vision goggles down (the same as the thumb menu's NVG) */
     /* fire handles (pulled = 1): shut off fuel and fire the bottle */
     SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R,
     /* knobs (several steps) */

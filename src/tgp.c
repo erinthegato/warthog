@@ -159,6 +159,20 @@ void tgp_bore(void)
     look_dir(az, el);
 }
 
+void tgp_cue_point(const double *p)
+{
+    T.track = -1;
+    double o[3];
+    pod_pos(o);
+    double w[3] = {p[0] - o[0], p[1] - o[1], p[2] - o[2]};
+    double l = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if (l < 1) return;
+    w[0] /= l; w[1] /= l; w[2] /= l;
+    /* past a stop it looks as near the spot as it can turn (and says so as it updates) */
+    if (clamp_gimbal(w)) { look_vec(w); return; }
+    T.p[0] = p[0]; T.p[1] = p[1]; T.p[2] = p[2];
+}
+
 static void los(float *az, float *el, float *dist)
 {
     double o[3];

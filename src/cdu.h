@@ -47,5 +47,7 @@ int cdu_steer_kind(void);        /* ST_* picked */
 const char *cdu_steer_name(int kind);   /* "HOME" */
 /* a job's airport, for ST_MSN (view.c sets it each frame from the job, like CockpitInfo) */
 void cdu_set_mission(int has, double x, double z, const char *code);
+/* the MARK steerpoint: a spot the helmet sight marked */
+void cdu_set_mark(double x, double z);
 
 #endif

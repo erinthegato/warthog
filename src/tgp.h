@@ -17,6 +17,7 @@ void tgp_slew(float dx, float dy);  /* turn it: fractions of the picture's width
 void tgp_tap(float u, float v);     /* tapped the picture at u, v (-1..1 across, the same scale down) */
 void tgp_track_toggle(void);        /* lock the vehicle in the cross, or let go (looks at the ground) */
 void tgp_bore(void);                /* look where the nose points again */
+void tgp_cue_point(const double *p); /* look at this spot on the ground (the helmet sight's mark) */
 void tgp_set_fov(int f);
 int tgp_fov_idx(void);
 float tgp_fov(void);                /* across the picture, radians */
