@@ -14,6 +14,7 @@
 #include "a10_data.h"
 #include "audio.h"
 #include "cockpit.h"
+#include "panels.h"
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
@@ -193,7 +194,8 @@ static void prompt_box(const char *t)
 
 /* ---- the A-10's head-up display, drawn over the HUD glass in the cockpit view ---- */
 
-#define HUD_GREEN RGBA(110, 255, 140, 235)
+/* the HUD's green, dimmer with the HUD switch at NIGHT (armament panel) */
+#define HUD_GREEN (panels_get(SW_HUD_NIGHT) ? RGBA(80, 190, 105, 170) : RGBA(110, 255, 140, 235))
 
 typedef struct { float x0, y0, x1, y1; } Box;
 
@@ -236,13 +238,19 @@ static void hud_seg(const Box *b, float x0, float y0, float x1, float y1, float 
 
 static void draw_hud(const Aircraft *a)
 {
-    if (a->apu_state != SYS_RUN && !a->engine_on) return;   /* no power, no HUD */
+    if (!panels_hud_on(a)) return;   /* no AC power (a generator and an engine or the APU), no HUD */
     float bx, by;
     if (!hud_dir(a->rot[6], a->rot[7], a->rot[8], &bx, &by)) return;
     /* about 24 degrees wide, from 15 below the gun line to 7 above */
     float ppd = (SCREEN_H * 0.5f) / tanf(G.view.fov_y * 0.5f) * 0.01745f;  /* pixels per degree */
     Box b = {bx - 12 * ppd, by - 7 * ppd, bx + 12 * ppd, by + 15 * ppd};
     char buf[32];
+    if (panels_get(SW_HUD_STBY)) {   /* standby: only the fixed cross to aim the gun by */
+        gfx_line(bx - 12, by, bx + 12, by, 1.5f, HUD_GREEN);
+        gfx_line(bx, by - 12, bx, by + 12, 1.5f, HUD_GREEN);
+        gfx_text_c(bx, by + 18, 11, HUD_GREEN, "STBY");
+        return;
+    }
     /* pitch ladder every 5 degrees */
     for (int k = -18; k <= 18; k++) {
         float p = k * 5 * 0.017453f;
@@ -294,10 +302,12 @@ static void draw_hud(const Aircraft *a)
     }
     /* speed on the left, height on the right, heading tape at the top */
     int metric = G.set.units;
-    snprintf(buf, sizeof buf, "%d", (int)lroundf(a->ias * (metric ? 3.6f : 1.944f)));
+    snprintf(buf, sizeof buf, "%d", (int)lroundf(panels_ias(a) * (metric ? 3.6f : 1.944f)));
     gfx_text_r(b.x0 + 4, by - 8, 16, HUD_GREEN, buf);
     gfx_text_r(b.x0 + 4, by + 10, 11, HUD_GREEN, metric ? "KMH" : "KT");
-    snprintf(buf, sizeof buf, "%d", (int)lroundf((float)a->y * (metric ? 1.0f : 3.281f) / 10) * 10);
+    /* with the altitude source at RADAR: height over the ground, with an R after it */
+    if (panels_get(SW_ALT_SCE)) snprintf(buf, sizeof buf, "%dR", (int)lroundf((a->agl > 0 ? a->agl : 0) * (metric ? 1.0f : 3.281f) / 10) * 10);
+    else snprintf(buf, sizeof buf, "%d", (int)lroundf((float)a->y * (metric ? 1.0f : 3.281f) / 10) * 10);
     gfx_text(b.x1 - 4, by - 8, 16, HUD_GREEN, buf);
     snprintf(buf, sizeof buf, "%+d", (int)lroundf(a->vs * (metric ? 1.0f : 196.85f) / 10) * 10);
     gfx_text(b.x1 - 4, by + 10, 11, HUD_GREEN, buf);
@@ -326,14 +336,23 @@ static void draw_hud(const Aircraft *a)
 /* sharp labels next to the cockpit's switches and levers */
 static void draw_cockpit_tags(const Aircraft *a)
 {
-    CockpitTag t[40];
-    int n = cockpit_tags(a, t, 40);
+    CockpitTag t[96];
+    int n = cockpit_tags(a, t, 96);
+    /* the small panels crowd: a tag that would cover one already drawn is left out (it shows
+     * when that part of the cockpit is looked at more closely, or when the switch is touched) */
+    float bx0[96], by0[96], bx1[96], by1[96];
+    int nb = 0;
     for (int i = 0; i < n; i++) {
         u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(215, 215, 220);
         float size = 12, w = gfx_text_width(size, t[i].text);
         float y = t[i].y + 15;
         if (y > SCREEN_H - 16) y = t[i].y - 30;
-        gfx_rect(t[i].x - w / 2 - 3, y - 2, w + 6, 16, RGBA(0, 0, 0, 150));
+        float x0 = t[i].x - w / 2 - 3, x1 = t[i].x + w / 2 + 3, y0 = y - 2, y1 = y + 14;
+        int hit = 0;
+        for (int k = 0; k < nb && !hit; k++) hit = x0 < bx1[k] && x1 > bx0[k] && y0 < by1[k] && y1 > by0[k];
+        if (hit) continue;
+        bx0[nb] = x0; bx1[nb] = x1; by0[nb] = y0; by1[nb] = y1; nb++;
+        gfx_rect(x0, y0, w + 6, 16, RGBA(0, 0, 0, 150));
         gfx_text_c(t[i].x, y, size, c, t[i].text);
     }
 }
@@ -345,6 +364,17 @@ static void hud_fly(void)
     char b1[48], b2[48], b3[48], buf[128];
     int level = G.set.hud;                 /* 0 full, 1 minimal, 2 off */
     int cockpit = view_in_cockpit();
+    /* no oxygen up high (OXY switch, right console): the edges of the view go dark */
+    float hyp = panels_hypoxia();
+    if (hyp > 0.01f) {
+        for (int k = 0; k < 6; k++) {
+            float d = (k + 1) * 26 * hyp, al = 60 * hyp;
+            gfx_rect(0, 0, SCREEN_W, d, RGBA(0, 0, 0, (int)al));
+            gfx_rect(0, SCREEN_H - d, SCREEN_W, d, RGBA(0, 0, 0, (int)al));
+            gfx_rect(0, d, d * 1.4f, SCREEN_H - 2 * d, RGBA(0, 0, 0, (int)al));
+            gfx_rect(SCREEN_W - d * 1.4f, d, d * 1.4f, SCREEN_H - 2 * d, RGBA(0, 0, 0, (int)al));
+        }
+    }
 
     /* top left: autopilot, time, clock, weather */
     if (level < 2) {
@@ -1697,7 +1727,7 @@ static const HelpPage HELP[] = {
 static const HelpPage HELP[] = {
     {"Flying", {
         "Left stick: fly (pull back to climb)",
-        "Right stick, or drag a finger: look around",
+        "Right stick: look around (the touch screen is for the switches)",
         "L / R: rudder",
         "D-pad up / down: more / less power",
         "D-pad left / right: flaps up / down",
@@ -1758,7 +1788,7 @@ static const HelpPage HELP[] = {
         "A tap just next to a button still counts",
         "In the cockpit: tap a switch to flip it, tap a knob's left or right side",
         "Tap a cockpit screen to zoom it, tap outside it to close it",
-        "Drag a finger anywhere else to look around"}},
+        "The right stick turns the pod while its screen is zoomed"}},
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",

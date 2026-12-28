@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "panels.h"
 #include "migs.h"
 #include "game.h"
 #include "weapons.h"
@@ -929,8 +930,8 @@ void migs_replay_draw(const RObj *o, float time)
 }
 
 #define BANDIT RGBA(255, 95, 80, 235)
-#define HUD_G RGBA(110, 255, 140, 235)
-#define HUD_G2 RGBA(110, 255, 140, 150)
+#define HUD_G (panels_get(SW_HUD_NIGHT) ? RGBA(80, 190, 105, 170) : RGBA(110, 255, 140, 235))
+#define HUD_G2 (panels_get(SW_HUD_NIGHT) ? RGBA(80, 190, 105, 110) : RGBA(110, 255, 140, 150))
 
 void migs_hud(int cockpit)
 {

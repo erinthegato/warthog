@@ -5,6 +5,7 @@
 
 #include "sim.h"
 #include "mesh.h"
+#include "panels.h"
 
 /* things a control (or a button on the pad) can do */
 enum {
@@ -20,7 +21,12 @@ enum {
     ACT_MFD_OSB,                       /* a button round the zoomed screen (delta = which, 0..19) */
     ACT_WPN_NEXT, ACT_MASTER_ARM,      /* from the weapons page */
     ACT_EJECT,                         /* the yellow handle on the seat: pull it twice to eject */
-    ACT_COUNT
+    /* added in v0.61: the full cockpit */
+    ACT_LASER,                         /* armament panel: laser arm */
+    ACT_FLARE,                         /* countermeasures panel: drop a pair of flares now */
+    ACT_TOTRIM,                        /* take-off trim button */
+    ACT_PANEL0,                        /* ACT_PANEL0 + SW_...: a switch, knob or handle of panels.h */
+    ACT_COUNT = ACT_PANEL0 + SW_COUNT
 };
 
 typedef struct {

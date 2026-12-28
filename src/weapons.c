@@ -19,6 +19,7 @@
 #include "migs.h"
 #include "replay.h"
 #include "damage.h"
+#include "panels.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -479,6 +480,7 @@ void weapons_reload(void)
 
 void weapons_reset(void)
 {
+    panels_reset();   /* the cockpit's small switches go back to their usual places */
     memset(slugs, 0, sizeof slugs);
     memset(proj, 0, sizeof proj);
     memset(parts, 0, sizeof parts);
@@ -819,6 +821,13 @@ int weapons_ext_input(const Input *in)
 static void update_gun(float dt)
 {
     Aircraft *a = &G.ac;
+    /* GUN ARM on the armament panel too */
+    static float safe_said;
+    safe_said -= dt;
+    if (W.firing && !panels_get(SW_GUN)) {
+        if (safe_said <= 0) { toast(RGB(255, 200, 90), "Gun is SAFE: GUN switch on the armament panel (under the left screen)"); safe_said = 4; }
+        W.firing = 0;
+    }
     int want = W.firing && W.armed && !a->on_ground;
     W.spin += (want ? 1 : -0.6f) * dt / GUN_SPINUP;
     W.spin = W.spin < 0 ? 0 : W.spin > 1 ? 1 : W.spin;
@@ -1064,6 +1073,7 @@ static struct {
     int flares, hits, launches;
     int eng_dead[2];
     float fire_t[2];          /* how long a hit engine keeps burning */
+    int manual_flare;         /* the FLARE button was pressed */
     float flare_t, smoke_t, beep_t, radar_seen;
     int warn;
 } TH;
@@ -1094,6 +1104,21 @@ int weapons_flares(void) { return TH.flares; }
 int weapons_threat(void) { return TH.warn; }
 int weapons_hits_taken(void) { return TH.hits; }
 int weapons_engine_fire(int e) { return e >= 0 && e < 2 && TH.fire_t[e] > 0; }
+
+/* the fire handle fired the bottle: the fire goes out */
+void weapons_extinguish(int e)
+{
+    if (e < 0 || e > 1 || TH.fire_t[e] <= 0) return;
+    TH.fire_t[e] = 0;
+    toast(RGB(150, 255, 170), e ? "The right engine fire is out" : "The left engine fire is out");
+}
+
+/* the FLARE button on the right console: a pair goes out now (the next frame) */
+void weapons_flare_button(void)
+{
+    if (TH.flares <= 0) { toast(RGB(255, 200, 90), "No flares left: land and rearm"); return; }
+    TH.manual_flare = 1;
+}
 int weapons_launches(void) { return TH.launches; }
 
 /* can a shooter at p see the jet? (the ground between them blocks it) */
@@ -1260,6 +1285,7 @@ static void missile_burst(EMis *m, int near_jet, float dist)
 
 static int has_ecm(void)
 {
+    if (!panels_get(SW_JMR) || !panels_ac(&G.ac)) return 0;   /* the jammer switch on the right console */
     for (int i = 0; i < AC_STATIONS; i++) if (G.ac.stores[i] == STORE_ECM) return 1;
     return 0;
 }
@@ -1268,6 +1294,10 @@ static void update_missiles(float dt)
 {
     Aircraft *a = &G.ac;
     int coming = 0, flare_now = 0;
+    /* the countermeasures switch lets them go out by themselves; the button sends a pair any time */
+    int cms = panels_get(SW_CMS) && panels_dc(a);
+    int manual = TH.manual_flare && TH.flare_t <= 0 && TH.flares > 0;
+    TH.manual_flare = 0;
     TH.flare_t -= dt;
     for (int i = 0; i < MAX_EMIS; i++) {
         EMis *m = &emis[i];
@@ -1327,8 +1357,8 @@ static void update_missiles(float dt)
         if (at_jet && alive && !m->decoyed) {
             coming = 1;
             /* flares or chaff go out by themselves once it is close; each pair may pull it away */
-            if (jd < 3000 && m->t > 1) flare_now = 1;
-            if (jd < 3000 && m->t > 1 && TH.flare_t <= 0 && TH.flares > 0) {   /* a pair goes out this frame */
+            if (jd < 3000 && m->t > 1 && cms) flare_now = 1;
+            if ((jd < 3000 && m->t > 1 && TH.flare_t <= 0 && TH.flares > 0 && cms) || (manual && jd < 4000)) {   /* a pair goes out this frame */
                 float chance = m->ir ? 0.22f : 0.15f + (has_ecm() ? 0.12f : 0);
                 if (frand() < chance) { m->decoyed = 1; m->dx = a->x; m->dy = a->y - 5; m->dz = a->z; }
             }
@@ -1343,7 +1373,7 @@ static void update_missiles(float dt)
         if (jd < m->best) m->best = jd;
         if (m->y < scene_ground(m->x, m->z) + 1 || m->t > 22 || (m->decoyed && dist < 8)) missile_burst(m, 0, 0);
     }
-    if (flare_now && TH.flare_t <= 0 && TH.flares > 0) {
+    if ((flare_now && TH.flare_t <= 0 && TH.flares > 0) || manual) {
         TH.flares -= 2;
         TH.flare_t = 0.5f;
         for (int s = -1; s <= 1; s += 2) {
@@ -1494,7 +1524,7 @@ static void update_threats(float dt)
             part_add(PK_SPARK, x, y, z, 0.35f, 0, 0.3f, 0);
         }
     }
-    if (TH.warn == 2) {
+    if (TH.warn == 2 && panels_get(SW_MWS)) {   /* the missile warning tone needs MWS on */
         TH.beep_t -= dt;
         if (TH.beep_t <= 0) { TH.beep_t = 0.7f; audio_play(SND_CAUTION, 0.6f, 1.3f); }
     } else TH.beep_t = 0;
@@ -2484,11 +2514,14 @@ void weapons_draw(void)
     float night = SL.night;
     /* the replay: only the ground is drawn from here (as it was then); replay.c draws what flew */
     int rp = replay_watching();
+    /* near the eye, or near where the pod looks when this is the pod's picture */
+    double fx, fz;
+    scene_detail_point(&fx, &fz);
     /* targets and wrecks */
     for (int i = 0; i < ntg; i++) {
         Target *t = &tg[i];
         if (t->hidden) continue;
-        double dx = t->x - cam->x, dz = t->z - cam->z;
+        double dx = t->x - fx, dz = t->z - fz;
         if (dx * dx + dz * dz > DRAW_TARGETS * DRAW_TARGETS) continue;
         Xform xf;
         xf_heading(&xf, t->x, t->y, t->z, t->hdg + (t->road_dir < 0 ? 3.14159f : 0));
@@ -2514,7 +2547,7 @@ void weapons_draw(void)
     /* friendly helicopters */
     for (int i = 0; i < nhelo; i++) {
         const Helo *h = &helos[i];
-        double hdx = h->x - cam->x, hdz = h->z - cam->z;
+        double hdx = h->x - fx, hdz = h->z - fz;
         if (!h->on || hdx * hdx + hdz * hdz > 9000.0 * 9000.0) continue;
         Xform body, part;
         body.x = h->x; body.y = h->y; body.z = h->z;
@@ -2566,7 +2599,7 @@ void weapons_draw(void)
     /* bombs, rockets and missiles */
     for (int i = 0; i < MAX_PROJ; i++) {
         Proj *p = &proj[i];
-        if (!p->on || cam_dist(p->x, p->y, p->z) > 5000) continue;
+        if (!p->on || (p->x - fx) * (p->x - fx) + (p->z - fz) * (p->z - fz) > 5000.0 * 5000.0) continue;
         Xform xf;
         xf_dir(&xf, p->x, p->y, p->z, p->v);
         if (p->wpn == WPN_ROCKETS) mesh_draw(&m_rocket, &xf);
@@ -2582,7 +2615,7 @@ void weapons_draw(void)
     /* missiles fired at the jet */
     for (int i = 0; i < MAX_EMIS; i++) {
         EMis *m = &emis[i];
-        if (!m->on || cam_dist(m->x, m->y, m->z) > 9000) continue;
+        if (!m->on || (m->x - fx) * (m->x - fx) + (m->z - fz) * (m->z - fz) > 9000.0 * 9000.0) continue;
         Xform xf;
         xf_dir(&xf, m->x, m->y, m->z, m->v);
         mesh_draw(&m_rocket, &xf);
@@ -2645,8 +2678,8 @@ void weapons_draw(void)
 
 /* ------------------------------------------------------------------ HUD */
 
-#define HUD_G RGBA(110, 255, 140, 235)
-#define HUD_G2 RGBA(110, 255, 140, 150)
+#define HUD_G (panels_get(SW_HUD_NIGHT) ? RGBA(80, 190, 105, 170) : RGBA(110, 255, 140, 235))
+#define HUD_G2 (panels_get(SW_HUD_NIGHT) ? RGBA(80, 190, 105, 110) : RGBA(110, 255, 140, 150))
 
 /* text that shrinks to fit a width */
 static void fit_text(float x, float y, float size, float maxw, unsigned col, const char *s)
@@ -2677,8 +2710,10 @@ void weapons_hud(int cockpit, int level)
     if (!a10() || a->crashed) return;
     char buf[64];
     float sx, sy;
+    /* the HUD's own marks need it powered and not at standby (armament panel) */
+    int hud = panels_hud_on(a) && !panels_get(SW_HUD_STBY);
     /* where the targeting pod looks: a small square (a cross in it while the laser shines) */
-    if (tgp_have() && !a->on_ground) {
+    if (tgp_have() && !a->on_ground && hud && panels_tgp_on(a)) {
         double tp[3];
         tgp_point(tp);
         if (to_screen(tp[0], tp[1], tp[2], &sx, &sy)) {
@@ -2688,7 +2723,7 @@ void weapons_hud(int cockpit, int level)
         }
     }
     /* boxes on the targets you can see (armed only, so the range isn't marked all the time) */
-    if (W.armed) {
+    if (W.armed && hud) {
         for (int i = 0; i < ntg; i++) {
             Target *t = &tg[i];
             if (!t->alive || t->side || !t->marked) continue;
@@ -2706,7 +2741,8 @@ void weapons_hud(int cockpit, int level)
             }
         }
         /* the gun pipper: where the rounds would land now */
-        if (W.gun_ok && to_screen(W.gun_p[0], W.gun_p[1], W.gun_p[2], &sx, &sy)) {
+        int fc = panels_get(SW_IFFCC) && hud;   /* the fire control computer works out these two */
+        if (W.gun_ok && fc && to_screen(W.gun_p[0], W.gun_p[1], W.gun_p[2], &sx, &sy)) {
             double dx = W.gun_p[0] - a->x, dy = W.gun_p[1] - a->y, dz = W.gun_p[2] - a->z;
             float range = (float)sqrt(dx * dx + dy * dy + dz * dz);
             gfx_ring(sx, sy, 16, 1.6f, HUD_G);
@@ -2717,7 +2753,7 @@ void weapons_hud(int cockpit, int level)
             if (range < 1200) gfx_text_c(sx, sy + 20, 11, HUD_G, "IN RANGE");
         }
         /* the bomb or rocket fall line and the dot where it lands */
-        if (W.drop_ok && to_screen(W.drop_p[0], W.drop_p[1], W.drop_p[2], &sx, &sy)) {
+        if (W.drop_ok && fc && to_screen(W.drop_p[0], W.drop_p[1], W.drop_p[2], &sx, &sy)) {
             float fx, fy;
             float spd = len3(a->vel);
             if (spd > 1 && to_screen(a->x + a->vel[0] / spd * 1000, a->y + a->vel[1] / spd * 1000, a->z + a->vel[2] / spd * 1000, &fx, &fy))
@@ -2771,7 +2807,7 @@ void weapons_hud(int cockpit, int level)
     }
     migs_hud(cockpit);
     /* threat warnings: a missile in the air, or a SAM radar watching */
-    if (TH.warn) {
+    if (TH.warn && !(TH.warn == 2 && !panels_get(SW_MWS))) {
         double best = 1e18;
         float rel = 0;
         if (TH.warn == 2) {

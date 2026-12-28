@@ -739,6 +739,8 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         float mu_roll = (on_paved ? 0.015f : 0.05f) + sp * 0.0001f;
         if (sp < 0.3f) mu_roll *= 1.8f;
         float mu_brk = on_paved ? (0.52f - 0.12f * clampf(sp / 70.0f, 0, 1)) * (1 - 0.4f * wet) : 0.3f * (1 - 0.3f * wet);
+        /* without anti-skid, hard braking at speed locks the wheels: a skidding tyre grips less */
+        if (c.no_antiskid && sp > 12 && bmean > 0.6f) mu_brk *= 0.6f - 0.15f * wet;
         float mu = mu_roll + mu_brk * bmean;
         if (a->park_brake) mu = fabsf(spd) < 1 ? 2.0f : fmaxf(mu, mu_brk);
         float spd_new = spd + along / m * dt;
@@ -880,9 +882,21 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     /* a heavier jet answers the stick a little more slowly */
     float heavy = sqrtf(m / 16000.0f);
     float kp = fminf(1, dt * 5 * soft / heavy), kr = fminf(1, dt * 5 * soft / roll_inertia);
-    a->rate[0] += (p_t - a->rate[0]) * kp;
+    /* the stability switches (SAS) off: the nose answers more slowly and wanders, and the
+     * sideways slip isn't damped out, so the tail wags */
+    float kpp = kp, kpy = kp;
+    if (c.sas_off & 2) {
+        kpp = fminf(1, kp * 0.45f);
+        if (frand() < dt * 2) a->rate[0] += (frand() - 0.5f) * 0.03f * auth;
+    }
+    if (c.sas_off & 1) {
+        kpy = fminf(1, kp * 0.35f);
+        y_t -= beta * 1.5f * auth;
+        if (frand() < dt * 3) a->rate[2] += (frand() - 0.5f) * 0.04f * auth;
+    }
+    a->rate[0] += (p_t - a->rate[0]) * kpp;
     a->rate[1] += (r_t - a->rate[1]) * kr;
-    a->rate[2] += (y_t - a->rate[2]) * kp;
+    a->rate[2] += (y_t - a->rate[2]) * kpy;
     rotate_body(a->rot, a->rate[0] * dt, a->rate[1] * dt, a->rate[2] * dt);
 
     for (int i = 0; i < 3; i++) a->vel[i] += Fw[i] / m * dt;

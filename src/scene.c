@@ -384,6 +384,8 @@ static void draw_chunk(Chunk *c, int edges, float time_real, R3DRec *rec)
 static void draw_trees_of(Chunk *c, float range, R3DRec *rec)
 {
     const R3DCam *cam = r3d_camera();
+    double fx, fz;
+    scene_detail_point(&fx, &fz);
     double ox = c->ix * BASE, oz = c->iz * BASE;
     if (rec) r3d_rec_model_identity(rec, ox, 0, oz);
     else r3d_set_model_identity(ox, 0, oz);
@@ -392,10 +394,10 @@ static void draw_trees_of(Chunk *c, float range, R3DRec *rec)
     scene_shade(up, 128, 128, 128, col);
     for (int i = 0; i < c->ntree; i++) {
         Tree *t = &c->tree[i];
+        float fdx = (float)(ox + t->x - fx), fdz = (float)(oz + t->z - fz);
+        if (fdx * fdx + fdz * fdz > range * range) continue;
         float dx = (float)(ox + t->x - cam->x), dz = (float)(oz + t->z - cam->z);
-        float d2 = dx * dx + dz * dz;
-        if (d2 > range * range) continue;
-        float d = sqrtf(d2) + 0.01f;
+        float d = sqrtf(dx * dx + dz * dz) + 0.01f;
         /* a flat card that always turns to face the eye */
         float rx = dz / d, rz = -dx / d;
         float h = t->size * (t->kind == 0 ? 1.0f : 0.8f), w = t->kind == 0 ? h * 0.25f : h * 0.5f;
@@ -439,6 +441,26 @@ static void run_jobs(void)
 
 static int g_levels = 5;
 
+/* the targeting pod's picture: its eye is on the jet but it looks kilometres away, so the fine
+   ground, the trees and the airports are laid out around the spot it looks at instead */
+static int g_focus;
+static double g_fx, g_fz;
+static float g_fog_add;
+
+void scene_set_focus(double x, double z, float fog_add)
+{
+    g_focus = 1; g_fx = x; g_fz = z; g_fog_add = fog_add > 0 ? fog_add : 0;
+}
+
+void scene_clear_focus(void) { g_focus = 0; g_fog_add = 0; }
+
+void scene_detail_point(double *x, double *z)
+{
+    if (g_focus) { *x = g_fx; *z = g_fz; return; }
+    const R3DCam *cam = r3d_camera();
+    *x = cam->x; *z = cam->z;
+}
+
 /* how many rings: more when high up, so the ground reaches the horizon */
 static int scene_levels(const SceneOptions *opt, double alt)
 {
@@ -458,12 +480,14 @@ static Want g_want[MAX_WANT];
 static int list_wanted(const R3DCam *cam)
 {
     int n = 0;
+    double fx, fz;
+    scene_detail_point(&fx, &fz);
     /* draw from the finest ring outward so the near ground fills the depth first */
     for (int L = 0; L < g_levels; L++) {
         double s = BASE * (1 << L);
-        int32_t ci = (int32_t)floor(cam->x / s), cj = (int32_t)floor(cam->z / s);
+        int32_t ci = (int32_t)floor(fx / s), cj = (int32_t)floor(fz / s);
         /* this ring is 8 x 8 chunks, made to line up with the next ring's chunks */
-        int32_t pi = (int32_t)floor(cam->x / (2 * s)), pj = (int32_t)floor(cam->z / (2 * s));
+        int32_t pi = (int32_t)floor(fx / (2 * s)), pj = (int32_t)floor(fz / (2 * s));
         int32_t i0 = 2 * pi - 4, j0 = 2 * pj - 4;
         int top = L == g_levels - 1;
         for (int32_t j = j0; j < j0 + 8; j++)
@@ -855,12 +879,14 @@ static void draw_airports(const SceneOptions *opt)
     const R3DCam *cam = r3d_camera();
     double range = opt->view_dist == 0 ? 12000 : opt->view_dist == 1 ? 22000 : 34000;
     Airport list[24];
-    int n = airport_list(cam->x, cam->z, range, list, 24);
+    double fx, fz;
+    scene_detail_point(&fx, &fz);
+    int n = airport_list(fx, fz, range, list, 24);
     for (int i = 0; i < n; i++) {
         const Airport *a = &list[i];
-        float d = (float)world_dist(cam->x, cam->z, a->x, a->z);
+        float d = (float)world_dist(fx, fz, a->x, a->z);
         float ext = (float)(a->len * 0.5 + 400);
-        if (d - ext > SL.fog_end * 1.02f) continue;   /* lost in the fog */
+        if ((float)world_dist(cam->x, cam->z, a->x, a->z) - ext > SL.fog_end * 1.02f) continue;   /* lost in the fog */
         if (box_hidden(a->x - ext, a->elev - 5, a->z - ext, a->x + ext, a->elev + 50, a->z + ext)) continue;
         draw_airport(a, d, opt);
     }
@@ -922,8 +948,8 @@ void scene_draw(const Env *env, const SceneOptions *opt, float time_real)
     float rain = env_rain(env, cam->x, cam->z);
     end *= 1 - 0.45f * rain;
     if (env->mode == WX_FOG) end = fminf(end, 2600.0f);   /* a fog mission: the ground fades out past a couple of km */
-    SL.fog_end = end;
-    SL.fog_start = end * (0.25f + 0.2f * (1 - fog));
+    SL.fog_end = end + g_fog_add;
+    SL.fog_start = end * (0.25f + 0.2f * (1 - fog)) + g_fog_add;
     r3d_set_fog(SL.fog_r, SL.fog_g, SL.fog_b, SL.fog_start, SL.fog_end);
     draw_sky(env, opt, time_real);
     r3d_flush();

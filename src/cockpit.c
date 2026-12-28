@@ -17,13 +17,15 @@
 
 /* I_MFDL and I_MFDR are the two side screens (MFCDs), left and right */
 enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_MFDR, I_GEARP, I_RPLATE, I_START, I_LCON, I_MFDL, I_FUEL,
-       I_EGAUGE, I_LIGHTS, I_FUELP, I_CAUTION, I_MCAUTION, I_UFC, I_CDU, I_SWP, I_STBY, I_CANOPY, I_COUNT };
+       I_EGAUGE, I_LIGHTS, I_FUELP, I_CAUTION, I_MCAUTION, I_AHCP, I_FCTL, I_CMSP, I_ELEC, I_ENV, I_RADIO,
+       I_UFC, I_CDU, I_STBY, I_CANOPY, I_COUNT };
 /* these never change, so they are drawn once */
 #define I_FIRST_STATIC I_UFC
 /* K_HOT is a place to touch with nothing drawn (a side screen, the master caution light) */
-enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL, K_HOT };
-#define MAX_CTL 64
-enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_COUNT };
+/* K_FIRE: a red fire T-handle on the glareshield, pulled toward the pilot */
+enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL, K_HOT, K_FIRE };
+#define MAX_CTL 128
+enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_GLARE, FR_COUNT };
 
 typedef struct {
     int kind, action, frame;
@@ -52,7 +54,7 @@ typedef struct {
 
 static Cockpit g_ck[NUM_PLANES];
 static R3DTex *g_tex[I_COUNT];
-static Mesh m_bat, m_plate, m_btn, m_btn_lit, m_knob, m_plunger, m_lever_thr, m_lever_flap, m_lever_park, m_gear, m_pull, m_stick, m_flapsw;
+static Mesh m_bat, m_plate, m_btn, m_btn_lit, m_knob, m_plunger, m_lever_thr, m_lever_flap, m_lever_park, m_gear, m_pull, m_stick, m_flapsw, m_fire, m_fire_lit;
 static int g_parts_built;
 
 /* ---------------------------------------------------------------- small helpers */
@@ -206,6 +208,7 @@ static void draw_vsi(R3DTex *t, float fpm)
 }
 
 static CockpitInfo g_info;
+static float g_info_time;    /* seconds, for blinking lights */
 
 static const char *flap_name(int f) { return f <= 0 ? "UP" : f == 1 ? "MVR" : "DN"; }
 
@@ -333,7 +336,10 @@ static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
         if (g_tad_t <= 0) { g_tad_ok = airport_nearest(a->x, a->z, 2, &g_tad_ap); g_tad_t = 1.0f; }
         if (g_tad_ok) { tx = g_tad_ap.x; tz = g_tad_ap.z; rhdg = g_tad_ap.hdg; have = 1; snprintf(code, sizeof code, "%s", g_tad_ap.code); }
     }
-    if (have) {
+    /* without the navigator (EGI, right console) the map doesn't know where the jet is */
+    int egi = panels_get(SW_EGI);
+    if (!egi) pn_text_c(p, 32, 50, MAMB, "EGI OFF");
+    if (have && egi) {
         double dx = tx - a->x, dz = tz - a->z, dist = sqrt(dx * dx + dz * dz);
         float brg = (float)atan2(dx, dz) - a->heading;
         float rr = (float)(dist / range) * r;
@@ -348,9 +354,9 @@ static void page_tad(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
         snprintf(b, sizeof b, "%d", (int)(dist / (in->metric ? 1000.0 : 1852.0) + 0.5));
         pn_text_r(p, 57, 50, MWHITE, b);
     }
-    /* the locked target, as a small red diamond */
+    /* the locked target, as a small red diamond (sent over the datalink: JTRS on the armament panel) */
     int lk = weapons_lock();
-    if (lk >= 0) {
+    if (lk >= 0 && egi && panels_get(SW_JTRS)) {
         const Target *tl;
         int n = weapons_targets(&tl);
         if (lk < n) {
@@ -444,6 +450,11 @@ static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
     if (!p->t) sm.ts = 4;
     pn_rect(p, TX0, TY0, TW, TH, RGB(34, 38, 36));
     if (!tgp_have()) { pn_text_c(p, 32, 28, MGREY, "NO POD"); return; }
+    if (!panels_tgp_on(a)) {   /* the TGP switch on the armament panel, or no AC power */
+        pn_text_c(p, 32, 24, MAMB, "POD OFF");
+        pn_text_c(&sm, 32, 34, MGREY, panels_ac(a) ? "TGP SWITCH" : "NO POWER");
+        return;
+    }
     double c[3];
     tgp_point(c);
     float range = tgp_range(), tf = tanf(tgp_fov() * 0.5f);
@@ -500,6 +511,18 @@ static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
     pn_text(&sm, TX0 + 1, TY0 + 1, MG, p->t ? FS[tgp_fov_idx()] : FN[tgp_fov_idx()]);
     pn_text_r(&sm, TX0 + TW - 1, TY0 + 1, MG, trk >= 0 ? (p->t ? "PT" : "POINT") : (p->t ? "" : "AREA"));
     if (p->t && tgp_live_weapon() && fmodf(g_tgp_blink, 1.0f) < 0.7f) pn_text_c(&sm, 32, TY0 + 1, MG, "LIVE");
+    /* where the pod points on the jet: a small box, nose up the middle, the dot moving right and
+     * down as the pod turns; LIMIT when it sits on a stop */
+    {
+        float az, el;
+        int lim = tgp_gimbal(&az, &el);
+        float bx = TX0 + TW - 11, by = TY0 + TH - 9, bw = 10, bh = 8;
+        pn_line(p, bx, by, bx + bw, by, 1, MGREY); pn_line(p, bx, by + bh, bx + bw, by + bh, 1, MGREY);
+        pn_line(p, bx, by, bx, by + bh, 1, MGREY); pn_line(p, bx + bw, by, bx + bw, by + bh, 1, MGREY);
+        float dx = bx + bw / 2 + clampf(az / PI_F, -1, 1) * bw / 2, dy = by + 1 + clampf(-el / 1.6f, 0, 1) * (bh - 1);
+        pn_rect(p, dx - 0.75f, dy - 0.75f, 1.5f, 1.5f, lim ? MAMB : MG);
+        if (lim && fmodf(g_tgp_blink, 0.8f) < 0.55f) pn_text_c(&sm, 32, TY0 + TH - 8, MAMB, "LIMIT");
+    }
     /* the bottom row: range, the laser, and what is wrong */
     char b[16];
     if (in->metric) snprintf(b, sizeof b, "%.1fK", range / 1000);
@@ -512,6 +535,11 @@ static void page_tgp(const Pen *p, const Aircraft *a, const CockpitInfo *in, flo
 
 static void mfd_page(const Pen *p, int page, const Aircraft *a, const CockpitInfo *in, float dt)
 {
+    /* the screens need AC power and their computer (CICU on the armament panel) */
+    if (!panels_mfd_on(a)) {
+        pn_text_c(p, 32, 27, MAMB, panels_ac(a) ? "CICU OFF" : "NO POWER");
+        return;
+    }
     switch (page) {
     case PG_TGP: page_tgp(p, a, in, dt); break;
     case PG_TAD: page_tad(p, a, in, dt); break;
@@ -1010,33 +1038,87 @@ static void draw_ufc(R3DTex *t)
 }
 
 /* the keypad and screen on the centre pedestal (64 x 64) */
-static void draw_cdu(R3DTex *t)
+static void draw_cdu(R3DTex *t, int on)
 {
     plate(t, C(36, 38, 40));
     cv_rect(t, 6, 3, 52, 18, C(4, 8, 6));
-    for (int k = 0; k < 4; k++) cv_rect(t, 9, 5 + k * 4, 30 - k * 5, 1, C(70, 235, 100));
+    if (on) for (int k = 0; k < 4; k++) cv_rect(t, 9, 5 + k * 4, 30 - k * 5, 1, C(70, 235, 100));
     for (int r = 0; r < 5; r++)
         for (int k = 0; k < 6; k++) cv_rect(t, 4 + k * 10, 25 + r * 8, 7, 5, C(80, 82, 86));
 }
 
-/* switch panels for the long side consoles (64 x 128): panels split by lines, each with a few
- * switches, knobs and a lamp */
-static void draw_swp(R3DTex *t)
+/* the small switch panels: each switch gets a short name above it and a lamp beside the
+ * panel's title that shows whether it has power. pos are texture pixels (the switch's middle) */
+typedef struct { int id; const char *lab; int x, y; } PanelSw;
+
+static void panel_paint(R3DTex *t, const char *title, int powered, const PanelSw *sw, int n, int tw, int th)
 {
-    plate(t, C(42, 44, 46));
-    px16 line = C(70, 74, 78), sw = C(180, 180, 186), knob = C(20, 20, 22), lab = C(200, 200, 205);
-    for (int p = 0; p < 4; p++) {
-        int y = p * 32;
-        cv_rect(t, 0, y, 64, 1, line);
-        cv_rect(t, 6, y + 4, 22, 2, lab);
-        if (p & 1) {
-            for (int k = 0; k < 3; k++) cv_circle(t, 12 + k * 20, y + 19, 5, knob);
-        } else {
-            for (int k = 0; k < 4; k++) cv_rect(t, 8 + k * 14, y + 13, 3, 10, sw);
-            cv_circle(t, 54, y + 6, 2, p ? C(250, 175, 40) : C(70, 235, 100));
-        }
+    plate(t, C(40, 43, 46));
+    px16 w = C(215, 215, 220), line = C(70, 74, 78);
+    cv_rect(t, 0, 0, tw, 1, line);
+    cv_rect(t, 0, th - 1, tw, 1, line);
+    if (title) {
+        cv_text(t, 3, 2, 1, C(150, 150, 156), title);
+        cv_circle(t, tw - 6, 5.5f, 2.5f, powered ? C(70, 235, 100) : C(40, 46, 42));
+    }
+    for (int i = 0; i < n; i++) {
+        const PanelSw *p = &sw[i];
+        int v = p->id >= 0 ? panels_get(p->id) : 0;
+        px16 c = p->id < 0 || panels_state_good(p->id) ? w : C(250, 175, 40);
+        (void)v;
+        cv_text_c(t, p->x, p->y - (p->id >= KN_UHF_VOL ? 20 : 15), 1, c, p->lab);
     }
 }
+
+/* the armament panel (AHCP) under the left screen (128 x 64): two rows of five switches */
+static const PanelSw AHCP_SW[10] = {
+    {-1, "ARM", 13, 22}, {SW_GUN, "GUN", 38, 22}, {-1, "LASR", 64, 22}, {SW_TGP, "TGP", 90, 22}, {SW_ALT_SCE, "ALT", 115, 22},
+    {SW_HUD_NIGHT, "NGT", 13, 54}, {SW_HUD_STBY, "STBY", 38, 54}, {SW_CICU, "CICU", 64, 54}, {SW_JTRS, "JTRS", 90, 54}, {SW_IFFCC, "IFCC", 115, 54}};
+static void draw_ahcp(R3DTex *t, const Aircraft *a)
+{
+    panel_paint(t, NULL, 0, AHCP_SW, 10, 128, 64);
+    /* master arm and the laser arm light their names red */
+    if (weapons_armed()) cv_text_c(t, 13, 7, 1, C(250, 80, 60), "ARM");
+    if (tgp_laser_armed()) cv_text_c(t, 64, 7, 1, C(250, 80, 60), "LASR");
+    (void)a;
+}
+
+/* left console, in front of the throttles (128 x 64): stability (SAS), attitude control,
+ * anti-skid and the take-off trim button */
+static const PanelSw FCTL_SW[5] = {
+    {SW_YAW_SAS, "YAW", 24, 24}, {SW_PITCH_SAS, "PTCH", 64, 24}, {SW_EAC, "EAC", 104, 24},
+    {SW_ANTISKID, "SKID", 34, 56}, {-1, "TRIM", 94, 56}};
+static void draw_fctl(R3DTex *t, const Aircraft *a) { (void)a; panel_paint(t, NULL, 0, FCTL_SW, 5, 128, 64); }
+
+/* right console, in front of the lights (128 x 64): countermeasures and the flare button */
+static const PanelSw CMSP_SW[4] = {{SW_CMS, "CMS", 24, 24}, {SW_MWS, "MWS", 64, 24}, {SW_JMR, "JMR", 104, 24}, {-1, "FLARE", 64, 56}};
+static void draw_cmsp(R3DTex *t, const Aircraft *a)
+{
+    (void)a;
+    panel_paint(t, NULL, 0, CMSP_SW, 4, 128, 64);
+    char b[8];
+    snprintf(b, sizeof b, "%d", weapons_flares());
+    cv_text(t, 92, 50, 1, weapons_flares() ? C(70, 235, 100) : C(250, 80, 60), b);
+}
+
+/* right console, behind the lights (64 x 64): generators, battery, inverter, and lamps for
+ * AC and DC power */
+static const PanelSw ELEC_SW[5] = {{SW_GEN_L, "L", 12, 30}, {SW_GEN_APU, "APU", 32, 30}, {SW_GEN_R, "R", 52, 30},
+                                   {SW_BATT, "BAT", 17, 58}, {SW_INV, "INV", 47, 58}};
+static void draw_elec(R3DTex *t, const Aircraft *a)
+{
+    panel_paint(t, "ELEC", panels_dc(a), ELEC_SW, 5, 64, 64);
+    cv_text(t, 30, 2, 1, panels_ac(a) ? C(70, 235, 100) : C(70, 70, 74), "AC");
+}
+
+/* behind that (64 x 64): oxygen, pitot heat and the defog knob */
+static const PanelSw ENV_SW[3] = {{SW_OXY, "OXY", 17, 22}, {SW_PITOT, "PITO", 47, 22}, {KN_DEFOG, "DEFOG", 32, 52}};
+static void draw_env(R3DTex *t, const Aircraft *a) { panel_paint(t, NULL, 0, ENV_SW, 3, 64, 64); (void)a; }
+
+/* at the back (64 x 128): the radio's power and volume, then IFF, the keypad screen and the navigator */
+static const PanelSw RADIO_SW[5] = {{SW_UHF, "UHF", 17, 38}, {KN_UHF_VOL, "VOL", 47, 38},
+                                    {SW_IFF, "IFF", 12, 100}, {SW_CDU, "CDU", 32, 100}, {SW_EGI, "EGI", 52, 100}};
+static void draw_radio(R3DTex *t, const Aircraft *a) { panel_paint(t, "RADIO", panels_dc(a) && panels_get(SW_UHF), RADIO_SW, 5, 64, 128); }
 
 /* the small standby gauges beside the HUD (32 x 32) */
 static void draw_stby(R3DTex *t)
@@ -1050,8 +1132,7 @@ static void draw_stby(R3DTex *t)
 static void draw_static(void)
 {
     draw_ufc(g_tex[I_UFC]);
-    draw_cdu(g_tex[I_CDU]);
-    draw_swp(g_tex[I_SWP]);
+    draw_cdu(g_tex[I_CDU], 1);
     draw_stby(g_tex[I_STBY]);
 }
 
@@ -1111,10 +1192,25 @@ static void build_parts(void)
     mesh_box(&m_stick, 0, 0.372f, 0.012f, 0.02f, 0.006f, 0.02f, RGB(40, 40, 43));  /* top with its hat switches */
     mesh_box(&m_stick, 0, 0.36f, 0.03f, 0.008f, 0.006f, 0.006f, RGB(200, 40, 30));
     mesh_box(&m_stick, 0, 0.3f, 0.034f, 0.006f, 0.012f, 0.006f, RGB(60, 60, 64));  /* trigger */
-    Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick};
+    /* the fire T-handle: a stem and a red bar (it glows when that engine burns) */
+    for (int lit = 0; lit < 2; lit++) {
+        Mesh *m = lit ? &m_fire_lit : &m_fire;
+        mesh_init(m, NULL, 0);
+        mesh_box(m, 0, 0, -0.012f, 0.004f, 0.004f, 0.012f, metal);
+        mesh_box(m, 0, 0, -0.03f, 0.022f, 0.007f, 0.007f, lit ? RGB(255, 70, 40) : RGB(190, 30, 24));
+        mesh_box(m, 0, -0.0075f, -0.03f, 0.016f, 0.001f, 0.002f, RGB(30, 30, 30));   /* the black stripe */
+    }
+    glow_all(&m_fire_lit);
+    Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick, &m_fire};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
-    int sizes[I_COUNT][2] = {{6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {6, 6}, {7, 6}, {7, 6}, {7, 8}, {6, 7}, {6, 6}, {6, 6},
-                             {7, 6}, {6, 7}, {6, 7}, {7, 6}, {5, 5}, {6, 5}, {6, 6}, {6, 7}, {5, 5}, {6, 5}};
+    /* each texture's size as powers of two (64 x 64 unless named) */
+    int sizes[I_COUNT][2];
+    for (int i = 0; i < I_COUNT; i++) { sizes[i][0] = 6; sizes[i][1] = 6; }
+    static const int BIG[][3] = {{I_GEARP, 7, 6}, {I_RPLATE, 7, 6}, {I_START, 7, 8}, {I_LCON, 6, 7}, {I_EGAUGE, 7, 6},
+                                 {I_LIGHTS, 6, 7}, {I_FUELP, 6, 7}, {I_CAUTION, 7, 6}, {I_MCAUTION, 5, 5}, {I_UFC, 6, 5},
+                                 {I_STBY, 5, 5}, {I_CANOPY, 6, 5}, {I_AHCP, 7, 6}, {I_FCTL, 7, 6}, {I_CMSP, 7, 6},
+                                 {I_RADIO, 6, 7}};
+    for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
     g_parts_built = 1;
@@ -1198,6 +1294,9 @@ static void face(Cockpit *ck, int fr, int inst, float cx, float cy, float w, flo
     face_at(ck, fr, inst, cx, cy, 0, w, h);
 }
 
+/* the small switch panels have smaller plates under their switches, so their names show */
+static int g_small;
+
 static void add_ctl(Cockpit *ck, int kind, int action, int fr, float x, float y, float z, int index)
 {
     if (ck->nctl >= MAX_CTL) return;
@@ -1211,7 +1310,9 @@ static void add_ctl(Cockpit *ck, int kind, int action, int fr, float x, float y,
     xf_identity(&l);
     l.x = x; l.y = y; l.z = z;
     xf_mul(&c->base, &ck->fr[fr], &l);
-    if (kind == K_SWITCH || kind == K_FLAPSW) fbox(ck, fr, x, y, z - 0.003f, 0.014f, 0.02f, 0.003f, RGB(30, 30, 34));
+    if (g_small) c->rad = 30;
+    if ((kind == K_SWITCH || kind == K_FLAPSW) && g_small) fbox(ck, fr, x, y, z - 0.002f, 0.009f, 0.011f, 0.002f, RGB(30, 30, 34));
+    else if (kind == K_SWITCH || kind == K_FLAPSW) fbox(ck, fr, x, y, z - 0.003f, 0.014f, 0.02f, 0.003f, RGB(30, 30, 34));
     if (kind == K_KNOB) fbox(ck, fr, x, y, z - 0.002f, 0.022f, 0.022f, 0.002f, RGB(35, 35, 38));
 }
 
@@ -1222,6 +1323,27 @@ static void fpt(const Cockpit *ck, int fr, float x, float y, float z, float *o)
     o[0] = (float)f->x + f->rot[0] * x + f->rot[3] * y + f->rot[6] * z;
     o[1] = (float)f->y + f->rot[1] * x + f->rot[4] * y + f->rot[7] * z;
     o[2] = (float)f->z + f->rot[2] * x + f->rot[5] * y + f->rot[8] * z;
+}
+
+/* a small switch panel: its face, and a switch (or knob, or button) where each name is painted */
+static void small_panel(Cockpit *ck, int fr, int inst, float cx, float cy, float w, float h, int tw, int th,
+                        const PanelSw *sw, int n)
+{
+    face(ck, fr, inst, cx, cy, w, h);
+    g_small = 1;
+    for (int i = 0; i < n; i++) {
+        const PanelSw *p = &sw[i];
+        float x = cx - w / 2 + p->x / (float)tw * w, y = cy + h / 2 - p->y / (float)th * h;
+        int kind = K_SWITCH, act = ACT_PANEL0 + p->id;
+        if (p->id < 0) {
+            if (!strcmp(p->lab, "ARM")) act = ACT_MASTER_ARM;
+            else if (!strcmp(p->lab, "LASR")) act = ACT_LASER;
+            else if (!strcmp(p->lab, "TRIM")) { act = ACT_TOTRIM; kind = K_BUTTON; }
+            else { act = ACT_FLARE; kind = K_BUTTON; }
+        } else if (p->id >= KN_UHF_VOL) kind = K_KNOB;
+        add_ctl(ck, kind, act, fr, x, y, 0, i);
+    }
+    g_small = 0;
 }
 
 /* the A-10's single seat cockpit: a front panel with the flight instruments, a canopy switch,
@@ -1352,8 +1474,8 @@ static void build(Cockpit *ck, int type)
         fbox(ck, FR_PANEL, 0, 0.19f, -0.09f, 0.08f, 0.02f, 0.025f, RGB(26, 27, 28));
         face_at(ck, FR_PANEL, I_UFC, 0, 0.19f, -0.115f, 0.15f, 0.036f);
         for (int side = -1; side <= 1; side += 2) {
-            fbox(ck, FR_PANEL, side * 0.21f, 0.2f, -0.09f, 0.026f, 0.026f, 0.015f, RGB(26, 27, 28));
-            face_at(ck, FR_PANEL, I_STBY, side * 0.21f, 0.2f, -0.105f, 0.042f, 0.042f);
+            fbox(ck, FR_PANEL, side * 0.195f, 0.2f, -0.09f, 0.026f, 0.026f, 0.015f, RGB(26, 27, 28));
+            face_at(ck, FR_PANEL, I_STBY, side * 0.195f, 0.2f, -0.105f, 0.042f, 0.042f);
         }
         /* behind the seat: the seat's back and head box, a wall, and the top of the plane going
          * back behind the canopy, so looking over a shoulder shows the jet, not a hole */
@@ -1432,7 +1554,28 @@ static void build(Cockpit *ck, int type)
             add_ctl(ck, i == 5 ? K_KNOB : K_SWITCH, A[i], FR_ROVER, x, y, 0, i);
         }
     }
-    face(ck, FR_ROVER, I_SWP, 0, -0.41f, 0.13f, 0.4f);
+    /* the smaller panels (added in v0.61): armament under the left screen, flight controls in
+     * front of the throttles, countermeasures in front of the lights, then electrics, oxygen and
+     * pitot heat, and the radios down the right console */
+    small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
+    small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 5);
+    small_panel(ck, FR_ROVER, I_CMSP, 0, 0.17f, 0.13f, 0.09f, 128, 64, CMSP_SW, 4);
+    small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
+    small_panel(ck, FR_ROVER, I_ENV, 0, -0.32f, 0.13f, 0.12f, 64, 64, ENV_SW, 3);
+    small_panel(ck, FR_ROVER, I_RADIO, 0, -0.47f, 0.13f, 0.16f, 64, 128, RADIO_SW, 5);
+    /* the three fire handles standing on the glareshield's top, at its left end: left engine,
+     * APU, and the right engine's at the right end */
+    {
+        float o[3];
+        fpt(ck, FR_PANEL, 0, 0.17f, -0.03f, o);
+        ck->fr[FR_GLARE] = frame_tilt(o[0], o[1], o[2], 0.12f + PI_F * 0.5f);
+        static const float FX[3] = {-0.32f, -0.262f, 0.32f};
+        static const int FA[3] = {SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R};
+        for (int i = 0; i < 3; i++) {
+            fbox(ck, FR_GLARE, FX[i], 0, -0.002f, 0.024f, 0.012f, 0.002f, RGB(30, 30, 30));
+            add_ctl(ck, K_FIRE, ACT_PANEL0 + FA[i], FR_GLARE, FX[i], 0, 0, i);
+        }
+    }
     for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.02f : -0.02f, 0, 0.02f, e);
     add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.05f, 0, 0.085f, 100);
     add_ctl(ck, K_SWITCH, ACT_CUT_L, FR_OVERHEAD, -0.03f, -0.07f, 0, 0);
@@ -1487,6 +1630,12 @@ static float target_of(const Ctl *c, const Aircraft *a)
     case ACT_HDG: return a->ap_hdg * 4.0f;
     case ACT_ALT: return a->ap_alt / 30.48f * 0.25f;
     case ACT_SPD: return a->ap_spd * 0.25f;
+    case ACT_MASTER_ARM: return weapons_armed() ? 1.0f : 0.0f;
+    case ACT_LASER: return tgp_laser_armed() ? 1.0f : 0.0f;
+    }
+    if (c->action >= ACT_PANEL0 && c->action < ACT_COUNT) {
+        int id = c->action - ACT_PANEL0, v = panels_get(id);
+        return c->kind == K_KNOB ? v * 0.9f : (float)v;
     }
     return 0;
 }
@@ -1499,6 +1648,8 @@ static int lit_of(const Ctl *c, const Aircraft *a)
     case ACT_ENGINE: return g_info.autostart;
     case ACT_START_L: return a->eng_state[0] != SYS_OFF;
     case ACT_START_R: return a->eng_state[1] != SYS_OFF;
+    case ACT_PANEL0 + SW_FIRE_L: return weapons_engine_fire(0);
+    case ACT_PANEL0 + SW_FIRE_R: return weapons_engine_fire(1);
     }
     return 0;
 }
@@ -1516,7 +1667,13 @@ static void paint_gauge(int i, void *user)
     const GaugeJob *j = user;
     const Aircraft *a = j->a;
     switch (i) {
-    case G_ATT: draw_att(g_tex[I_ATT], a->pitch, a->bank); break;
+    case G_ATT:
+        draw_att(g_tex[I_ATT], a->pitch, a->bank);
+        if (!panels_ac(a) && !(panels_dc(a) && panels_get(SW_INV))) {   /* no power: the red OFF flag */
+            cv_rect(g_tex[I_ATT], 8, 26, 20, 11, C(200, 40, 30));
+            cv_text(g_tex[I_ATT], 9, 28, 1, C(240, 240, 240), "OFF");
+        }
+        break;
     case G_HDG: draw_hdg(g_tex[I_HDG], a->heading, a->ap_hdg); break;
     case G_EGAUGE: draw_egauge(g_tex[I_EGAUGE], a); break;
     case G_ASI: draw_asi(g_tex[I_ASI], j->kt, j->kt_max); break;
@@ -1543,7 +1700,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     (void)sp;
     /* the round gauges and plain panels only read the plane and paint their own picture, so the
        other cores paint them while this one does the two screens (which read the weapons and the pod) */
-    GaugeJob gj = {a, in, a->ias * (metric ? 3.6f : 1.944f), metric ? 800.0f : 450.0f,
+    GaugeJob gj = {a, in, panels_ias(a) * (metric ? 3.6f : 1.944f), metric ? 800.0f : 450.0f,
                    (float)a->y * (metric ? 1.0f : 3.281f)};
     /* (with software drawing the other cores are busy with the picture, so they are painted here) */
     int par = r3d_uses_gpu();
@@ -1567,7 +1724,25 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         if (fuel_t <= 0 || fk != fuel_key) { draw_fuelp(g_tex[I_FUELP], a, in); fuel_key = fk; fuel_t = 0.25f; }
         static float mc_time;
         mc_time += dt;
+        g_info_time = mc_time;
         draw_mcaution(g_tex[I_MCAUTION], in->master_caution, mc_time);
+        /* the small switch panels: redrawn when a switch moves or the power changes */
+        static unsigned sw_key = ~0u;
+        static int fl_key = -1;
+        unsigned sk = (unsigned)panels_ac(a) | (unsigned)panels_dc(a) << 1 | (unsigned)weapons_armed() << 2 |
+                      (unsigned)tgp_laser_armed() << 3;
+        for (int i = 0; i < SW_COUNT; i++) sk = sk * 31u + (unsigned)panels_get(i);
+        if (sk != sw_key || fl_key != weapons_flares()) {
+            sw_key = sk;
+            fl_key = weapons_flares();
+            draw_ahcp(g_tex[I_AHCP], a);
+            draw_fctl(g_tex[I_FCTL], a);
+            draw_cmsp(g_tex[I_CMSP], a);
+            draw_elec(g_tex[I_ELEC], a);
+            draw_env(g_tex[I_ENV], a);
+            draw_radio(g_tex[I_RADIO], a);
+            draw_cdu(g_tex[I_CDU], panels_get(SW_CDU) && panels_dc(a));
+        }
     }
 
     /* the cockpit lights knob: floodlights over the panels at night, and how bright the
@@ -1655,6 +1830,15 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             }
             mesh = &m_pull;
             break;
+        case K_FIRE:
+            m = b;
+            {
+                float d = c->anim * 0.03f;   /* pulled: it stands up out of the glareshield */
+                m.x -= b.rot[6] * d; m.y -= b.rot[7] * d; m.z -= b.rot[8] * d;
+            }
+            /* it glows while that engine burns, blinking so the eye finds it */
+            mesh = lit_of(c, a) && (int)(g_info_time * 3) % 2 == 0 ? &m_fire_lit : &m_fire;
+            break;
         case K_GEAR:
             xf_local(&m, &b, 0, 0, 0, 0, (c->anim - 0.5f) * 0.9f);
             mesh = &m_gear;
@@ -1666,7 +1850,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             break;
         }
         }
-        if (mesh) mesh_draw_ex(mesh, &m, NULL, 0, mesh == &m_btn_lit ? 1.0f : light);
+        if (mesh) mesh_draw_ex(mesh, &m, NULL, 0, mesh == &m_btn_lit || mesh == &m_fire_lit ? 1.0f : light);
         /* remember where it is on the screen, for touching */
         float sx, sy, dep;
         if (r3d_project(b.x, b.y, b.z, &sx, &sy, &dep) && dep > 0.05f) {
@@ -1753,7 +1937,8 @@ static const char *NAMES[ACT_COUNT] = {"", "Throttle", "Flaps", "Landing gear", 
     "APU", "Left fuel pump", "Right fuel pump", "Start left engine", "Start right engine",
     "Left throttle", "Right throttle", "Canopy",
     "Taxi light", "Cockpit lights", "Drop tank feed", "Crossfeed", "Bingo fuel", "Master caution",
-    "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm", "Ejection handle"};
+    "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm", "Ejection handle",
+    "Laser arm", "Flares", "Take-off trim"};
 
 static const char *sys_word(int st) { return st == SYS_RUN ? "RUNNING" : st == SYS_STARTING ? "STARTING" : "OFF"; }
 
@@ -1795,7 +1980,16 @@ const char *cockpit_label(const Aircraft *a)
     case ACT_MCAUTION: snprintf(buf, sizeof buf, "%s: %s", n, g_info.master_caution ? "press to reset" : "off"); break;
     case ACT_EJECT: snprintf(buf, sizeof buf, "%s: pull twice to eject", n); break;
     case ACT_MFD_L: case ACT_MFD_R: snprintf(buf, sizeof buf, "%s: %s", n, PAGE_NAME[g_page[c->action == ACT_MFD_R]]); break;
-    default: snprintf(buf, sizeof buf, "%s %s", n, target_of(c, a) > 0.5f ? "ON" : "OFF"); break;
+    case ACT_MASTER_ARM: snprintf(buf, sizeof buf, "%s %s", n, weapons_armed() ? "ARM" : "SAFE"); break;
+    case ACT_LASER: snprintf(buf, sizeof buf, "%s %s", n, tgp_laser_armed() ? "ARM" : "SAFE"); break;
+    case ACT_FLARE: snprintf(buf, sizeof buf, "%s: %d left", n, weapons_flares()); break;
+    case ACT_TOTRIM: snprintf(buf, sizeof buf, "%s button", n); break;
+    default:
+        if (c->action >= ACT_PANEL0) {
+            int id = c->action - ACT_PANEL0;
+            snprintf(buf, sizeof buf, "%s %s", panels_name(id), panels_state(id));
+        } else snprintf(buf, sizeof buf, "%s %s", n, target_of(c, a) > 0.5f ? "ON" : "OFF");
+        break;
     }
     return buf;
 }
@@ -1807,8 +2001,12 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
     if (g_type_drawn != a->type) return 0;
     Cockpit *ck = get(a->type);
     int n = 0;
+    /* the main controls first, then the small panels' switches (the HUD leaves out tags that overlap) */
+    for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < ck->nctl && n < max; i++) {
         const Ctl *c = &ck->ctl[i];
+        int small = c->action >= ACT_LASER || c->action == ACT_MASTER_ARM;
+        if (small != pass) continue;
         if (c->sx < 0 || c->sx > SCREEN_W || c->sy < 0 || c->sy > SCREEN_H) continue;
         CockpitTag *t = &out[n];
         t->x = c->sx; t->y = c->sy; t->state = 0; t->text = NULL;
@@ -1838,6 +2036,22 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_BINGO: t->text = "BINGO"; t->state = a->fuel <= a->bingo ? 2 : 0; break;
         case ACT_MCAUTION: t->text = "MASTER CAUTION"; t->state = g_info.master_caution ? 3 : 0; break;
         case ACT_EJECT: t->text = "EJECT"; t->state = 3; break;
+        case ACT_MASTER_ARM: t->text = weapons_armed() ? "MASTER ARM" : "MASTER SAFE"; t->state = weapons_armed() ? 2 : 0; break;
+        case ACT_LASER: t->text = tgp_laser_armed() ? "LASER ARM" : "LASER SAFE"; t->state = tgp_laser_armed(); break;
+        case ACT_FLARE: t->text = "FLARE"; t->state = weapons_flares() ? 0 : 3; break;
+        case ACT_TOTRIM: t->text = "T/O TRIM"; break;
+        default:
+            if (c->action >= ACT_PANEL0 && c->action < ACT_COUNT) {
+                /* "GUN ARM", "OXY OFF": the switch's name and where it is, coloured when it is not
+                 * where it usually is for flying */
+                static char tb[MAX_CTL][20];
+                int id = c->action - ACT_PANEL0;
+                snprintf(tb[i], sizeof tb[i], "%s %s", panels_tag(id), panels_state(id));
+                t->text = tb[i];
+                int fire = (id == SW_FIRE_L && weapons_engine_fire(0)) || (id == SW_FIRE_R && weapons_engine_fire(1));
+                t->state = fire ? 3 : panels_state_good(id) ? 0 : (id >= SW_FIRE_L && id <= SW_FIRE_R) ? 3 : 2;
+            }
+            break;
         }
         if (t->text) n++;
     }
