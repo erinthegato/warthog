@@ -35,6 +35,8 @@ static const SwInfo INFO[SW_COUNT] = {
     [SW_IFF] = {"IFF", "IFF", "OFF", "NORM", 2, 1},
     [SW_CDU] = {"Keypad screen (CDU)", "CDU", "OFF", "ON", 2, 1},
     [SW_EGI] = {"Navigator (EGI)", "EGI", "OFF", "ON", 2, 1},
+    [SW_HMCS] = {"Helmet sight (HMCS)", "HMCS", "OFF", "ON", 2, 0},
+    [SW_NVG] = {"Night vision goggles", "NVG", "OFF", "ON", 2, 0},
     [SW_FIRE_L] = {"Left engine fire handle", "FIRE L", "IN", "PULLED", 2, 0},
     [SW_FIRE_APU] = {"APU fire handle", "FIRE APU", "IN", "PULLED", 2, 0},
     [SW_FIRE_R] = {"Right engine fire handle", "FIRE R", "IN", "PULLED", 2, 0},
@@ -64,17 +66,19 @@ static int ok(int id)
     return id >= 0 && id < SW_COUNT;
 }
 
-int panels_get(int id) { return ok(id) ? P.v[id] : 0; }
+/* the goggles switch is the game's own night vision setting, so the NVG button and it agree */
+int panels_get(int id) { return !ok(id) ? 0 : id == SW_NVG ? G.nvg != 0 : P.v[id]; }
 int panels_steps(int id) { return ok(id) ? INFO[id].steps : 2; }
 const char *panels_name(int id) { return ok(id) ? INFO[id].name : ""; }
 const char *panels_tag(int id) { return ok(id) ? INFO[id].tag : ""; }
-int panels_state_good(int id) { return ok(id) && P.v[id] == INFO[id].normal; }
+int panels_state_good(int id) { return ok(id) && panels_get(id) == INFO[id].normal; }
 
 int panels_set(int id, int v)
 {
     if (!ok(id)) return 0;
     int n = INFO[id].steps;
     P.v[id] = v < 0 ? 0 : v >= n ? n - 1 : v;
+    if (id == SW_NVG) G.nvg = P.v[id];
     return P.v[id];
 }
 
@@ -82,7 +86,7 @@ const char *panels_state(int id)
 {
     static char b[8];
     if (!ok(id)) return "";
-    if (INFO[id].off) return P.v[id] ? INFO[id].on : INFO[id].off;
+    if (INFO[id].off) return panels_get(id) ? INFO[id].on : INFO[id].off;
     if (id == KN_DEFOG) { static const char *K[4] = {"OFF", "LOW", "MED", "HIGH"}; return K[P.v[id] & 3]; }
     b[0] = (char)('0' + P.v[id]); b[1] = 0;
     return b;

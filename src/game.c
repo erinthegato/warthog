@@ -741,6 +741,12 @@ static void panel_action(Aircraft *a, int id, int delta)
     v = panels_set(id, v);
     /* (the big label over the view already says the new position) */
     /* what some of them do at once */
+    if (id == SW_NVG) toast(v ? RGB(150, 255, 150) : RGB(200, 230, 255), v ? "Night vision on" : "Night vision off");
+    if (id == SW_HMCS) {
+        if (!v) toast(RGB(200, 230, 255), "Helmet sight off");
+        else if (!panels_ac(a)) toast(RGB(255, 200, 90), "Helmet sight on, but it needs AC power (generators)");
+        else toast(RGB(150, 255, 150), "Helmet sight on: look at a target, then press Square with master arm on to lock it");
+    }
     if (id == SW_EAC && !v && a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off: it needs EAC on (left console)"); }
     if ((id == SW_GEN_L || id == SW_GEN_R || id == SW_GEN_APU) && !panels_ac(a) && (a->engine_on || a->apu_state == SYS_RUN))
         toast(RGB(255, 200, 90), "No AC power: the HUD, screens and pod are off. Generators are on the right console");

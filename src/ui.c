@@ -462,6 +462,7 @@ static int cockpit_tip(const Aircraft *a, CockpitTag *t, int *n)
     *n = cockpit_tags(a, t, 96);
     /* looking straight ahead (flying): no label at all */
     if (!(G.look_pitch < -0.12f || fabsf(G.look_yaw) > 0.2f || G.cock_zoom_shown > 1.2f)) return -1;
+    if (weapons_hmcs_target() >= 0) return -1;   /* the helmet sight holds a target there instead */
     float cx = SCREEN_W / 2.0f, cy = SCREEN_H / 2.0f, bd = TIP_REACH * TIP_REACH;
     int best = -1;
     for (int i = 0; i < *n; i++) {
@@ -635,6 +636,7 @@ static void hud_fly(void)
         weapons_hud(cockpit, level);
         campaign_hud(cockpit);
     }
+    if (cockpit) weapons_hmcs();
     /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
     training_hud(cockpit);

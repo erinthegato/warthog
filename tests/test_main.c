@@ -210,7 +210,7 @@ static void tap_osb(int i)
 static int look_tap(int act)
 {
     float best = 1e9f, by = 0, bp = 0;
-    for (float yaw = -1.6f; yaw <= 1.61f; yaw += 0.2f)
+    for (float yaw = -2.6f; yaw <= 2.61f; yaw += 0.2f)
         for (float pit = -0.9f; pit <= 0.31f; pit += 0.15f) {
             float x, y;
             look(yaw, pit);
@@ -264,6 +264,45 @@ static void test_switch_panels(void)
     CHECK(!a->apu_sw, "the APU should not start with its fire handle pulled");
     CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "APU fire handle back in");
     CHECK(!panels_get(SW_FIRE_APU), "APU fire handle in");
+
+    /* the helmet panel at the very back of the right console: the HMCS and the goggles */
+    CHECK(!panels_get(SW_HMCS) && !panels_get(SW_NVG), "helmet sight and goggles start off");
+    CHECK(look_tap(ACT_PANEL0 + SW_HMCS), "HMCS switch at the back of the right console");
+    CHECK(panels_get(SW_HMCS), "helmet sight on");
+    printf("    helmet panel seen at look %.2f %.2f\n", G.look_yaw, G.look_pitch);
+    CHECK(G.look_yaw > 1.2f, "the helmet panel should be to the right and behind (look %.2f)", G.look_yaw);
+    {
+        /* for the picture: turn a little more so the switch sits in the middle, and zoom in */
+        int spring = G.set.look_spring;
+        G.set.look_spring = 0;
+        G.cock_zoom = 2;
+        run(1);
+        float best = 1e9f, by = G.look_yaw, bp = G.look_pitch, y0 = G.look_yaw, p0 = G.look_pitch;
+        for (float dy = -0.2f; dy <= 0.21f; dy += 0.02f)
+            for (float dp = -0.2f; dp <= 0.21f; dp += 0.02f) {
+                float x, y;
+                look(y0 + dy, p0 + dp);
+                soft_draw = 1; frame(); soft_draw = 0;
+                if (!cockpit_find_action(ACT_PANEL0 + SW_HMCS, &x, &y)) continue;
+                float d = fabsf(x - SCREEN_W / 2) + fabsf(y - SCREEN_H / 2);
+                if (d < best) { best = d; by = y0 + dy; bp = p0 + dp; }
+            }
+        look(by, bp);
+        snap("06m_helmet_panel");
+        CHECK(ui_cockpit_tip() && strstr(ui_cockpit_tip(), "Helmet"), "the label in the middle should be the helmet sight's (%s)", ui_cockpit_tip() ? ui_cockpit_tip() : "none");
+        G.cock_zoom = 1;
+        run(1);
+        G.set.look_spring = spring;
+        look(y0, p0);
+    }
+    CHECK(tap_action(ACT_PANEL0 + SW_NVG), "NVG switch beside it");
+    CHECK(G.nvg, "the NVG switch should turn night vision on");
+    CHECK(tap_action(ACT_PANEL0 + SW_NVG), "NVG switch again");
+    CHECK(!G.nvg, "and off again");
+    G.nvg = 1;
+    CHECK(panels_get(SW_NVG), "the NVG switch follows the NVG button");
+    G.nvg = 0;
+    panels_set(SW_HMCS, 0);
     look(0, 0);
 }
 
@@ -750,6 +789,57 @@ static void weapons_test(const Airport *ap)
             for (int i = 0; i < 60 * 4; i++) { aim_at(ti, 0.05f); frame(); }
             snap("65_burning_wrecks");
         }
+    }
+
+    /* the helmet sight: look at a tank off to the right, it gets picked out, Square locks it */
+    {
+        int ti = nearest_target(TGT_TANK, rx, rz);
+        const Target *t; weapons_targets(&t);
+        /* diving past the range, which is off to the side; put back in the same place for each look */
+#define HM_PLACE() do { setup_run(ti, 0.3f, 2500, 600, 140); rot_from_hpb(a->rot, 0.3f - 0.5f, -0.22f, 0); \
+                        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 140; } while (0)
+        HM_PLACE();
+        (void)t;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        weapons_set_lock(-1);
+        soft_draw = 1; frame(); soft_draw = 0;
+        CHECK(weapons_hmcs_target() < 0, "with the HMCS switch off, nothing is picked");
+        panels_set(SW_HMCS, 1);
+        /* turn the head until a target sits under the helmet's cross (the look stays put) */
+        int spring = G.set.look_spring;
+        G.set.look_spring = 0;
+        int hm = -1;
+        float hy = 0, hp = 0, hscore = -1e9f;
+        for (float yaw = -1.5f; yaw <= 1.51f; yaw += 0.1f)
+            for (float pit = -0.6f; pit <= 0.41f; pit += 0.1f) {
+                look(yaw, pit);
+                HM_PLACE();
+                soft_draw = 1; frame(); soft_draw = 0;
+                float score = -fabsf(fabsf(yaw) - 0.5f) - fabsf(pit);   /* half a radian off the nose: clear of the HUD */
+                if (weapons_hmcs_target() >= 0 && score > hscore) { hscore = score; hy = yaw; hp = pit; }
+            }
+        /* then finely round the best one */
+        for (float yaw = hy - 0.1f; yaw <= hy + 0.1f && hscore > -1e9f; yaw += 0.02f)
+            for (float pit = hp - 0.1f; pit <= hp + 0.1f && hm < 0; pit += 0.02f) {
+                look(yaw, pit);
+                HM_PLACE();
+                soft_draw = 1; frame(); soft_draw = 0;
+                hm = weapons_hmcs_target();
+            }
+        CHECK(hm >= 0, "looking at the range, the helmet sight should pick out a target (%d)", hm);
+        printf("    helmet picked a target at look %.2f %.2f\n", G.look_yaw, G.look_pitch);
+        CHECK(fabsf(G.look_yaw) > 0.3f, "the tanks should be off to the side, away from the HUD (look %.2f)", G.look_yaw);
+        HM_PLACE();
+        snap("62b_helmet_sight");
+#undef HM_PLACE
+        press(BTN_SQUARE);
+        CHECK(hm >= 0 && weapons_lock() == hm && t[hm].marked, "Square with the helmet on a target should lock it (lock %d, want %d)", weapons_lock(), hm);
+        look(0, 0);
+        panels_set(SW_HMCS, 0);
+        soft_draw = 1; frame(); soft_draw = 0;
+        CHECK(weapons_hmcs_target() < 0, "HMCS off again: nothing picked");
+        weapons_set_lock(-1);
+        G.set.look_spring = spring;
     }
 
     /* a Mk-82 on a tank: level at 700 m, let go when the bomb dot is on it */

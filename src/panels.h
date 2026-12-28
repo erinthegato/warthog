@@ -39,6 +39,9 @@ enum {
     SW_IFF,        /* identification: lets the controllers and the JTAC know who you are */
     SW_CDU,        /* the keypad screen on the centre pedestal */
     SW_EGI,        /* the inertial and GPS navigator: the map's own position and autopilot NAV */
+    /* helmet panel, at the back of the right console */
+    SW_HMCS,       /* the helmet sight: a cross where you look, and it picks out targets under it */
+    SW_NVG,        /* night vision goggles (the same as the NVG button: G.nvg) */
     /* fire handles (pulled = 1): shut off fuel and fire the bottle */
     SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R,
     /* knobs (several steps) */

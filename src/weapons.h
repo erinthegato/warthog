@@ -78,6 +78,10 @@ int weapons_to_screen(double x, double y, double z, float *sx, float *sy);
 void weapons_draw_helo(double x, double y, double z, float hdg, float pitch, float bank, float rotor);
 /* 2D: the gun pipper, bomb fall line, target boxes and the weapons panel */
 void weapons_hud(int cockpit, int level);
+/* the helmet sight (HMCS): drawn over the cockpit view; the enemy under its cross, or -1 */
+void weapons_hmcs(void);
+int weapons_hmcs_on(void);
+int weapons_hmcs_target(void);
 /* targets, for missions and tests */
 int weapons_add_target(int kind, double x, double z, float hdg);
 int weapons_targets(const Target **list);

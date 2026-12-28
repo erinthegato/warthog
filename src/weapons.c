@@ -21,6 +21,7 @@
 #include "damage.h"
 #include "panels.h"
 #include "cdu.h"
+#include "cockpit.h"
 
 #define GRAVITY 9.81f
 #define GUN_RATE 65.0f          /* rounds a second (3,900 a minute) */
@@ -639,6 +640,7 @@ static void update_aim(void)
 }
 
 /* the next target near the nose, after the one locked now */
+static int hmcs_lock(void);
 static int next_lock(int from)
 {
     const Aircraft *a = &G.ac;
@@ -780,7 +782,7 @@ unsigned weapons_input(const Input *in, float dt)
         weapons_next();
         audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
     }
-    if (in->pressed & BTN_SQUARE) {
+    if ((in->pressed & BTN_SQUARE) && !hmcs_lock()) {
         int n = next_lock(W.lock);
         if (n < 0) toast(RGB(255, 200, 90), "No target in front of the nose (within 9 km)");
         else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
@@ -810,7 +812,7 @@ int weapons_ext_input(const Input *in)
         weapons_next();
         audio_play(SND_CLICK_KNOB, 0.6f, 1.0f);
     }
-    if (p & EXT_LOCK) {
+    if ((p & EXT_LOCK) && !hmcs_lock()) {
         int n = next_lock(W.lock);
         if (n < 0) toast(RGB(255, 200, 90), "No target in front of the nose (within 9 km)");
         else { W.lock = n; audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
@@ -2704,6 +2706,107 @@ static void fmt_km(char *b, int n, double m)
 {
     if (G.set.units == 0) snprintf(b, n, "%.1f NM", m / 1852.0);
     else snprintf(b, n, "%.1f KM", m / 1000.0);
+}
+
+/* ------------------------------------------------------------------ the helmet sight (HMCS) */
+
+/* the helmet sight puts a cross where the pilot looks (the middle of the screen in the cockpit
+ * view) and picks out the enemy under it: a box and its name. Square, with master arm on, locks
+ * that one, so the pod and the Mavericks go to it. It needs its switch (back of the right
+ * console) and AC power, and it hides under a zoomed screen or the pod's live picture. */
+#define HM_PICK_PX 46        /* how near the cross a target has to be, in pixels */
+#define HM_RANGE 8000.0      /* metres */
+static int hm_pick = -1;
+
+int weapons_hmcs_on(void)
+{
+    const Aircraft *a = &G.ac;
+    return a10() && !a->crashed && view_in_cockpit() && panels_get(SW_HMCS) && panels_ac(a) &&
+           cockpit_mfd_zoomed() < 0 && !cockpit_tgp_live(NULL, NULL, NULL);
+}
+
+int weapons_hmcs_target(void)
+{
+    if (!weapons_hmcs_on() || hm_pick < 0 || hm_pick >= ntg) return -1;
+    const Target *t = &tg[hm_pick];
+    return t->alive && !t->hidden && !t->side ? hm_pick : -1;
+}
+
+/* nothing but air between the pilot's eye and the target */
+static int eye_sees(const Target *t)
+{
+    const Aircraft *a = &G.ac;
+    double ex = a->x, ey = a->y + 1.5, ez = a->z;
+    double dx = t->x - ex, dy = t->y + 1.5 - ey, dz = t->z - ez;
+    for (int k = 1; k < 10; k++) {
+        double f = k / 10.0, x = ex + dx * f, z = ez + dz * f;
+        if (ey + dy * f < scene_ground(x, z) + 0.5) return 0;
+    }
+    return 1;
+}
+
+/* Square with the helmet on a target: lock it (and mark it, so the HUD shows it from now on) */
+static int hmcs_lock(void)
+{
+    int i = weapons_hmcs_target();
+    if (i < 0) return 0;
+    tg[i].marked = 1;
+    W.lock = i;
+    audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f);
+    toast(RGB(150, 255, 150), "Helmet: %s locked", TK[tg[i].kind].name);
+    return 1;
+}
+
+void weapons_hmcs(void)
+{
+    hm_pick = -1;
+    if (!weapons_hmcs_on()) return;
+    const Aircraft *a = &G.ac;
+    float cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.5f, sx, sy;
+    u32 g = RGBA(110, 255, 140, 230), g2 = RGBA(110, 255, 140, 140);
+    /* the enemy nearest the cross */
+    float best = HM_PICK_PX * HM_PICK_PX, bx = 0, by = 0;
+    int pick = -1;
+    for (int i = 0; i < ntg; i++) {
+        const Target *t = &tg[i];
+        if (!t->alive || t->hidden || t->side || t->kind == TGT_PILOT) continue;
+        double dx = t->x - a->x, dy = t->y - a->y, dz = t->z - a->z;
+        if (dx * dx + dy * dy + dz * dz > HM_RANGE * HM_RANGE) continue;
+        if (!to_screen(t->x, t->y + 1.5, t->z, &sx, &sy)) continue;
+        float d2 = (sx - cx) * (sx - cx) + (sy - cy) * (sy - cy);
+        if (d2 < best) { best = d2; pick = i; bx = sx; by = sy; }
+    }
+    if (pick >= 0 && !eye_sees(&tg[pick])) pick = -1;
+    hm_pick = pick;
+    /* the cross: hidden while you look through the HUD (it has its own) or read a cockpit label */
+    int thru_hud = fabsf(G.look_yaw) < 0.2f && G.look_pitch > -0.12f && G.look_pitch < 0.22f;
+    if (!thru_hud && !ui_cockpit_tip() && pick < 0) {
+        gfx_ring(cx, cy, 20, 1.4f, g2);
+        gfx_line(cx - 30, cy, cx - 10, cy, 1.6f, g); gfx_line(cx + 10, cy, cx + 30, cy, 1.6f, g);
+        gfx_line(cx, cy - 30, cx, cy - 10, 1.6f, g); gfx_line(cx, cy + 10, cx, cy + 30, 1.6f, g);
+        gfx_circle(cx, cy, 1.6f, g);
+    }
+    /* the locked target, wherever it is in view, when the HUD isn't already boxing it */
+    if (!W.armed && W.lock >= 0 && W.lock < ntg && W.lock != pick && tg[W.lock].alive &&
+        to_screen(tg[W.lock].x, tg[W.lock].y + 1.5, tg[W.lock].z, &sx, &sy))
+        gfx_frame(sx - 11, sy - 11, 22, 22, 1.6f, g2);
+    if (pick < 0) return;
+    /* the picked one: corner brackets, its name and range, and what Square does */
+    const Target *t = &tg[pick];
+    float r = 16, k = 6;
+    for (int qx = -1; qx <= 1; qx += 2)
+        for (int qy = -1; qy <= 1; qy += 2) {
+            float x = bx + qx * r, y = by + qy * r;
+            gfx_line(x, y, x - qx * k, y, 2, g);
+            gfx_line(x, y, x, y - qy * k, 2, g);
+        }
+    char d[24], b[64];
+    fmt_km(d, sizeof d, sqrt((t->x - a->x) * (t->x - a->x) + (t->z - a->z) * (t->z - a->z)));
+    snprintf(b, sizeof b, "%s  %s", TK[t->kind].name, d);
+    gfx_circle(cx, cy, 1.6f, g);   /* the cross shrinks to a dot while it holds a target */
+    const char *hint = pick == W.lock ? "LOCKED" : W.armed ? "SQUARE: LOCK" : "ARM TO LOCK";
+    gfx_text(bx + r + 8, by - 13, 12, g, b);
+    gfx_text(bx + r + 8, by + 2, 12, pick == W.lock ? g : g2, hint);
 }
 
 void weapons_hud(int cockpit, int level)
