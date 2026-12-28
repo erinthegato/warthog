@@ -55,6 +55,7 @@ const char *btn_label(int bit);                      /* "X", "O", "Square", ... 
 void btn_assign(int j, int b);
 void btn_reset(void);
 float gun_volume(void);                              /* Settings > Gun volume, 0..1 */
+float sound_doppler(float toward);                   /* pitch change for a source coming toward you (m/s) */
 
 enum { JOB_PAX, JOB_CARGO, JOB_MAIL };
 

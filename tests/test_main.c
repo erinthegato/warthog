@@ -121,6 +121,10 @@ static void log_ac(const char *tag)
            a->flaps, a->on_ground, a->stall, a->ap_on, a->crashed, a->crashed ? a->crash_reason : "");
 }
 
+/* how bright the last sound heard by listen() was: the loudness of its quick changes over its
+ * loudness. A muffled sound (its high notes filtered off) scores lower */
+static float heard_bright;
+
 /* mixes some sound, saves it as a .wav next to the screenshots, and says how loud it was (0..1) */
 static float listen(const char *name, float secs)
 {
@@ -130,6 +134,9 @@ static float listen(const char *name, float secs)
     double sum = 0;
     for (int i = 0; i < frames * 2; i++) sum += (double)buf[i] * buf[i];
     float rms = (float)sqrt(sum / (frames * 2)) / 32768.0f;
+    double dsum = 0;
+    for (int i = 2; i < frames * 2; i += 2) { double d = (double)buf[i] - buf[i - 2]; dsum += d * d; }
+    heard_bright = sum > 0 ? (float)sqrt(dsum / (frames - 1) / (sum / (frames * 2))) : 0;
     char p[256];
     snprintf(p, sizeof p, "%s/%s.wav", outdir, name);
     FILE *f = fopen(p, "wb");
@@ -969,6 +976,48 @@ static void weapons_test(const Airport *ap)
         CHECK(lvl[0] > 3.0f, "firing, the gun should be well over the engines (%.1fx)", lvl[0]);
         CHECK(lvl[1] > 1.5f && lvl[1] < lvl[0] * 0.8f, "Gun volume 5 should be quieter than 10 but still over the engines (%.1fx, %.1fx)", lvl[1], lvl[0]);
         CHECK(lvl[2] > 0.7f && lvl[2] < 1.4f, "Gun volume Off should leave the engines as they are (%.1fx)", lvl[2]);
+    }
+
+    /* v0.73: the flyby camera stands still by the jet's path: the engines sound higher as the jet
+     * comes and lower once it has gone by (Doppler) */
+    {
+        CHECK(sound_doppler(100) > 1.35f && sound_doppler(-100) < 0.8f && fabsf(sound_doppler(0) - 1) < 1e-4f,
+              "Doppler: higher coming, lower going (%.2f, %.2f)", sound_doppler(100), sound_doppler(-100));
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+        for (int i = 0; i < 60; i++) { steer(0.05f, 0); a->throttle = 0.8f; frame(); }
+        float p_chase = audio_loop_pitch(SND_ENGINE_EXT);
+        G.cam = CAM_FLYBY; G.spot_ok = 0;
+        float hi = 0, lo = 9, hi_t = -1, lo_t = -1;
+        /* the pass is recorded as it happens (flyby_pass.wav beside the screenshots), to listen to */
+        int per = AUDIO_RATE / 60;
+        int16_t *rec = malloc((size_t)per * 600 * 4);
+        for (int i = 0; i < 60 * 10; i++) {
+            steer(0.05f, 0); a->throttle = 0.8f; frame();
+            if (rec) audio_mix(rec + (size_t)i * per * 2, per);
+            float p = audio_loop_pitch(SND_ENGINE_EXT) / p_chase;
+            if (p > hi) { hi = p; hi_t = i; }
+            if (hi_t >= 0 && p < lo) { lo = p; lo_t = i; }
+            if (i == 30) snap("63b_flyby_coming");
+        }
+        printf("  flyby: engines %.2fx their pitch coming, %.2fx going away (%.0f knots)\n", hi, lo, a->ias * 1.944f);
+        if (rec) {
+            char path[256];
+            snprintf(path, sizeof path, "%s/flyby_pass.wav", outdir);
+            FILE *f = fopen(path, "wb");
+            if (f) {
+                unsigned hdr[11], bytes = (unsigned)per * 600 * 4;
+                memcpy(&hdr[0], "RIFF", 4); hdr[1] = 36 + bytes; memcpy(&hdr[2], "WAVE", 4);
+                memcpy(&hdr[3], "fmt ", 4); hdr[4] = 16; hdr[5] = 1 | (2 << 16); hdr[6] = AUDIO_RATE;
+                hdr[7] = AUDIO_RATE * 4; hdr[8] = 4 | (16 << 16); memcpy(&hdr[9], "data", 4); hdr[10] = bytes;
+                fwrite(hdr, 4, 11, f);
+                fwrite(rec, 4, (size_t)per * 600, f);
+                fclose(f);
+            }
+            free(rec);
+        }
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        run(0.2f);
+        CHECK(hi > 1.15f && lo < 0.87f && lo_t > hi_t, "the flyby camera should hear the jet higher coming, lower going (%.2f at %.0f, %.2f at %.0f)", hi, hi_t, lo, lo_t);
     }
 
     /* burning wrecks, seen from behind the jet flying low over them */
@@ -4667,6 +4716,25 @@ int main(int argc, char **argv)
     look(0, 0.6f); run(0.01f); snap("05h_canopy_shut_up");
     look(0, 0);
     CHECK(!a->apu_sw && !a->canopy_open && a->canopy < 0.01f, "APU off and canopy closed");
+    {
+        /* v0.73: the engines behind you, heard with the canopy open, then through the closed canopy
+         * (the canopy is put straight up and down here, so the engines run the same both times) */
+        run(2.0f);
+        a->canopy_open = 1; a->canopy = 1; run(0.5f);
+        /* only the engines: the airfield's noise is quieted for this, and the switch clicks and the
+         * engine start the tests above set going (they play out when the sound is next mixed) finish first */
+        for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_ENGINE) audio_loop(i, 0, 1);
+        listen("drain_queued_sounds", 12.0f);
+        listen("engines_canopy_open", 0.6f);
+        float eng_open = listen("engines_canopy_open", 1.0f), bright_open = heard_bright;
+        a->canopy_open = 0; a->canopy = 0; run(0.5f);
+        for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_ENGINE) audio_loop(i, 0, 1);
+        listen("engines_canopy_shut", 0.6f);
+        float eng_shut = listen("engines_canopy_shut", 1.0f), bright_shut = heard_bright;
+        printf("  engines in the cockpit: canopy open level %.3f brightness %.3f, shut %.3f %.3f\n", eng_open, bright_open, eng_shut, bright_shut);
+        CHECK(eng_shut < eng_open * 0.8f, "the closed canopy should make the engines quieter (%.3f open, %.3f shut)", eng_open, eng_shut);
+        CHECK(bright_shut < bright_open * 0.75f, "and duller: muffled (%.3f open, %.3f shut)", bright_open, bright_shut);
+    }
     snap("06_cockpit_running");
     test_cockpit_systems();
     test_cdu();
