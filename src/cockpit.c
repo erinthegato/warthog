@@ -739,6 +739,23 @@ static void draw_tgp_live(void)
                 }
         }
     }
+    /* where the pod points on its pylon: a small box at the bottom right, its dot left and right
+     * as the pod turns and down as it looks down; amber and LIMIT on a gimbal stop */
+    {
+        float az, el;
+        int lim = tgp_gimbal(&az, &el);
+        float bw = 46, bh = 34, gx = x0 + w - bw - 10, gy = y0 + w - bh - 8;
+        gfx_rect(gx, gy, bw, bh, RGBA(0, 0, 0, 120));
+        gfx_frame(gx, gy, bw, bh, 1, RGB(170, 175, 172));
+        float dx = gx + bw / 2 + clampf(az / PI_F, -1, 1) * (bw / 2 - 3), dy = gy + 3 + clampf(-el / 1.6f, 0, 1) * (bh - 6);
+        u32 dc = lim ? RGB(255, 190, 70) : lt;
+        gfx_rect(dx - 3, dy - 3, 6, 6, dc);
+        if (lim && fmodf(g_tgp_blink, 0.8f) < 0.55f) {
+            float lw2 = gfx_text_width(15, "LIMIT");
+            gfx_rect(cx - lw2 / 2 - 6, cy + 40, lw2 + 12, 21, RGBA(0, 0, 0, 150));
+            gfx_text_c(cx, cy + 43, 15, RGB(255, 190, 70), "LIMIT");
+        }
+    }
     /* top (under the page buttons): the weapon it is for and what it follows; bottom: range, the
      * laser, ARM or SAFE */
     int sel = weapons_selected();
