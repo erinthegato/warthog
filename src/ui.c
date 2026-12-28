@@ -1846,7 +1846,7 @@ static const HelpPage HELP[] = {
 static const HelpPage HELP[] = {
     {"Flying", {
         "Left stick: fly (pull back to climb)",
-        "Right stick: look around    Pinch the rear touchpad: zoom in",
+        "Right stick: look around    Swipe up or down on the back: zoom",
         "L / R: rudder",
         "D-pad up / down: more / less power",
         "D-pad left / right: flaps up / down",

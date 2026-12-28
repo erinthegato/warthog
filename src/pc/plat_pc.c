@@ -652,8 +652,8 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
         if (fabsf(ly) > fabsf(in->ry)) in->ry = ly;
     }
     g_look_dx = g_look_dy = 0;
-    /* the mouse wheel zooms the cockpit view, like a pinch on the Vita's rear touchpad */
-    if (g_wheel != 0) in->pinch = powf(1.12f, g_wheel);
+    /* the mouse wheel zooms the cockpit view, like a swipe on the Vita's rear touchpad */
+    if (g_wheel != 0) in->zoom = powf(1.12f, g_wheel);
     g_wheel = 0;
     /* left mouse button: a finger on the screen */
     int mx, my;

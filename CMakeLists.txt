@@ -47,6 +47,7 @@ add_executable(${PROJECT_NAME}
   src/migs.c
   src/tgp.c
   src/hmcs.c
+  src/backswipe.c
   src/panels.c
   src/cdu.c
   src/campaign.c

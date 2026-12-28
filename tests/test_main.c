@@ -37,6 +37,7 @@
 #include "../src/damage.h"
 #include "../src/scene.h"
 #include "../src/a10_data.h"
+#include "../src/backswipe.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -447,25 +448,78 @@ static void test_cdu(void)
     CHECK(cockpit_mfd_page(0) == PG_TAD, "left screen back on TAD");
 }
 
-/* v0.67: pinching on the rear touchpad (the mouse wheel on the PC) zooms the cockpit view in, and the
- * instruments swap to their sharper pictures */
+/* v0.71: the rear touchpad zooms only with a finger swiped up or down; a hand resting on the back,
+ * a finger that creeps, a tap or a sideways rub never zooms. One frame of fingers into the detector */
+static BackSwipe bsw;
+static float swipe_frame(int n, const int *id, const float *x, const float *y)
+{
+    in.zoom = backswipe_update(&bsw, n, id, x, y, 1.0f / 60);
+    float z = in.zoom;
+    frame();
+    in.zoom = 0;
+    return z;
+}
+
+/* a finger (id 9) swiped from y0 to y1 over the given frames, while two fingers rest on the back */
+static float swipe(float y0, float y1, int frames)
+{
+    float most = 1;
+    for (int i = 0; i <= frames + 3; i++) {
+        int ids[3] = {1, 2, 9};
+        float t = i > frames ? 1 : (float)i / frames;
+        float xs[3] = {300, 1600, 960}, ys[3] = {700, 690, y0 + (y1 - y0) * t};
+        float z = swipe_frame(3, ids, xs, ys);
+        if (z > 0) most = y1 < y0 ? fmaxf(most, z) : fminf(most, z);
+    }
+    swipe_frame(2, (int[]){1, 2}, (float[]){300, 1600}, (float[]){700, 690});   /* the swiping finger lifts */
+    return most;
+}
+
+static void test_back_swipe(void)
+{
+    backswipe_reset(&bsw);
+    int ids[3] = {1, 2, 3};
+    float x[3], y[3];
+    float z0 = G.cock_zoom;
+    int zoomed = 0;
+    /* a whole hand on the back for three seconds, fingers shifting a little */
+    for (int i = 0; i < 180; i++) {
+        for (int k = 0; k < 3; k++) { x[k] = 400 + k * 500 + sinf(i * 0.1f + k) * 20; y[k] = 600 + cosf(i * 0.07f + k) * 25; }
+        zoomed |= swipe_frame(3, ids, x, y) > 0;
+    }
+    CHECK(!zoomed && G.cock_zoom == z0, "a hand resting on the back should never zoom (%.2f)", G.cock_zoom);
+    /* a resting finger that slowly creeps up the pad */
+    for (int i = 0; i < 120; i++) { x[0] = 900; y[0] = 800 - i * 3.0f; zoomed |= swipe_frame(1, (int[]){4}, x, y) > 0; }
+    CHECK(!zoomed, "a finger creeping up slowly should not zoom");
+    /* a tap, and a quick rub sideways */
+    for (int i = 0; i < 6; i++) { x[0] = 900; y[0] = 400; zoomed |= swipe_frame(1, (int[]){5}, x, y) > 0; }
+    swipe_frame(0, ids, x, y);
+    for (int i = 0; i < 15; i++) { x[0] = 500 + i * 40; y[0] = 400 + i * 4; zoomed |= swipe_frame(1, (int[]){6}, x, y) > 0; }
+    swipe_frame(0, ids, x, y);
+    CHECK(!zoomed && G.cock_zoom == z0, "a tap or a sideways rub should not zoom");
+}
+
+/* v0.67: the cockpit view zooms in, and the instruments swap to their sharper pictures. The mouse
+ * wheel does it on the PC, a swipe on the rear touchpad on the Vita (since v0.71) */
 static void test_cockpit_zoom(void)
 {
     int spring = G.set.look_spring;
     G.set.look_spring = 0;
-    /* a side screen zoomed takes the pinch away from the view */
+    /* a side screen zoomed takes the swipe away from the view */
     look(0, 0);
     CHECK(tap_action(ACT_MFD_L), "left screen on view");
-    in.pinch = 1.5f; frame(); in.pinch = 0;
-    CHECK(G.cock_zoom == 1, "a pinch while a side screen is up should do nothing (%.2f)", G.cock_zoom);
+    backswipe_reset(&bsw);
+    swipe(800, 200, 15);
+    CHECK(G.cock_zoom == 1, "a swipe while a side screen is up should do nothing (%.2f)", G.cock_zoom);
     tap(60, 300);
     look(0, -0.15f);
+    test_back_swipe();
     soft_draw = 1;
-    for (int i = 0; i < 25; i++) { in.pinch = 1.06f; frame(); }
-    in.pinch = 0;
+    CHECK(swipe(850, 150, 15) > 1.01f, "a swipe up on the back should zoom in");
+    swipe(850, 150, 15);
     run(0.5f);
     soft_draw = 0;
-    CHECK(fabsf(G.cock_zoom - 3) < 0.01f, "spreading two fingers should zoom in, up to 3 times (%.2f)", G.cock_zoom);
+    CHECK(fabsf(G.cock_zoom - 3) < 0.01f, "two swipes up should zoom all the way in, 3 times (%.2f)", G.cock_zoom);
     CHECK(G.view.fov_y < 0.45f, "a narrower view when zoomed (%.2f)", G.view.fov_y);
     CHECK(cockpit_sharp(), "zoomed in, the instruments should use their sharper pictures");
     snap("06q_cockpit_zoom");
@@ -474,13 +528,17 @@ static void test_cockpit_zoom(void)
     in.rx = 1; run(0.5f); in.rx = 0;
     float slow = G.look_yaw - y0;
     CHECK(slow > 0.2f && slow < 0.5f, "looking round should be 3 times slower at 3x (%.2f in half a second)", slow);
-    for (int i = 0; i < 12; i++) { in.pinch = 0.9f; frame(); }
-    in.pinch = 0;
+    CHECK(swipe(150, 850, 15) < 0.99f, "a swipe down should zoom out");
+    swipe(150, 850, 15);
     soft_draw = 1; run(0.5f); soft_draw = 0;
-    CHECK(G.cock_zoom == 1, "pinching the fingers together zooms back out (%.2f)", G.cock_zoom);
+    CHECK(G.cock_zoom == 1, "two swipes down zoom back out (%.2f)", G.cock_zoom);
     CHECK(!cockpit_sharp(), "and the usual pictures come back");
     CHECK(fabsf(G.view.fov_y - 1.05f) < 0.01f, "the usual view (%.2f)", G.view.fov_y);
     snap("06q2_cockpit_unzoomed");
+    /* the PC's mouse wheel goes through the same zoom */
+    in.zoom = 1.12f; frame(); in.zoom = 0;
+    CHECK(G.cock_zoom > 1.1f, "the mouse wheel should zoom too (%.2f)", G.cock_zoom);
+    in.zoom = 1 / 1.12f; frame(); in.zoom = 0;
     G.set.look_spring = spring;
     look(0, 0);
 }
