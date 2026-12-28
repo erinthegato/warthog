@@ -43,6 +43,7 @@ typedef struct {
     int enemy;            /* 0 Easy, 1 Normal, 2 Hard: how well the enemy fights */
     int voices;           /* 0/1: radio chatter voices under the radio messages */
     int map;              /* MAP_*: where a new campaign, training and free flight happen */
+    int gun_vol;          /* 0..10: the gun's own volume, on top of the sound effects volume */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
@@ -52,6 +53,7 @@ const char *btn_label(int bit);                      /* "X", "O", "Square", ... 
 /* swaps two jobs' buttons so job j is done by the button with bit number b */
 void btn_assign(int j, int b);
 void btn_reset(void);
+float gun_volume(void);                              /* Settings > Gun volume, 0..1 */
 
 enum { JOB_PAX, JOB_CARGO, JOB_MAIL };
 

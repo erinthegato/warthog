@@ -71,6 +71,7 @@ static void settings_default(Settings *s)
     s->weather = WX_DYNAMIC;
     s->sound_vol = 8;
     s->music_vol = 6;
+    s->gun_vol = 10;
     s->look_spring = 1;
     s->assist = 0;
     s->crew = 1;
@@ -196,7 +197,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10);
 #undef FIX
 }
 
@@ -2046,6 +2047,9 @@ static void title_update(float dt)
 /* ------------------------------------------------------------------ sound */
 
 /* every frame: say how loud each looping sound should be, and spot moments that make a noise */
+/* Settings > Gun volume, 0..1 (the sound effects volume still applies on top) */
+float gun_volume(void) { return G.set.gun_vol / 10.0f; }
+
 static void sounds_update(float dt)
 {
     static int prev_ap, prev_gear, prev_type = -1, prev_mode = -1, prev_eng[2];
@@ -2246,9 +2250,11 @@ static void sounds_update(float dt)
         /* the gun: a loud deep buzz while it fires. Its sound is as loud as it can be without
            crackling, so the other loops (engines, wind, air rush) drop to under a third meanwhile
            (about 10 dB down): the BRRRT stands out about 8 dB more than it first did */
-        if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY) {
-            for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_GUN && i != SND_STALL) want[i] *= 0.3f;
-            want[SND_GUN] = view_in_cockpit() ? 1.4f : 1.5f;
+        if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY && G.set.gun_vol > 0) {
+            /* the gun drowns out everything else: the engines, wind and cabin drop to a fifth while it
+             * fires. Its sound is already loud, so more than about 1.2 would only squash it in the limiter. */
+            for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_GUN && i != SND_STALL) want[i] *= 0.2f;
+            want[SND_GUN] = (view_in_cockpit() ? 1.1f : 1.2f) * gun_volume();
             pitch[SND_GUN] = 1.0f;
         }
     } else {

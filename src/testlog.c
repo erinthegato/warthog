@@ -8,6 +8,7 @@
 #include "game.h"
 #include "campaign.h"
 #include "replay.h"
+#include "backswipe.h"
 
 /* the places frames are counted in */
 enum { P_MENUS, P_COCKPIT, P_OUTSIDE, P_WEATHER, P_WALK, P_ROOMS, P_DRIVE, P_BOARD, P_REPLAY, P_MAP, P_COUNT };
@@ -270,6 +271,16 @@ int testlog_lines(char out[][TESTLOG_COLS], int max)
     LINE("Settings: view %s, trees %d, clouds %d, rain on screen %d, weather %s, wobble %d, dither %d.",
          G.set.view_dist == 0 ? "near" : G.set.view_dist == 1 ? "medium" : "far", G.set.trees, G.set.clouds, G.set.rain_fx,
          env_mode_name(G.set.weather), G.set.wobble, G.set.dither);
+#ifndef WARTHOG_PC
+    {
+        const BackSwipeStats *b = &bs_stats;
+        if (b->touches)
+            LINE("Back pad: %d touches, %d swipes, %d zoom frames, %d not zoomed, up to %d fingers, x %.0f-%.0f, y %.0f-%.0f.",
+                 b->touches, b->swipes, b->zoomed, b->ignored, b->most, b->x_lo, b->x_hi, b->y_lo, b->y_hi);
+        else LINE("Back pad: no touches seen yet.");
+        LINE("Back pad, last: %s.", b->last);
+    }
+#endif
     LINE("What happened:");
     for (int i = 0; i < L.nev; i++) LINE("  %s", L.ev[i].text);
 #undef LINE

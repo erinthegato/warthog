@@ -126,27 +126,35 @@ def save(name, x, loud_db):
 
 def gun():
     """GAU-8: about 65 rounds a second, so the shots blur into a deep buzzing BRRRT.
-    One second with exactly 65 shots, and each shot's tail wraps round, so it loops without a click."""
+    One second with exactly 65 shots, and each shot's tail wraps round, so it loops without a click.
+    A small speaker (the Vita's, a laptop's) plays almost nothing below 150 Hz, so besides the deep
+    thump each round has a short mid-range bark, and the buzz has harmonics up into the kHz:
+    that is what makes the gun cut through the engines."""
     n = RATE
     shots = 65
     out = np.zeros(n)
     t = t_axis(0.06)
+    bark_rng = np.random.default_rng(65)      # its own numbers, so the other sounds keep theirs
     for k in range(shots):
         start = int(k * n / shots + rng.uniform(-6, 6)) % n
         e = env(t, 0.0006, 0.007)
         crack = noise(len(t)) * e
-        thump = np.sin(2 * np.pi * (95 + rng.uniform(-6, 6)) * t) * env(t, 0.001, 0.012) * 1.6
-        shot = crack * rng.uniform(0.8, 1.0) + thump
+        thump = np.sin(2 * np.pi * (95 + rng.uniform(-6, 6)) * t) * env(t, 0.001, 0.012) * 1.0
+        f = 240 + bark_rng.uniform(-15, 15)
+        bark = sum(np.sin(2 * np.pi * f * h * t + h) / h for h in (1, 2, 3, 5)) * env(t, 0.0008, 0.006) * 1.3
+        shot = crack * rng.uniform(0.8, 1.0) + thump + bark
         idx = (start + np.arange(len(t))) % n
         out[idx] += shot
-    # the body of the gun: a low growl at the firing rate and its harmonics
+    # the buzz: a hard-edged tone at the firing rate, shaped into a few mid-range bands
     tt = t_axis(1.0)
-    growl = sum(np.sin(2 * np.pi * 65 * h * tt + h) / h for h in range(1, 7))
+    saw = sum(np.sin(2 * np.pi * 65 * h * tt + 0.3 * h) / h ** 0.8 for h in range(1, 40))
     # filter two copies end to end and keep the second, so the filters have settled at the loop point
     two = np.concatenate([out, out])
-    two = lowpass(two, 2600) + np.concatenate([growl, growl]) * 0.35
-    two = lowpass(two, 3200) + highpass(two, 1800) * 0.15   # the cockpit filters out the very top
-    out = soft_clip(two[n:], 1.2)
+    saw2 = np.concatenate([saw, saw])
+    buzz = bandpass(saw2, 330, 1.2) + bandpass(saw2, 780, 1.5) * 0.7 + bandpass(saw2, 1600, 2.0) * 0.35
+    two = lowpass(two, 3500) + buzz * 0.55 + lowpass(saw2, 160) * 0.5
+    two = lowpass(two, 4500)
+    out = soft_clip(two[n:], 1.6)
     return out - np.mean(out)
 
 
@@ -235,7 +243,8 @@ def main():
     in order, so each keeps its random numbers)"""
     only = set(sys.argv[1:])
     os.makedirs(OUT, exist_ok=True)
-    # the gun is 3 dB louder than it first was (-8 to -5): its peaks are rounded off, so it is denser
+    # the gun is 3 dB louder than it first was (-8 to -5): its peaks are rounded off, so it is denser.
+    # Since v0.72 its sound also has a mid-range bark and buzz, so it is far louder on small speakers.
     for name, fn, loud in (("gun", gun, -5), ("gun_hit", gun_hit, -17), ("rocket", rocket, -15),
                            ("missile", missile, -15), ("release", release, -19), ("explosion", explosion, -12)):
         x = fn()

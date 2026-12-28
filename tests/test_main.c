@@ -497,6 +497,41 @@ static void test_back_swipe(void)
     for (int i = 0; i < 15; i++) { x[0] = 500 + i * 40; y[0] = 400 + i * 4; zoomed |= swipe_frame(1, (int[]){6}, x, y) > 0; }
     swipe_frame(0, ids, x, y);
     CHECK(!zoomed && G.cock_zoom == z0, "a tap or a sideways rub should not zoom");
+    /* v0.72: one finger rests on the back for a second, then swipes up without lifting first. It
+     * zooms, stops, rests again, and the same finger swipes back down */
+    {
+        int id7[1] = {7};
+        float z = 0, zin = 1, zout = 1;
+        for (int i = 0; i < 60; i++) { x[0] = 960 + sinf(i * 0.3f) * 4; y[0] = 700 + cosf(i * 0.2f) * 4; z = swipe_frame(1, id7, x, y); if (z > 0) zoomed = 1; }
+        CHECK(!zoomed, "a finger resting before its swipe should not zoom yet");
+        for (int i = 0; i < 18; i++) { x[0] = 960; y[0] = 700 - i * 16.0f; z = swipe_frame(1, id7, x, y); if (z > 0) zin *= z; }
+        printf("  rest then swipe up 290 units in 0.3 s: zoom x%.2f\n", zin);
+        for (int i = 0; i < 30; i++) { z = swipe_frame(1, id7, x, y); if (z > 0) zin *= z; }
+        float yy = y[0];
+        for (int i = 0; i < 18; i++) { x[0] = 960; y[0] = yy + i * 16.0f; z = swipe_frame(1, id7, x, y); if (z > 0) zout *= z; }
+        swipe_frame(0, id7, x, y);
+        printf("  then swipe down with the same finger: zoom x%.2f\n", zout);
+        CHECK(zin > 1.6f, "one finger resting and then swiping up should zoom in (x%.2f)", zin);
+        CHECK(zout < 0.7f, "the same finger swiping back down should zoom out (x%.2f)", zout);
+        /* a short flick: 120 units in a tenth of a second */
+        float zf = 1;
+        for (int i = 0; i < 9; i++) { x[0] = 1200; y[0] = 600 - (i < 6 ? i : 6) * 20.0f; z = swipe_frame(1, (int[]){8}, x, y); if (z > 0) zf *= z; }
+        swipe_frame(0, id7, x, y);
+        CHECK(zf > 1.1f, "a short quick flick up should zoom in a little (x%.2f)", zf);
+        /* a hand gripping the back with four fingers: one sliding along doesn't zoom */
+        int id4[4] = {11, 12, 13, 14};
+        float x4[4] = {300, 700, 1200, 1600}, y4[4] = {600, 600, 600, 600};
+        zoomed = 0;
+        for (int i = 0; i < 30; i++) { y4[2] = 600 - i * 15.0f; zoomed |= swipe_frame(4, id4, x4, y4) > 0; }
+        swipe_frame(0, id7, x, y);
+        CHECK(!zoomed, "four fingers on the back (a gripping hand) should not zoom");
+        G.cock_zoom = z0;
+        run(0.5f);
+        char lines[TESTLOG_LINES][TESTLOG_COLS];
+        int n = testlog_lines(lines, TESTLOG_LINES), found = 0;
+        for (int i = 0; i < n; i++) if (strstr(lines[i], "Back pad:") && strstr(lines[i], "swipes")) { found = 1; printf("  test log: %s\n", lines[i]); }
+        CHECK(found, "the test log should count the back touchpad's touches and swipes");
+    }
 }
 
 /* v0.67: the cockpit view zooms in, and the instruments swap to their sharper pictures. The mouse
@@ -903,6 +938,38 @@ static void weapons_test(const Airport *ap)
     CHECK(count_kind(TGT_TRUCK) <= trucks0 - 2, "the gun should destroy at least 2 trucks (%d left)", count_kind(TGT_TRUCK));
     CHECK(weapons_gun_rounds() < GUN_ROUNDS, "the gun should use rounds");
     listen("gun", 0.1f);
+
+    /* the gun is louder than the engines: full throttle in the cockpit, then the same while firing.
+     * Each level is heard twice and the second time kept, so the sounds have settled. */
+    {
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        a->throttle = 1;
+        int rounds0 = weapons_gun_rounds();
+        float lvl[3];
+        static const int vols[3] = {10, 5, 0};
+        for (int k = 0; k < 3; k++) {
+            G.set.gun_vol = vols[k];
+            in.held &= ~BTN_CROSS;
+            for (int i = 0; i < 60 * 2; i++) { steer(0.05f, 0); a->throttle = 1; frame(); }
+            listen("engines_full", 0.5f);
+            float eng = listen("engines_full", 0.5f);
+            in.held |= BTN_CROSS;
+            for (int i = 0; i < 60 && !(weapons_firing() && weapons_gun_spin() > 0.99f); i++) { steer(0.05f, 0); frame(); }
+            for (int i = 0; i < 10; i++) { steer(0.05f, 0); frame(); }
+            listen("gun_over_engines", 0.25f);
+            char nm[40]; snprintf(nm, sizeof nm, "gun_over_engines_vol%d", vols[k]);
+            float gun = weapons_firing() ? listen(nm, 0.5f) : 0;
+            in.held &= ~BTN_CROSS;
+            lvl[k] = gun / (eng + 1e-6f);
+            printf("  gun volume %d: engines %.3f, firing %.3f (%.1fx)\n", vols[k], eng, gun, lvl[k]);
+        }
+        in.held = 0;
+        G.set.gun_vol = 10;
+        CHECK(weapons_gun_rounds() < rounds0, "the gun should have fired for the loudness check");
+        CHECK(lvl[0] > 3.0f, "firing, the gun should be well over the engines (%.1fx)", lvl[0]);
+        CHECK(lvl[1] > 1.5f && lvl[1] < lvl[0] * 0.8f, "Gun volume 5 should be quieter than 10 but still over the engines (%.1fx, %.1fx)", lvl[1], lvl[0]);
+        CHECK(lvl[2] > 0.7f && lvl[2] < 1.4f, "Gun volume Off should leave the engines as they are (%.1fx)", lvl[2]);
+    }
 
     /* burning wrecks, seen from behind the jet flying low over them */
     {
@@ -3524,8 +3591,8 @@ static void tanker_test(const Airport *ap)
     CHECK(training_passed(7), "coming off the boom passes the lesson");
     run(6);
     /* landing sends Shell 1 home */
-    a->on_ground = 1;
-    run(0.1f);
+    /* (set before every frame: the jet's own physics can lift it off again within a frame) */
+    for (int i = 0; i < 6 && tanker_state() != TK_OFF; i++) { a->on_ground = 1; frame(); }
     CHECK(tanker_state() == TK_OFF, "Shell 1 goes home once you are down");
     game_recover();
     run(0.3f);
@@ -4644,13 +4711,18 @@ int main(int argc, char **argv)
         press(BTN_LEFT); press(BTN_LEFT);
         CHECK(G.set.enemy == 0 && game_enemy(1, 2, 3) == 1, "two steps left should make the enemies Easy (%d)", G.set.enemy);
         press(BTN_RIGHT);
-        G.cursor2 = 10; press(BTN_RIGHT);
+        G.cursor2 = 10; press(BTN_LEFT);
+        CHECK(G.set.gun_vol == 9, "the row after the music volume should turn the gun down (%d)", G.set.gun_vol);
+        press(BTN_LEFT); press(BTN_LEFT); press(BTN_LEFT); press(BTN_LEFT); run(0.2f); snap("35g_settings_gun_volume");
+        for (int i = 0; i < 5; i++) press(BTN_RIGHT);
+        CHECK(G.set.gun_vol == 10, "the gun volume should go back up to 10 (%d)", G.set.gun_vol);
+        G.cursor2 = 11; press(BTN_RIGHT);
         CHECK(G.set.voices == 0, "the row after the volumes should turn the radio voices off (%d)", G.set.voices);
         press(BTN_LEFT);
         CHECK(memcmp(&G.set, &before, sizeof before) == 0, "the settings should be as they were after going there and back");
     }
     /* Settings > Gameplay > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
-    G.cursor2 = 11; press(BTN_CROSS);
+    G.cursor2 = 12; press(BTN_CROSS);
     press(BTN_RIGHT);
     CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
     {
