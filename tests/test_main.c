@@ -497,6 +497,41 @@ static void test_back_swipe(void)
     for (int i = 0; i < 15; i++) { x[0] = 500 + i * 40; y[0] = 400 + i * 4; zoomed |= swipe_frame(1, (int[]){6}, x, y) > 0; }
     swipe_frame(0, ids, x, y);
     CHECK(!zoomed && G.cock_zoom == z0, "a tap or a sideways rub should not zoom");
+    /* v0.72: one finger rests on the back for a second, then swipes up without lifting first. It
+     * zooms, stops, rests again, and the same finger swipes back down */
+    {
+        int id7[1] = {7};
+        float z = 0, zin = 1, zout = 1;
+        for (int i = 0; i < 60; i++) { x[0] = 960 + sinf(i * 0.3f) * 4; y[0] = 700 + cosf(i * 0.2f) * 4; z = swipe_frame(1, id7, x, y); if (z > 0) zoomed = 1; }
+        CHECK(!zoomed, "a finger resting before its swipe should not zoom yet");
+        for (int i = 0; i < 18; i++) { x[0] = 960; y[0] = 700 - i * 16.0f; z = swipe_frame(1, id7, x, y); if (z > 0) zin *= z; }
+        printf("  rest then swipe up 290 units in 0.3 s: zoom x%.2f\n", zin);
+        for (int i = 0; i < 30; i++) { z = swipe_frame(1, id7, x, y); if (z > 0) zin *= z; }
+        float yy = y[0];
+        for (int i = 0; i < 18; i++) { x[0] = 960; y[0] = yy + i * 16.0f; z = swipe_frame(1, id7, x, y); if (z > 0) zout *= z; }
+        swipe_frame(0, id7, x, y);
+        printf("  then swipe down with the same finger: zoom x%.2f\n", zout);
+        CHECK(zin > 1.6f, "one finger resting and then swiping up should zoom in (x%.2f)", zin);
+        CHECK(zout < 0.7f, "the same finger swiping back down should zoom out (x%.2f)", zout);
+        /* a short flick: 120 units in a tenth of a second */
+        float zf = 1;
+        for (int i = 0; i < 9; i++) { x[0] = 1200; y[0] = 600 - (i < 6 ? i : 6) * 20.0f; z = swipe_frame(1, (int[]){8}, x, y); if (z > 0) zf *= z; }
+        swipe_frame(0, id7, x, y);
+        CHECK(zf > 1.1f, "a short quick flick up should zoom in a little (x%.2f)", zf);
+        /* a hand gripping the back with four fingers: one sliding along doesn't zoom */
+        int id4[4] = {11, 12, 13, 14};
+        float x4[4] = {300, 700, 1200, 1600}, y4[4] = {600, 600, 600, 600};
+        zoomed = 0;
+        for (int i = 0; i < 30; i++) { y4[2] = 600 - i * 15.0f; zoomed |= swipe_frame(4, id4, x4, y4) > 0; }
+        swipe_frame(0, id7, x, y);
+        CHECK(!zoomed, "four fingers on the back (a gripping hand) should not zoom");
+        G.cock_zoom = z0;
+        run(0.5f);
+        char lines[TESTLOG_LINES][TESTLOG_COLS];
+        int n = testlog_lines(lines, TESTLOG_LINES), found = 0;
+        for (int i = 0; i < n; i++) if (strstr(lines[i], "Back pad:") && strstr(lines[i], "swipes")) { found = 1; printf("  test log: %s\n", lines[i]); }
+        CHECK(found, "the test log should count the back touchpad's touches and swipes");
+    }
 }
 
 /* v0.67: the cockpit view zooms in, and the instruments swap to their sharper pictures. The mouse
@@ -3556,8 +3591,8 @@ static void tanker_test(const Airport *ap)
     CHECK(training_passed(7), "coming off the boom passes the lesson");
     run(6);
     /* landing sends Shell 1 home */
-    a->on_ground = 1;
-    run(0.1f);
+    /* (set before every frame: the jet's own physics can lift it off again within a frame) */
+    for (int i = 0; i < 6 && tanker_state() != TK_OFF; i++) { a->on_ground = 1; frame(); }
     CHECK(tanker_state() == TK_OFF, "Shell 1 goes home once you are down");
     game_recover();
     run(0.3f);

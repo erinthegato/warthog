@@ -18,6 +18,8 @@
 #include "tgp.h"
 #include "tex.h"
 #include "noise.h"
+#include "backswipe.h"
+#include <stdio.h>
 
 #define PI_V 3.14159265f
 #define SETTLE_LEN 0.8f
@@ -373,6 +375,19 @@ static int picture_mode(void)
     return M_FLY;
 }
 
+/* the test log says whether each zoom swipe zoomed, and if not, why */
+static void note_zoom(const Input *in, int live, int m)
+{
+    if (!in || in->zoom <= 0) return;
+    const char *why = NULL;
+    if (!live || m != M_FLY) why = "not flying (it zooms the cockpit view)";
+    else if (G.cam_shown != CAM_COCKPIT) why = "outside view (it zooms the cockpit view)";
+    else if (cockpit_mfd_zoomed() >= 0) why = "a side screen is zoomed";
+    if (!why) { bs_stats.zoomed++; return; }
+    bs_stats.ignored++;
+    snprintf(bs_stats.last, sizeof bs_stats.last, "swipe did not zoom: %s", why);
+}
+
 void view_update(const Input *in, float dt)
 {
     g_dt = dt;
@@ -380,6 +395,7 @@ void view_update(const Input *in, float dt)
     int m = picture_mode();
     g_view_mode = m;
     int live = G.mode == m;   /* not under a menu */
+    note_zoom(in, live, m);
     rain_update(a, live && m != M_TITLE ? dt : 0);
     rain_tick(live ? dt : 0);
 
