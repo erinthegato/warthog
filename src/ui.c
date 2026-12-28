@@ -454,28 +454,54 @@ static void draw_hud(const Aircraft *a)
     if (a->on_ground && a->brake_p > 0.1f) gfx_text_r(b.x1 - 2, b.y1 - (a->spd_brake > 0.05f ? 42 : 28), 11, HUD_GREEN, "BRAKES");
 }
 
-/* sharp labels next to the cockpit's switches and levers */
-static void draw_cockpit_tags(const Aircraft *a)
+/* the cockpit control in the middle of the screen, the one the pilot looks at: only that one gets
+ * a label (a tooltip under it), so the panels aren't covered in words. Returns its tag index or -1. */
+#define TIP_REACH 80.0f
+static int cockpit_tip(const Aircraft *a, CockpitTag *t, int *n)
+{
+    *n = cockpit_tags(a, t, 96);
+    /* looking straight ahead (flying): no label at all */
+    if (!(G.look_pitch < -0.12f || fabsf(G.look_yaw) > 0.2f || G.cock_zoom_shown > 1.2f)) return -1;
+    float cx = SCREEN_W / 2.0f, cy = SCREEN_H / 2.0f, bd = TIP_REACH * TIP_REACH;
+    int best = -1;
+    for (int i = 0; i < *n; i++) {
+        float dx = t[i].x - cx, dy = t[i].y - cy, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+const char *ui_cockpit_tip(void)
 {
     CockpitTag t[96];
-    int n = cockpit_tags(a, t, 96);
-    /* the small panels crowd: a tag that would cover one already drawn is left out (it shows
-     * when that part of the cockpit is looked at more closely, or when the switch is touched) */
-    float bx0[96], by0[96], bx1[96], by1[96];
-    int nb = 0;
-    for (int i = 0; i < n; i++) {
-        u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(215, 215, 220);
-        float size = 12, w = gfx_text_width(size, t[i].text);
-        float y = t[i].y + 15;
-        if (y > SCREEN_H - 16) y = t[i].y - 30;
-        float x0 = t[i].x - w / 2 - 3, x1 = t[i].x + w / 2 + 3, y0 = y - 2, y1 = y + 14;
-        int hit = 0;
-        for (int k = 0; k < nb && !hit; k++) hit = x0 < bx1[k] && x1 > bx0[k] && y0 < by1[k] && y1 > by0[k];
-        if (hit) continue;
-        bx0[nb] = x0; bx1[nb] = x1; by0[nb] = y0; by1[nb] = y1; nb++;
-        gfx_rect(x0, y0, w + 6, 16, RGBA(0, 0, 0, 150));
-        gfx_text_c(t[i].x, y, size, c, t[i].text);
+    int n, i = cockpit_tip(&G.ac, t, &n);
+    return i >= 0 ? cockpit_ctl_label(&G.ac, t[i].ctl) : NULL;
+}
+
+static void draw_cockpit_tip(const Aircraft *a)
+{
+    CockpitTag t[96];
+    int n, i = cockpit_tip(a, t, &n);
+    float cx = SCREEN_W / 2.0f, cy = SCREEN_H / 2.0f;
+    /* looking away from straight ahead: a small dot shows where the middle is */
+    if (G.look_pitch < -0.12f || fabsf(G.look_yaw) > 0.2f) {
+        gfx_circle(cx, cy, 2.5f, RGBA(255, 255, 255, 170));
+        gfx_ring(cx, cy, 7, 1, RGBA(255, 255, 255, 90));
     }
+    if (i < 0) return;
+    const char *text = cockpit_ctl_label(a, t[i].ctl);
+    if (!text) text = t[i].text;
+    u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(225, 228, 232);
+    gfx_ring(t[i].x, t[i].y, 13, 2, RGBA(255, 255, 255, 200));
+    float size = 14, w = gfx_text_width(size, text);
+    float y = t[i].y + 20;
+    if (y > SCREEN_H - 24) y = t[i].y - 38;
+    float x = t[i].x;
+    if (x - w / 2 < 8) x = 8 + w / 2;
+    if (x + w / 2 > SCREEN_W - 8) x = SCREEN_W - 8 - w / 2;
+    gfx_rect(x - w / 2 - 6, y - 3, w + 12, 21, RGBA(0, 0, 0, 190));
+    gfx_frame(x - w / 2 - 6, y - 3, w + 12, 21, 1, RGBA(255, 255, 255, 110));
+    gfx_text_c(x, y, size, c, text);
 }
 
 static void hud_fly(void)
@@ -568,7 +594,7 @@ static void hud_fly(void)
     int pod_live = cockpit && cockpit_tgp_live(NULL, NULL, NULL);
     if (cockpit && !pod_live) {
         draw_hud(a);
-        if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tags(a);
+        if (cockpit_mfd_zoomed() < 0 && level < 2 && G.look_pitch < 0.5f) draw_cockpit_tip(a);
     }
     /* the next step of the engine start, while the jet is cold */
     if (level < 2 && G.set.assist == 0 && !training_active()) {

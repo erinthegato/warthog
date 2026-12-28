@@ -266,6 +266,7 @@ int ui_hub_hit(float x, float y);
 int ui_ring_open(void);                          /* its rings of buttons are showing */
 void ui_ring_close(void);
 int ui_hud_item_pos(int id, float *x, float *y); /* where button HB_* sits while the rings show, 0: not on this screen */
-void ui_eject_pos(float *x, float *y);           /* the middle of the EJECT button, when it shows */
+void ui_eject_pos(float *x, float *y);
+const char *ui_cockpit_tip(void);               /* the label of the cockpit control in the middle of the screen, or NULL */           /* the middle of the EJECT button, when it shows */
 
 #endif

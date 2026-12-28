@@ -4197,6 +4197,15 @@ int main(int argc, char **argv)
     CHECK(!a->engine_on && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF, "engines should start off");
     CHECK(a->canopy_open, "canopy should start open");
     look(-0.7f, -0.55f); run(0.01f); snap("03_left_console");
+    {
+        /* only the control in the middle of the screen gets a label */
+        const char *tip = ui_cockpit_tip();
+        CHECK(tip != NULL, "looking at the left console, the control in the middle has a label");
+        if (tip) printf("  label in the middle: %s\n", tip);
+        look(0, 0); run(0.01f);
+        CHECK(ui_cockpit_tip() == NULL, "looking straight ahead, no control has a label (%s)", ui_cockpit_tip() ? ui_cockpit_tip() : "");
+        look(-0.7f, -0.55f); run(0.01f);
+    }
     look(0.6f, -0.5f); run(0.01f); snap("03b_right_side");
     look(0, 0.6f); run(0.01f); snap("03c_canopy_frame");
     /* the engine start panel is on the left console, just behind the throttles */

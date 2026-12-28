@@ -2210,13 +2210,27 @@ static const char *NAMES[ACT_COUNT] = {"", "Throttle", "Flaps", "Landing gear", 
 
 static const char *sys_word(int st) { return st == SYS_RUN ? "RUNNING" : st == SYS_STARTING ? "STARTING" : "OFF"; }
 
+static const char *ctl_label(const Ctl *c, const Aircraft *a);
+
 const char *cockpit_label(const Aircraft *a)
 {
-    static char buf[64];
     if (g_label_t <= 0 || g_label_ctl < 0 || g_type_drawn != a->type || g_zoom >= 0) return NULL;
     Cockpit *ck = get(a->type);
     if (g_label_ctl >= ck->nctl) return NULL;
-    const Ctl *c = &ck->ctl[g_label_ctl];
+    return ctl_label(&ck->ctl[g_label_ctl], a);
+}
+
+const char *cockpit_ctl_label(const Aircraft *a, int ctl)
+{
+    if (g_type_drawn != a->type) return NULL;
+    Cockpit *ck = get(a->type);
+    return ctl >= 0 && ctl < ck->nctl ? ctl_label(&ck->ctl[ctl], a) : NULL;
+}
+
+/* the name and setting of a control, in words */
+static const char *ctl_label(const Ctl *c, const Aircraft *a)
+{
+    static char buf[64];
     const char *n = NAMES[c->action] ? NAMES[c->action] : "";
     static const char *FL[3] = {"UP", "MANEUVER", "DOWN"};
     switch (c->action) {
@@ -2278,7 +2292,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         if (small != pass) continue;
         if (c->sx < 0 || c->sx > SCREEN_W || c->sy < 0 || c->sy > SCREEN_H) continue;
         CockpitTag *t = &out[n];
-        t->x = c->sx; t->y = c->sy; t->state = 0; t->text = NULL;
+        t->x = c->sx; t->y = c->sy; t->state = 0; t->text = NULL; t->ctl = i;
         switch (c->action) {
         case ACT_PUMP_L: t->text = "FUEL L"; t->state = a->pump[0]; break;
         case ACT_PUMP_R: t->text = "FUEL R"; t->state = a->pump[1]; break;

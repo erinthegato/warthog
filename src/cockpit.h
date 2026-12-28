@@ -100,8 +100,10 @@ int cockpit_touch(int tapped, int touching, float tx, float ty, float dt, int *d
 /* the name and setting of the control under the finger, or NULL */
 const char *cockpit_label(const Aircraft *a);
 /* labels for the controls on screen: where, what and how lit (0 off, 1 on, 2 working, 3 warning) */
-typedef struct { float x, y; const char *text; int state; } CockpitTag;
+typedef struct { float x, y; const char *text; int state, ctl; } CockpitTag;
 int cockpit_tags(const Aircraft *a, CockpitTag *out, int max);
+/* the name and setting of control ctl (a tag's ctl), in words, or NULL */
+const char *cockpit_ctl_label(const Aircraft *a, int ctl);
 /* make a control look pressed (when its pad button is used) */
 void cockpit_pressed(int action);
 
