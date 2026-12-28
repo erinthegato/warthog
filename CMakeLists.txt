@@ -47,6 +47,7 @@ add_executable(${PROJECT_NAME}
   src/migs.c
   src/tgp.c
   src/panels.c
+  src/cdu.c
   src/campaign.c
   src/training.c
   src/radio.c

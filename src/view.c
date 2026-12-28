@@ -463,7 +463,7 @@ void view_update(const Input *in, float dt)
         float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
         int cs = G.cam_shown;
         int zs = cockpit_mfd_zoomed();
-        if (cs == CAM_COCKPIT && zs >= 0 && cockpit_mfd_page(zs) == PG_TGP) {
+        if (cs == CAM_COCKPIT && (zs == 0 || zs == 1) && cockpit_mfd_page(zs) == PG_TGP) {
             /* the pod's screen is up: the right stick turns the pod */
             tgp_slew(rx * dt * 0.5f, ry * dt * 0.5f);
         } else if (cs == CAM_COCKPIT || cs == CAM_CHASE) {
