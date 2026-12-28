@@ -62,6 +62,10 @@ void audio_music(int on);
 void audio_volumes(float effects, float music);
 /* for the robot test: how loud the game last asked a loop to be, and how often a sound was played */
 float audio_loop_level(int id);
+float audio_loop_pitch(int id);   /* the speed a looping sound was last asked for (1 = normal) */
+/* how bright a looping sound is: 1 as recorded (the default), down to 0 for muffled, as if heard
+ * through a wall (a low-pass filter). It eases there, so a canopy closing sounds smooth. */
+void audio_loop_tone(int id, float tone);
 int audio_play_count(int id);
 /* fills frames of interleaved stereo 16-bit samples at AUDIO_RATE */
 void audio_mix(int16_t *out, int frames);

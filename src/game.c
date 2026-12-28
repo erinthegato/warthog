@@ -2047,6 +2047,15 @@ static void title_update(float dt)
 /* ------------------------------------------------------------------ sound */
 
 /* every frame: say how loud each looping sound should be, and spot moments that make a noise */
+/* how much higher a sound is when its source comes toward you at this speed (m/s, negative going
+ * away): the speed of sound over the speed the sound waves close on you */
+float sound_doppler(float toward)
+{
+    const float c = 343.0f;
+    if (toward > c * 0.7f) toward = c * 0.7f;
+    return c / (c - toward);
+}
+
 /* Settings > Gun volume, 0..1 (the sound effects volume still applies on top) */
 float gun_volume(void) { return G.set.gun_vol / 10.0f; }
 
@@ -2061,8 +2070,8 @@ static void sounds_update(float dt)
     static float voice_t, stall_t, pull_t;
     Aircraft *a = &G.ac;
     const PlaneSpec *s = &PLANES[a->type];
-    float want[SND_NUM_LOOPS], pitch[SND_NUM_LOOPS];
-    for (int i = 0; i < SND_NUM_LOOPS; i++) { want[i] = 0; pitch[i] = 1; }
+    float want[SND_NUM_LOOPS], pitch[SND_NUM_LOOPS], tone[SND_NUM_LOOPS];
+    for (int i = 0; i < SND_NUM_LOOPS; i++) { want[i] = 0; pitch[i] = 1; tone[i] = 1; }
 
     audio_volumes(G.set.sound_vol / 10.0f, G.set.music_vol / 10.0f);
     int title = ui_in_title_menus();
@@ -2124,7 +2133,13 @@ static void sounds_update(float dt)
             want[SND_CABIN] = 0.5f;
         } else {
             if (outside) want[SND_ENGINE_EXT] = ev * 0.8f;
-            else want[eng] = ev;
+            else {
+                /* in the cockpit the closed canopy muffles the engines behind you: quieter and duller,
+                 * blending as the canopy moves, so with it open they sound as they always have */
+                float shut = 1.0f - fminf(1.0f, fmaxf(0.0f, a->canopy));
+                want[eng] = ev * (1.0f - 0.4f * shut);
+                tone[eng] = 1.0f - 0.75f * shut;
+            }
             /* fast air: a hiss that grows with speed, the buffet and an open canopy */
             {
                 float r = fminf(1.0f, fmaxf(0.0f, (a->ias - 105.0f) / 110.0f));
@@ -2250,6 +2265,17 @@ static void sounds_update(float dt)
         /* the gun: a loud deep buzz while it fires. Its sound is as loud as it can be without
            crackling, so the other loops (engines, wind, air rush) drop to under a third meanwhile
            (about 10 dB down): the BRRRT stands out about 8 dB more than it first did */
+        /* the closed canopy also muffles the world outside: the airfield and other aircraft get quieter
+         * and duller, the wind and the air rush duller */
+        if (m == M_FLY && G.cam_shown == CAM_COCKPIT) {
+            float shut = 1.0f - fminf(1.0f, fmaxf(0.0f, a->canopy));
+            static const int OUTSIDE[] = {SND_AIRFIELD, SND_WIND, SND_RUSH, SND_GEAR_AIR, SND_ROTOR, SND_MIG};
+            for (int k = 0; k < 6; k++) {
+                int i = OUTSIDE[k];
+                if (k < 1 || k > 3) want[i] *= 1.0f - 0.45f * shut;   /* the air's own sounds keep their level */
+                if (tone[i] > 1.0f - 0.6f * shut) tone[i] = 1.0f - 0.6f * shut;
+            }
+        }
         if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY && G.set.gun_vol > 0) {
             /* the gun drowns out everything else: the engines, wind and cabin drop to a fifth while it
              * fires. Its sound is already loud, so more than about 1.2 would only squash it in the limiter. */
@@ -2257,11 +2283,32 @@ static void sounds_update(float dt)
             want[SND_GUN] = (view_in_cockpit() ? 1.1f : 1.2f) * gun_volume();
             pitch[SND_GUN] = 1.0f;
         }
+        /* standing still by the jet's path (the flyby and tower cameras): its sounds rise in pitch as
+         * it comes and drop as it goes past (the Doppler effect), get quieter with distance and lose
+         * their top far away, as the air soaks up the high notes */
+        if (m == M_FLY && (G.cam_shown == CAM_FLYBY || G.cam_shown == CAM_TOWER)) {
+            float d[3] = {(float)(G.view.x - a->x), (float)(G.view.y - a->y), (float)(G.view.z - a->z)};
+            float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            float toward = dist > 1 ? (a->vel[0] * d[0] + a->vel[1] * d[1] + a->vel[2] * d[2]) / dist : 0;
+            float dop = fminf(1.9f, fmaxf(0.6f, sound_doppler(toward)));
+            float near = fminf(1.0f, 80.0f / (dist + 40.0f));
+            float far_tone = fminf(1.0f, fmaxf(0.35f, 1.0f - dist / 3000.0f));
+            /* the camera stands in still air: only a breeze, not the jet's own wind */
+            want[SND_WIND] = fminf(want[SND_WIND], 0.05f);
+            pitch[SND_WIND] = 0.8f;
+            static const int JET[] = {SND_ENGINE_EXT, SND_GUN, SND_RUSH, SND_GEAR_AIR};
+            for (int k = 0; k < 4; k++) {
+                int i = JET[k];
+                pitch[i] *= dop;
+                want[i] *= near;
+                if (tone[i] > far_tone) tone[i] = far_tone;
+            }
+        }
     } else {
         run = 0; thr = 0;
     }
 
-    for (int i = 0; i < SND_NUM_LOOPS; i++) audio_loop(i, want[i] * muffle, pitch[i]);
+    for (int i = 0; i < SND_NUM_LOOPS; i++) { audio_loop(i, want[i] * muffle, pitch[i]); audio_loop_tone(i, tone[i]); }
     prev_flash = G.env.flash;
     prev_ap = a->ap_on;
     prev_stall = a->stall;

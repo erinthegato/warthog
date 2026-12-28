@@ -60,7 +60,9 @@ typedef struct {
 
 static Sound snd[SND_COUNT];
 static Voice voices[MAX_VOICES];
-static struct { float want, vol, want_pitch, pitch; double pos; } loops[SND_NUM_LOOPS];
+/* tone: 1 = as recorded, lower = duller (a low-pass filter, e.g. the engines through a closed canopy);
+ * lp1 and lp2 are the filter's two stages */
+static struct { float want, vol, want_pitch, pitch; double pos; float want_tone, tone, lp1, lp2; } loops[SND_NUM_LOOPS];
 static float fx_vol = 0.8f, mus_vol = 0.6f;
 static int ready;
 
@@ -131,7 +133,7 @@ int audio_init(void)
     if (ready) return 0;
     int count = 0;
     for (int i = 0; i < MAX_VOICES; i++) voices[i].id = -1;
-    for (int i = 0; i < SND_NUM_LOOPS; i++) { loops[i].pitch = loops[i].want_pitch = 1; }
+    for (int i = 0; i < SND_NUM_LOOPS; i++) { loops[i].pitch = loops[i].want_pitch = 1; loops[i].tone = loops[i].want_tone = 1; }
     char p[256];
     snprintf(p, sizeof p, "%ssnd/music_title.ogg", plat_asset_dir());
     int err = 0;
@@ -160,6 +162,16 @@ void audio_loop(int id, float vol, float pitch)
 
 static int play_count[SND_COUNT];
 
+void audio_loop_tone(int id, float tone)
+{
+    if (id < 0 || id >= SND_NUM_LOOPS) return;
+    tone = tone < 0 ? 0 : tone > 1 ? 1 : tone;
+    plat_audio_lock();
+    loops[id].want_tone = tone;
+    plat_audio_unlock();
+}
+
+float audio_loop_pitch(int id) { return id >= 0 && id < SND_NUM_LOOPS ? loops[id].want_pitch : 1; }
 float audio_loop_level(int id) { return id >= 0 && id < SND_NUM_LOOPS ? loops[id].want : 0; }
 int audio_play_count(int id) { return id >= 0 && id < SND_COUNT ? play_count[id] : 0; }
 
@@ -252,16 +264,37 @@ void audio_mix(int16_t *out, int frames)
             /* the gun starts and stops at once, like the real one; the others ease in and out */
             float k = fminf(1.0f, blk * (l == SND_GUN ? 40.0f : 6.0f));
             float v1 = v0 + (loops[l].want - v0) * k;
-            loops[l].pitch += (loops[l].want_pitch - loops[l].pitch) * fminf(1.0f, blk * 4.0f);
+            loops[l].pitch += (loops[l].want_pitch - loops[l].pitch) * fminf(1.0f, blk * 10.0f);   /* quick enough for a Doppler sweep */
             loops[l].vol = v1;
             if (!s->data || (v0 < 0.0005f && v1 < 0.0005f)) continue;
             double step = (double)s->rate / AUDIO_RATE * loops[l].pitch;
             double pos = loops[l].pos;
-            for (int i = 0; i < n; i++) {
-                float v = (v0 + (v1 - v0) * i / n) * (1.0f / 32768.0f);
-                mono[i] += sample(s, pos, 1) * v;
-                pos += step;
-                if (pos >= s->len) pos = s->loop_start + (pos - s->len);
+            float t0 = loops[l].tone;
+            loops[l].tone += (loops[l].want_tone - t0) * fminf(1.0f, blk * 8.0f);
+            if (t0 > 0.999f && loops[l].tone > 0.999f) {
+                for (int i = 0; i < n; i++) {
+                    float v = (v0 + (v1 - v0) * i / n) * (1.0f / 32768.0f);
+                    mono[i] += sample(s, pos, 1) * v;
+                    pos += step;
+                    if (pos >= s->len) pos = s->loop_start + (pos - s->len);
+                }
+                loops[l].lp1 = loops[l].lp2 = 0;
+            } else {
+                /* two one-pole low-pass stages: tone 1 lets nearly everything through (20 kHz),
+                 * tone 0 keeps only what is under about 500 Hz. One coefficient per block is plenty. */
+                float fc = 500.0f * powf(40.0f, 0.5f * (t0 + loops[l].tone));
+                float a = 1.0f - expf(-6.2832f * fc / AUDIO_RATE);
+                float y1 = loops[l].lp1, y2 = loops[l].lp2;
+                for (int i = 0; i < n; i++) {
+                    float v = (v0 + (v1 - v0) * i / n) * (1.0f / 32768.0f);
+                    float x = sample(s, pos, 1) * v;
+                    y1 += a * (x - y1);
+                    y2 += a * (y1 - y2);
+                    mono[i] += y2;
+                    pos += step;
+                    if (pos >= s->len) pos = s->loop_start + (pos - s->len);
+                }
+                loops[l].lp1 = y1; loops[l].lp2 = y2;
             }
             loops[l].pos = pos;
         }
