@@ -1059,6 +1059,7 @@ static int hud_button(int b)
     case HB_RADIO:
         radio_toggle();
         return 1;
+    case HB_HUB: return 1;   /* opened or closed the menu's rings */
     }
     return 0;
 }
@@ -1161,6 +1162,7 @@ static void fly_input(const Input *in, float dt)
     if (a->crashed) return;
 
     /* touching: the buttons on the screen first, then the cockpit */
+    if (in->tapped && ui_ring_open() && hud_button(ui_hud_touch(in->tx, in->ty))) return;   /* the menu's rings lie over the rest */
     if (in->tapped && radio_touch(in->tx, in->ty)) return;
     if (in->tapped && crew_touch(in->tx, in->ty)) return;
     if (in->tapped && hud_button(ui_hud_touch(in->tx, in->ty))) return;
@@ -1569,7 +1571,7 @@ static void drive_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
+        if (b == HB_HUB || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (fabsf(G.car_speed) < 3) { car_get_out(); return; }
             toast(RGB(255, 210, 120), "Slow down to get out");
@@ -1639,7 +1641,7 @@ static void walk_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
+        if (b == HB_HUB || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (G.walk_target == WT_PLANE) game_start_board();
             else if (G.walk_target == WT_HELO) eject_board();
@@ -1936,7 +1938,7 @@ static void cabin_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
+        if (b == HB_HUB || b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) { game_back_to_cockpit(); return; }
     }
     float fwd = -dead(in->ly, 0.15f), side = dead(in->lx, 0.15f);

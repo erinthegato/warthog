@@ -33,12 +33,13 @@ static struct {
     struct { char who[24]; char text[120]; float t; } wait[MAX_WAIT];
 } R = {0, -1, {{{0}, {0}, 0}}};
 
-/* where the menu sits: under the top-left panel */
-#define MX 10
-#define MY 62
-#define MW 380
-#define HEAD 30
-#define ROW 44
+/* where the list sits: it opens from the round menu button in the bottom right corner, one row
+ * above the other, curving out to the right edge like the menu's rings. The corner button
+ * goes back or closes it. */
+#define RW 300.0f
+#define RH 42.0f
+#define ROW 48.0f
+#define MAX_ROWS 5
 
 void radio_reset(void)
 {
@@ -474,28 +475,54 @@ int radio_send(int st, int i)
 
 /* ---- the menu on screen ---- */
 
-static int rows(void) { return (R.page < 0 ? RS_COUNT : radio_calls(R.page)) + 1; }   /* + Close / Back */
+static int rows(void) { return R.page < 0 ? RS_COUNT : radio_calls(R.page); }
+
+/* row r (0 nearest the thumb, at the corner button's height and left of it) */
+static void row_rect(int r, float *x, float *y)
+{
+    float hx, hy;
+    ui_hub_pos(&hx, &hy);
+    float right_low = hx - 46, right_high = SCREEN_W - 10;
+    float a = r * (1.5707963f / (MAX_ROWS - 1));
+    float xr = right_high - (right_high - right_low) * cosf(a);
+    *x = xr - RW;
+    *y = hy - r * ROW - RH / 2;
+}
+
+int radio_row_pos(int r, float *x, float *y)
+{
+    if (!R.open || r < 0 || r >= rows()) return 0;
+    row_rect(r, x, y);
+    *x += RW / 2; *y += RH / 2;
+    return 1;
+}
 
 int radio_touch(float x, float y)
 {
     if (!R.open) return 0;
-    int n = rows();
-    if (x < MX || x > MX + MW || y < MY || y > MY + HEAD + n * ROW) return 0;
-    int r = (int)((y - MY - HEAD) / ROW);
-    if (y < MY + HEAD || r < 0 || r >= n) return 1;     /* the title: nothing */
-    if (r == n - 1) {                                    /* Close / Back */
+    if (ui_hub_hit(x, y)) {                              /* the corner button: back, or close */
         audio_play(SND_CLICK, 0.5f, 0.9f);
         if (R.page < 0) R.open = 0;
         else R.page = -1;
         return 1;
     }
-    if (R.page < 0) {
-        if (radio_station_ok(r)) { R.page = r; audio_play(SND_CLICK, 0.5f, 1.1f); }
-        else audio_play(SND_CLICK, 0.4f, 0.6f);
+    int n = rows();
+    for (int r = 0; r < n; r++) {
+        float rx, ry;
+        row_rect(r, &rx, &ry);
+        if (x < rx - 6 || x > rx + RW + 6 || y < ry - 3 || y > ry + RH + 3) continue;
+        if (R.page < 0) {
+            if (radio_station_ok(r)) { R.page = r; audio_play(SND_CLICK, 0.5f, 1.1f); }
+            else audio_play(SND_CLICK, 0.4f, 0.6f);
+            return 1;
+        }
+        if (!radio_send(R.page, r)) audio_play(SND_CLICK, 0.4f, 0.6f);
         return 1;
     }
-    if (!radio_send(R.page, r)) audio_play(SND_CLICK, 0.4f, 0.6f);
-    return 1;
+    float tx, ty;                                        /* the title over the rows: nothing */
+    row_rect(n - 1, &tx, &ty);
+    if (y > ty - 26 && y < ty && x > tx - 6 && x < tx + RW + 6) return 1;
+    return 0;
 }
 
 void radio_draw(int cockpit)
@@ -503,20 +530,19 @@ void radio_draw(int cockpit)
     if (!R.open) return;
     (void)cockpit;
     int n = rows();
-    float h = HEAD + n * ROW + 4;
-    gfx_rect(MX, MY, MW, h, RGBA(6, 12, 20, 248));
-    gfx_frame(MX, MY, MW, h, 2, RGBA(120, 200, 255, 200));
+    float tx, ty;
+    row_rect(n - 1, &tx, &ty);
     char title[48];
-    if (R.page < 0) snprintf(title, sizeof title, "RADIO  -  who to call?");
-    else snprintf(title, sizeof title, "RADIO  -  %s", radio_station_name(R.page));
-    gfx_text(MX + 12, MY + 8, 15, RGB(120, 210, 255), title);
+    if (R.page < 0) snprintf(title, sizeof title, "RADIO: who to call?");
+    else snprintf(title, sizeof title, "RADIO: %s", radio_station_name(R.page));
+    gfx_rect(tx, ty - 26, RW, 22, RGBA(6, 12, 20, 230));
+    gfx_text(tx + 12, ty - 23, 15, RGB(120, 210, 255), title);
     for (int r = 0; r < n; r++) {
-        float y = MY + HEAD + r * ROW;
-        gfx_rect(MX + 6, y + 1, MW - 12, 1, RGBA(120, 200, 255, 50));
+        float x, y;
+        row_rect(r, &x, &y);
         const char *label, *why = NULL;
-        int ok = 1;
-        if (r == n - 1) label = R.page < 0 ? "Close" : "Back";
-        else if (R.page < 0) {
+        int ok;
+        if (R.page < 0) {
             label = radio_station_name(r);
             why = station_why(r);
             ok = why == NULL;
@@ -524,14 +550,12 @@ void radio_draw(int cockpit)
             label = radio_call_name(R.page, r);
             ok = radio_call_ok(R.page, r, &why);
         }
-        char num[8];
-        if (r < n - 1) snprintf(num, sizeof num, "%d", r + 1);
-        else snprintf(num, sizeof num, "X");
+        gfx_rect(x, y, RW, RH, ok ? RGBA(8, 18, 30, 240) : RGBA(8, 12, 18, 220));
+        gfx_frame(x, y, RW, RH, 2, ok ? RGBA(120, 200, 255, 200) : RGBA(120, 140, 160, 90));
         u32 c = ok ? RGB(235, 242, 250) : RGBA(150, 160, 170, 140);
-        gfx_text(MX + 14, y + 13, 16, ok ? RGB(255, 210, 120) : RGBA(150, 160, 170, 120), num);
-        float ly = why ? y + 6 : y + 13;
-        gfx_text(MX + 40, ly, 16, c, label);
-        if (why && why[0]) gfx_text(MX + 40, y + 26, 11, RGBA(255, 190, 120, 180), why);
-        if (ok && r < n - 1 && R.page < 0) gfx_text_r(MX + MW - 14, y + 13, 16, RGBA(120, 200, 255, 200), ">");
+        float ly = why && why[0] ? y + 5 : y + 12;
+        gfx_text(x + 14, ly, 16, c, label);
+        if (why && why[0]) gfx_text(x + 14, y + 25, 11, RGBA(255, 190, 120, 190), why);
+        if (ok && R.page < 0) gfx_text_r(x + RW - 14, y + 12, 16, RGBA(120, 200, 255, 200), ">");
     }
 }

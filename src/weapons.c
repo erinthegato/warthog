@@ -2840,8 +2840,8 @@ void weapons_hud(int cockpit, int level)
         gfx_text_c(cx, wy + 25, 14, col, l2);
     }
     if (level >= 2) return;
-    /* the weapons panel: top right in the cockpit, under the instruments outside */
-    float px = SCREEN_W - 282, py = cockpit ? 52 : 184, w = 272;
+    /* the weapons panel: top right corner in the cockpit, under the instruments outside */
+    float px = SCREEN_W - 282, py = cockpit ? 8 : 184, w = 272;
     int show_th = TH.damage > 0 || TH.flares < FLARES_FULL || weapons_alive(1, 0) > 0;
     gfx_panel(px, py, w, show_th ? 106 : 88);
     if (show_th) {

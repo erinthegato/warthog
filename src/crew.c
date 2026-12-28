@@ -493,7 +493,7 @@ void crew_draw(void)
 
 /* ---------------------------------------------------------------- the panel */
 
-#define PX 560
+#define PX (SCREEN_W - 500)   /* left of the round menu button in the corner */
 #define PW 390
 #define SKIP_W 74
 
