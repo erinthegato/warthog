@@ -59,6 +59,19 @@ void panels_reset(void)
     P.init = 1;
 }
 
+void panels_cold(void)
+{
+    panels_reset();
+    for (int i = 0; i < SW_COUNT; i++) if (i != KN_UHF_VOL) P.v[i] = 0;
+    G.nvg = 0;
+}
+
+void panels_all_normal(void)
+{
+    if (!P.init) panels_reset();
+    for (int i = 0; i < SW_COUNT; i++) if (i != SW_NVG) P.v[i] = INFO[i].normal;
+}
+
 /* before the first flight everything is in its usual place too */
 static int ok(int id)
 {

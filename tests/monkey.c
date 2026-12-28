@@ -40,7 +40,7 @@ static int fin(double v) { return isfinite(v); }
 static void check(void)
 {
     Aircraft *a = &G.ac;
-    if (G.mode < M_TITLE || G.mode > M_REPLAY) BAD("unknown mode");
+    if (G.mode < M_TITLE || G.mode > M_WAREND) BAD("unknown mode");
     if (!fin(a->x) || !fin(a->y) || !fin(a->z)) BAD("jet position is not a number");
     for (int k = 0; k < 3; k++) if (!fin(a->vel[k]) || !fin(a->rate[k])) { BAD("jet speed or turn rate is not a number"); break; }
     for (int k = 0; k < 9; k++) if (!fin(a->rot[k])) { BAD("jet attitude is not a number"); break; }
@@ -114,7 +114,7 @@ static void escape(void)
         if (G.mode == M_BOARD) { run(0.5f); continue; }   /* boarding finishes by itself */
         if (G.mode == M_EJECT) { for (int i = 0; i < 60 * 240 && G.mode == M_EJECT; i++) frame(); continue; }   /* so does the chute */
         if (G.mode == M_TITLE) { for (int i = 0; i < 5; i++) press(BTN_UP); press(BTN_CROSS); }   /* Continue or New game */
-        else if (G.mode == M_CRASH || G.mode == M_DEBRIEF) press(BTN_CROSS);
+        else if (G.mode == M_CRASH || G.mode == M_DEBRIEF || G.mode == M_WAREND) press(BTN_CROSS);
         else press(seq[k % 6]);
         run(0.2f);
     }
@@ -182,10 +182,16 @@ static void sc_sortie(void)
         int n = weapons_targets(&t);
         for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 0 && t[i].alive) weapons_hit_target(i, 9999);
         run(1 + frand() * 3);
+        /* now and then this sortie ends the war, one way or the other */
+        if (rnd() % 5 == 0) {
+            float f = rnd() % 2 ? CAMP_HQ_KM - 0.5f : CAMP_BASE_FALLS + 0.5f;
+            for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = f;
+        }
         park_at_base();
         run(0.5f);
         if (CAMP.state != CS_NONE && CAMP.airborne && G.mode != M_DEBRIEF) BAD("parked at base after a sortie but no debrief (state %d)", CAMP.state);
         if (G.mode == M_DEBRIEF) { run(0.3f); random_play(0.5f, 0); }
+        if (CAMP.over && G.mode != M_WAREND && G.mode != M_TITLE && G.mode != M_DEBRIEF) BAD("the war is over but the end screen is not up (mode %d)", G.mode);
     }
 }
 
