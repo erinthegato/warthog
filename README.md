@@ -64,6 +64,7 @@ The ops building, the mess hall at the main base and the hangar at the airfield 
 - **Briefing room (ops building):** benches facing the screen with the map of the front. Stand at the front for the missions, use the map table for the world map, and ask the duty officer for your record.
 - **Mess hall:** tables, the line at the counter and the cook, who tells you what's on today. The news board by the door says how the war is going.
 - **Hangar:** a spare A-10 in for work, mechanics, bombs on a cart and the crew chief, who tells you how your jet is. The door is big enough to drive the car in.
+- **Base Exchange (main base):** the shop. Your campaign sorties earn mission points, and the clerk sells helmet colours and nose art for your jet with them (a shark mouth, flames, a lightning bolt and more). It is all for fun: points are earned in the game, never bought. You wear the helmet in the seat, seen through the canopy from the outside views.
 
 The lamps stay on at night. Only the rooms near you are drawn with their insides.
 

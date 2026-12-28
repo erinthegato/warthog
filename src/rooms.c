@@ -34,6 +34,7 @@ static const RoomShape SHAPES[] = {
     {BB_MESS, 2.0f, 2.4f, 3.6f, -1, RGB(196, 186, 160), RGB(196, 186, 160), 4, 0, RGB(226, 214, 178), RGB(150, 118, 88), RGB(232, 230, 220)},
     {BB_HANGAR, 30.0f, 11.0f, 0, T_HANGAR, 0, RGB(150, 155, 160), 8, 1, RGB(168, 170, 172), RGB(140, 140, 135), RGB(118, 120, 124)},
     {BB_BARRACKS, 1.5f, 2.3f, 3.2f, -1, RGB(186, 168, 126), RGB(186, 168, 126), 4, 0, RGB(214, 206, 180), RGB(116, 100, 80), RGB(226, 224, 214)},
+    {BB_STORE, 1.8f, 2.4f, 3.4f, -1, RGB(168, 178, 186), RGB(168, 178, 186), 4, 0, RGB(222, 226, 228), RGB(118, 122, 130), RGB(236, 236, 232)},
 };
 #define NSHAPES (int)(sizeof SHAPES / sizeof SHAPES[0])
 
@@ -133,6 +134,36 @@ static const Piece PIECES[] = {
     {BB_BARRACKS, -0.5f, 14.5f, 2.6f, 3.2f, 0, 0.02f, RGB(140, 62, 52), 0},
     {BB_BARRACKS, 0, 19.62f, 1.4f, 0.04f, 1.3f, 0.9f, RGB(60, 66, 70), 0},
     {BB_BARRACKS, 0, 19.58f, 1.0f, 0.04f, 1.55f, 0.18f, RGB(120, 124, 120), 0},
+    /* ---- the Base Exchange: a counter, helmets on the cabinet behind it, nose art on the walls ---- */
+    {BB_STORE, 0, 2.6f, 8.0f, 0.8f, 0, 1.0f, WOOD, 1},
+    {BB_STORE, 0, 2.6f, 8.2f, 0.9f, 1.0f, 0.05f, RGB(200, 196, 186), 0},
+    {BB_STORE, -2.5f, 2.75f, 0.5f, 0.4f, 1.05f, 0.3f, RGB(50, 50, 56), 0},      /* the till */
+    {BB_STORE, 0, 6.35f, 10.0f, 0.6f, 0, 0.9f, WOOD, 1},
+    {BB_STORE, 0, 6.5f, 10.0f, 0.3f, 1.75f, 0.05f, WOOD, 0},                   /* a shelf above */
+    {BB_STORE, -5.0f, 6.5f, 0.08f, 0.3f, 0.9f, 0.9f, WOOD, 0},
+    {BB_STORE, 5.0f, 6.5f, 0.08f, 0.3f, 0.9f, 0.9f, WOOD, 0},
+    /* the eight helmets, in the colours on sale (store.c), each with its dark visor */
+#define HELM(DA, COL) {BB_STORE, DA, 6.35f, 0.28f, 0.28f, 0.9f, 0.28f, COL, 0}, {BB_STORE, DA, 6.2f, 0.2f, 0.04f, 0.98f, 0.1f, RGB(34, 36, 46), 0}
+    HELM(-4.2f, RGB(204, 206, 200)), HELM(-3.0f, RGB(98, 106, 66)), HELM(-1.8f, RGB(196, 172, 124)), HELM(-0.6f, RGB(40, 42, 46)),
+    HELM(0.6f, RGB(176, 40, 36)), HELM(1.8f, RGB(86, 146, 206)), HELM(3.0f, RGB(222, 138, 34)), HELM(4.2f, RGB(214, 172, 60)),
+#undef HELM
+    /* a stand by the door with the gold helmet on it */
+    {BB_STORE, 0, -2.2f, 0.6f, 0.6f, 0, 1.1f, STEEL, 1},
+    {BB_STORE, 0, -2.2f, 0.28f, 0.28f, 1.1f, 0.28f, RGB(214, 172, 60), 0},
+    {BB_STORE, 0, -2.35f, 0.2f, 0.04f, 1.18f, 0.1f, RGB(34, 36, 46), 0},
+    /* nose art posters: a shark mouth and a checkered nose on one wall, a lightning bolt and flames on the other */
+    {BB_STORE, -8.62f, -2.5f, 0.04f, 2.0f, 1.2f, 1.2f, RGB(150, 156, 160), 0},
+    {BB_STORE, -8.6f, -2.5f, 0.04f, 1.6f, 1.45f, 0.5f, RGB(186, 32, 30), 0},
+    {BB_STORE, -8.58f, -2.5f, 0.04f, 1.4f, 1.62f, 0.12f, RGB(236, 236, 230), 0},
+    {BB_STORE, -8.62f, 1.0f, 0.04f, 2.0f, 1.2f, 1.2f, RGB(236, 196, 36), 0},
+    {BB_STORE, -8.6f, 0.6f, 0.04f, 0.4f, 1.3f, 1.0f, RGB(22, 22, 24), 0},
+    {BB_STORE, -8.6f, 1.4f, 0.04f, 0.4f, 1.3f, 1.0f, RGB(22, 22, 24), 0},
+    {BB_STORE, 8.62f, -2.5f, 0.04f, 2.0f, 1.2f, 1.2f, RGB(30, 58, 140), 0},
+    {BB_STORE, 8.6f, -2.5f, 0.04f, 1.5f, 1.65f, 0.2f, RGB(236, 196, 36), 0},
+    {BB_STORE, 8.58f, -2.2f, 0.04f, 0.5f, 1.45f, 0.25f, RGB(236, 196, 36), 0},
+    {BB_STORE, 8.62f, 1.0f, 0.04f, 2.0f, 1.2f, 1.2f, RGB(60, 62, 66), 0},
+    {BB_STORE, 8.6f, 0.8f, 0.04f, 1.4f, 1.3f, 0.4f, RGB(232, 118, 24), 0},
+    {BB_STORE, 8.58f, 0.6f, 0.04f, 0.9f, 1.4f, 0.2f, RGB(236, 196, 36), 0},
 };
 #define NPIECES (int)(sizeof PIECES / sizeof PIECES[0])
 
@@ -169,6 +200,8 @@ static const Body BODIES[] = {
     {BB_BARRACKS, -4.4f, -6.5f, 0.45f, 2, GREEN},  /* pilots off duty in the bunk bay */
     {BB_BARRACKS, 0.6f, -3.0f, 0, 1, GREEN},
     {BB_BARRACKS, 4.4f, 2.5f, 0.45f, 3, BLUE},
+    {BB_STORE, 0.9f, 3.7f, 0, 1, RED},          /* the clerk behind the counter */
+    {BB_STORE, 6.4f, -2.0f, 0, 2, GREEN},       /* a pilot looking at the nose art */
 };
 #define NBODIES (int)(sizeof BODIES / sizeof BODIES[0])
 
@@ -187,6 +220,7 @@ static const Spot SPOTS[] = {
     {BB_MESS, 5.5f, -10.4f, 2.2f, WT_NEWS, "X: News board"},
     {BB_HQ, 12, 3.6f, 2.2f, WT_RECORD, "X: Duty desk - your record"},
     {BB_BARRACKS, -3.3f, 16.5f, 1.8f, WT_BED, "X: Sleep - end the day and save"},
+    {BB_STORE, 0, 1.4f, 2.2f, WT_STORE, "X: Base Exchange - helmets and nose art"},
 };
 #define NSPOTS (int)(sizeof SPOTS / sizeof SPOTS[0])
 
@@ -450,8 +484,10 @@ void rooms_spot(const Airport *a, int which, double *x, double *z)
         if (find_building(a, BB_MESS, &b)) world_of(a, &b, 0, -b.wide / 2 - 3, x, z);
     } else if (which == 8) {
         if (find_building(a, BB_BARRACKS, &b)) world_of(a, &b, 0, -b.wide / 2 - 3, x, z);
+    } else if (which == 11) {
+        if (find_building(a, BB_STORE, &b)) world_of(a, &b, 0, -b.wide / 2 - 3, x, z);
     } else {
-        int k = which < 6 ? which : which - 3;   /* 9: the bed (the spots after the first six) */
+        int k = which < 6 ? which : which - 3;   /* 9: the bed, 10: the Base Exchange counter (the spots after the first six) */
         if (k >= 0 && k < NSPOTS && find_building(a, SPOTS[k].kind, &b)) world_of(a, &b, SPOTS[k].da, SPOTS[k].dc, x, z);
     }
 }
@@ -502,6 +538,9 @@ void rooms_use(int target)
     }
     case WT_BED:
         game_sleep();
+        break;
+    case WT_STORE:
+        game_open_store();
         break;
     case WT_CHIEF:
         if (G.ac.crashed)

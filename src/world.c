@@ -224,6 +224,7 @@ int airport_buildings(const Airport *a, AirportBuilding *out, int max)
         B(c - 70, x0 + 30, 16, 26, 7, BB_MOTOR_POOL);
         B(c - 100, x1 - 15, 6, 6, 18, BB_WATER_TOWER);
         B(c, x0 + 90, 0.6f, 0.6f, 11, BB_FLAGPOLE);
+        B(c + 55, x0 + 155, 18, 14, 5, BB_STORE);         /* the Base Exchange, beside the ops building */
     }
     #undef B
     return n;

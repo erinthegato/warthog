@@ -19,6 +19,7 @@
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
+#include "exchange.h"
 
 /* the day on screen: the day of the war in the campaign, the clock's own day in training and free flight */
 static int day_shown(void) { return !G.practice && CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1; }
@@ -2269,7 +2270,8 @@ static void debrief_draw(void)
     else if (CAMP.wing_called) ROW("Warthog 2 made it home");
     int m = (int)(CAMP.sortie_secs / 60);
     ROW("Time in the air: %d min", m);
-    ROW("Score this sortie: %+d", CAMP.gained);
+    if (!G.practice && CAMP.gained > 0) ROW("Score this sortie: %+d (points for the Base Exchange)", CAMP.gained);
+    else ROW("Score this sortie: %+d", CAMP.gained);
     #undef ROW
     /* the war map on the right: grey is where the front was, red where it is now */
     float mx = bx + bw - 290, my = 112;
@@ -2393,6 +2395,178 @@ static void warend_input(const Input *in)
     if (in->pressed & BTN_CIRCLE) warend_pick(1);
 }
 
+/* ---- the Base Exchange (store.c): helmets and nose art for mission points ---- */
+
+#ifndef PI_F
+#define PI_F 3.14159265f
+#endif
+#define ST_X 50
+#define ST_Y 112
+#define ST_W 380
+#define ST_RH 38
+#define ST_TAB_Y 62
+#define ST_BTN_Y 424
+
+static float st_px(void) { return ST_X + ST_W + 24; }
+static float st_pw(void) { return SCREEN_W - 50 - st_px(); }
+
+/* a helmet seen from its left side, facing right */
+static void draw_helmet_2d(float cx, float cy, float r, int i)
+{
+    u32 shell, stripe;
+    bx_helmet_cols(i, &shell, &stripe);
+    float pts[2 * 14];
+    int n = 0;
+    for (int k = 0; k <= 12; k++) {   /* from the back of the neck over the top to the brow */
+        float a = PI_F * (1.15f - k * 1.3f / 12.0f);
+        pts[n * 2] = cx + cosf(a) * r; pts[n * 2 + 1] = cy - sinf(a) * r; n++;
+    }
+    pts[n * 2] = cx + r * 0.62f; pts[n * 2 + 1] = cy + r * 0.62f; n++;
+    gfx_poly(pts, n, shell);
+    gfx_rect(cx - r * 0.95f, cy + r * 0.4f, r * 1.6f, r * 0.22f, shell);   /* the rim round the bottom */
+    if (stripe) {
+        for (int k = 0; k < 9; k++) {
+            float a0 = PI_F * (1.05f - k * 1.05f / 9.0f), a1 = PI_F * (1.05f - (k + 1) * 1.05f / 9.0f);
+            gfx_line(cx + cosf(a0) * r * 0.86f, cy - sinf(a0) * r * 0.86f, cx + cosf(a1) * r * 0.86f, cy - sinf(a1) * r * 0.86f, r * 0.16f, stripe);
+        }
+    }
+    /* the dark visor over the face, and the ear piece */
+    float v[8] = {cx + r * 0.35f, cy - r * 0.2f, cx + r * 0.98f, cy - r * 0.05f, cx + r * 0.9f, cy + r * 0.42f, cx + r * 0.3f, cy + r * 0.3f};
+    gfx_poly(v, 4, RGB(34, 36, 46));
+    gfx_circle(cx - r * 0.12f, cy + r * 0.18f, r * 0.2f, RGBA(0, 0, 0, 70));
+}
+
+/* the nose art on a grey nose, front on the left as on the jet's left side */
+static void draw_art_2d(float x, float y, float w, int i)
+{
+    float c = w / ART_W, h = c * ART_H;
+    gfx_rect(x, y, w, h, RGB(150, 154, 152));
+    const char *const *rows = bx_art_rows(i);
+    if (!rows) return;
+    for (int r = 0; r < ART_H; r++)
+        for (int k = 0; k < ART_W;) {
+            u32 col = bx_art_col(rows[r][k]);
+            int e = k + 1;
+            while (e < ART_W && rows[r][e] == rows[r][k]) e++;
+            if (col) gfx_rect(x + k * c, y + r * c, (e - k) * c + 0.5f, c + 0.5f, col);
+            k = e;
+        }
+}
+
+static void bx_draw(void)
+{
+    char buf[128];
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Base Exchange");
+    snprintf(buf, sizeof buf, "Mission points: %d", bx_points());
+    gfx_text_r(SCREEN_W - 50, 24, 18, C_ACC, buf);
+    int kind = G.store_tab ? BX_ART : BX_HELMET;
+    static const char *const TABS[2] = {"Helmets", "Nose art"};
+    for (int t = 0; t < 2; t++) {
+        float tx = ST_X + t * 196;
+        gfx_rect(tx, ST_TAB_Y, 186, 40, t == G.store_tab ? RGBA(80, 160, 230, 150) : RGBA(255, 255, 255, 22));
+        gfx_text_c(tx + 93, ST_TAB_Y + 10, 20, C_TEXT, TABS[t]);
+    }
+    int n = bx_count(kind);
+    for (int i = 0; i < n; i++) {
+        float y = ST_Y + i * ST_RH;
+        gfx_rect(ST_X, y, ST_W, ST_RH - 4, i == G.cursor2 ? RGBA(80, 160, 230, 110) : RGBA(255, 255, 255, 18));
+        if (kind == BX_HELMET) {
+            u32 shell, stripe;
+            bx_helmet_cols(i, &shell, &stripe);
+            gfx_circle(ST_X + 22, y + 17, 12, shell);
+            if (stripe) gfx_rect(ST_X + 19, y + 5, 6, 12, stripe);
+        } else draw_art_2d(ST_X + 6, y + 11, 34, i);
+        gfx_text(ST_X + 48, y + 7, 19, C_TEXT, bx_name(kind, i));
+        if (bx_chosen(kind) == i) gfx_text_r(ST_X + ST_W - 12, y + 10, 15, C_GOOD, kind == BX_HELMET ? "WEARING" : "ON YOUR JET");
+        else if (bx_owned(kind, i)) gfx_text_r(ST_X + ST_W - 12, y + 10, 15, C_DIM, "YOURS");
+        else {
+            snprintf(buf, sizeof buf, "%d pts", bx_price(kind, i));
+            gfx_text_r(ST_X + ST_W - 12, y + 10, 15, bx_points() >= bx_price(kind, i) ? C_TEXT : C_BAD, buf);
+        }
+    }
+    /* the one you are looking at, big */
+    int c = G.cursor2 < n ? G.cursor2 : 0;
+    float px = st_px(), pw = st_pw();
+    gfx_panel(px, ST_Y, pw, 296);
+    gfx_text(px + 16, ST_Y + 12, 22, C_ACC, bx_name(kind, c));
+    if (kind == BX_HELMET) {
+        draw_helmet_2d(px + pw / 2, ST_Y + 140, 72, c);
+        text_wrap(px + 16, ST_Y + 226, 15, pw - 32, C_DIM, "You wear it in the seat, seen through the canopy from the outside views, and when you eject.");
+    } else {
+        draw_art_2d(px + 16, ST_Y + 70, pw - 32, c);
+        text_wrap(px + 16, ST_Y + 70 + (pw - 32) / ART_W * ART_H + 18, 15, pw - 32, C_DIM,
+                  c ? "Painted on both sides of your own jet's nose. The front of the jet is on the left." : "No paint: the jet's plain grey nose.");
+    }
+    /* what X does */
+    int owned = bx_owned(kind, c), price = bx_price(kind, c), worn = bx_chosen(kind) == c;
+    if (worn) snprintf(buf, sizeof buf, kind == BX_HELMET ? "You're wearing this one" : "This is on your jet");
+    else if (owned) snprintf(buf, sizeof buf, kind == BX_HELMET ? "Wear it" : "Paint it on");
+    else if (bx_points() >= price) snprintf(buf, sizeof buf, "Buy for %d points", price);
+    else snprintf(buf, sizeof buf, "You need %d more points", price - bx_points());
+    int can = !worn && (owned || bx_points() >= price);
+    gfx_rect(px, ST_BTN_Y, pw, 46, can ? RGBA(80, 160, 230, 130) : RGBA(255, 255, 255, 22));
+    gfx_text_c(px + pw / 2, ST_BTN_Y + 12, 20, can ? C_TEXT : C_DIM, buf);
+    if (G.store_msg[0]) gfx_text_c(SCREEN_W / 2, SCREEN_H - 66, 17, G.store_msg_col, G.store_msg);
+    else if (bx_points() == 0) gfx_text_c(SCREEN_W / 2, SCREEN_H - 66, 17, C_DIM, "Campaign sorties earn mission points to spend here.");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   L/R: helmets or nose art   X: buy or wear   O: leave");
+}
+
+static void bx_use(int kind, int i)
+{
+    if (bx_chosen(kind) == i) return;
+    if (bx_owned(kind, i)) {
+        bx_choose(kind, i);
+        audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+        G.store_msg_col = C_GOOD;
+        snprintf(G.store_msg, sizeof G.store_msg, kind == BX_HELMET ? "Clerk: the %s helmet suits you." : "Clerk: %s it is. The crew will paint it on.", bx_name(kind, i));
+        return;
+    }
+    int price = bx_price(kind, i);
+    if (bx_buy(kind, i)) {
+        audio_play(SND_CLICK, 0.7f, 1.0f);
+        G.store_msg_col = C_GOOD;
+        snprintf(G.store_msg, sizeof G.store_msg, kind == BX_HELMET ? "Bought the %s helmet for %d points. You're wearing it." :
+                 "Bought %s for %d points. It's on your jet now.", bx_name(kind, i), price);
+    } else {
+        audio_play(SND_CLICK_BUTTON, 0.4f, 0.6f);
+        G.store_msg_col = C_WARN;
+        snprintf(G.store_msg, sizeof G.store_msg, "Clerk: that's %d points, and you have %d. Campaign sorties earn more.", price, bx_points());
+    }
+}
+
+static void bx_input(const Input *in)
+{
+    int kind = G.store_tab ? BX_ART : BX_HELMET;
+    int n = bx_count(kind);
+    G.cursor2 = move_cursor(in, G.cursor2, n);
+    if (in->pressed & (BTN_L | BTN_R | BTN_LEFT | BTN_RIGHT)) {
+        G.store_tab = !G.store_tab;
+        G.cursor2 = bx_chosen(G.store_tab ? BX_ART : BX_HELMET);
+        audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f);
+        return;
+    }
+    if (in->tapped) {
+        for (int t = 0; t < 2; t++) {
+            float tx = ST_X + t * 196;
+            if (in->tx >= tx && in->tx < tx + 186 && in->ty >= ST_TAB_Y && in->ty < ST_TAB_Y + 40 && t != G.store_tab) {
+                G.store_tab = t;
+                G.cursor2 = bx_chosen(t ? BX_ART : BX_HELMET);
+                audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f);
+                return;
+            }
+        }
+        for (int i = 0; i < n; i++)
+            if (in->tx >= ST_X && in->tx < ST_X + ST_W && in->ty >= ST_Y + i * ST_RH && in->ty < ST_Y + (i + 1) * ST_RH) {
+                if (G.cursor2 != i) audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f);
+                G.cursor2 = i;
+            }
+        if (in->tx >= st_px() && in->tx < st_px() + st_pw() && in->ty >= ST_BTN_Y && in->ty < ST_BTN_Y + 46) { bx_use(kind, G.cursor2); return; }
+    }
+    if (G.cursor2 >= n) G.cursor2 = 0;
+    if (in->pressed & BTN_CROSS) { bx_use(kind, G.cursor2); return; }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) { G.mode = M_WALK; G.cursor2 = 0; }
+}
+
 static void loadout_input(const Input *in)
 {
     G.cursor2 = move_cursor(in, G.cursor2, LO_ROWS);
@@ -2486,6 +2660,7 @@ void ui_draw_mode(void)
     case M_DEBRIEF: debrief_draw(); break;
     case M_REPLAY: replay_ui(); break;
     case M_WAREND: warend_draw(); break;
+    case M_STORE: bx_draw(); break;
     default: break;
     }
     if (G.mode == M_WALK && G.day_card_t > 0) day_card_draw();
@@ -2515,6 +2690,7 @@ void ui_input(const Input *in)
     case M_TRAIN: train_input(in); break;
     case M_DEBRIEF: debrief_input(in); break;
     case M_WAREND: warend_input(in); break;
+    case M_STORE: bx_input(in); break;
     case M_CONFIRM_NEW:
         if (in->pressed & BTN_CROSS) game_new();
         else if (in->pressed & BTN_CIRCLE) G.mode = M_TITLE;

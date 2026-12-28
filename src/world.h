@@ -77,7 +77,8 @@ const char *airport_size_name(int size);
  * (only the big air base has one). Each building is a box on the ground, along/across the runway. */
 enum { BB_TERMINAL, BB_HANGAR, BB_TOWER, BB_FUEL_HUT, BB_FUEL_TANK,   /* the airfield's own */
        BB_HQ, BB_HQ_PORCH, BB_BARRACKS, BB_MESS, BB_MOTOR_POOL, BB_WATER_TOWER, BB_FLAGPOLE,
-       BB_BARRACKS_B };   /* BB_BARRACKS: yours, with a room inside; BB_BARRACKS_B: the other one, a plain box */
+       BB_BARRACKS_B,     /* BB_BARRACKS: yours, with a room inside; BB_BARRACKS_B: the other one, a plain box */
+       BB_STORE };        /* the Base Exchange: helmets and nose art (store.c) */
 typedef struct { float along, across, len, wide, h; int kind; } AirportBuilding;
 int airport_has_base(const Airport *a);
 /* every building you can bump into (walking or driving); returns how many */

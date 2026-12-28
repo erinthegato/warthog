@@ -84,12 +84,13 @@ enum {
     M_EJECT,              /* ejected: in the seat or under the parachute (eject.c) */
     M_TRAIN,              /* the list of flying lessons (training.c) */
     M_REPLAY,             /* watching the last sortie again (replay.c) */
-    M_WAREND              /* the war is over: won or lost, and a new one to start */
+    M_WAREND,             /* the war is over: won or lost, and a new one to start */
+    M_STORE               /* the Base Exchange: helmets and nose art (store.c, ui.c) */
 };
 
 /* what X would use while walking (G.walk_target) */
 enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO,
-       WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED };   /* the last six: inside the rooms (rooms.c) */
+       WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED, WT_STORE };   /* the last seven: inside the rooms (rooms.c) */
 
 /* the steps of boarding (G.board_phase) */
 enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };
@@ -184,6 +185,9 @@ typedef struct {
     PilotPose pilot;      /* the pilot's pose (plane space) while boarding */
     float day_card_t;     /* the "Day N" card after waking up (seconds left) */
     int day_card_day;
+    int store_tab;        /* the Base Exchange screen: 0 helmets, 1 nose art */
+    char store_msg[160];  /* what the clerk last said there */
+    u32 store_msg_col;
 } Game;
 
 extern Game G;
@@ -200,6 +204,7 @@ void game_start_walk(void);
 int game_in_building(double x, double z);    /* inside one of the airfield's buildings (cameras stay out) */
 void game_back_to_cockpit(void);
 void game_sleep(void);                       /* the bed in your barracks room: end the day and save */
+void game_open_store(void);                  /* the Base Exchange counter: the shop screen */
 int game_wake(void);                         /* start the day in your barracks room, if you can; 1 if you did */
 void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
 float game_strap_t(void);                    /* 0..1 through strapping in */

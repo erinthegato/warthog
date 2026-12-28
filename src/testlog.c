@@ -91,6 +91,7 @@ static const char *mode_word(void)
     case M_BRIEF: return "briefing";
     case M_DEBRIEF: return "debrief";
     case M_WAREND: return "war end screen";
+    case M_STORE: return "base exchange";
     case M_LOADOUT: return "loadout";
     case M_SETTINGS: return "settings";
     case M_CRASH: return "crash screen";
