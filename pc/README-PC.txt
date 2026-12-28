@@ -43,8 +43,10 @@ GAMEPAD (Xbox, PlayStation, Switch Pro and most others)
   In menus, walking and driving it works like the Vita's buttons. Plug it in any time.
 
 SETTINGS (Settings in the pause menu, or F10 anywhere)
-  PC display: full screen or window, window size, v-sync, 3D sharpness, smooth edges, textures, and
-  HUD and menu size (smaller shows more of the view).
+  PC display: full screen or window, window size, v-sync, 3D sharpness, smooth edges, textures, plane
+  detail, and HUD and menu size (smaller shows more of the view).
+  Plane detail High draws the PC's finer A-10 (round engines and wheels, engine fans, the gun's seven
+  barrels) for planes close by; set it to the Vita's low-poly A-10 if an older laptop stutters.
   Flight stick and gamepad: live axis bars, axis picks, dead zones and softness, and the button list.
 
 FLYING ON THE PC

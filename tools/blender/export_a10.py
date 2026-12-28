@@ -174,7 +174,11 @@ def write_skin(obj):
     print("paint %dx%d -> tex/a10_skin.bin" % (w, h))
 
 
-def main():
+def main(out_c=None, out_h=None, skin=True, note=None, suffix="", include='"a10_data.h"'):
+    """out_c/out_h: where to write (the Vita's src/a10_data.c and .h by default). note: an extra
+    comment line for the top of the .c file. skin=False leaves tex/a10_skin.bin alone.
+    suffix: a second set of meshes (A10_PARTS<suffix>, A10_STORES<suffix>) that shares the hinges,
+    lights and hardpoints of the first, so only the meshes are written."""
     if not bpy.data.filepath:
         bpy.ops.wm.open_mainfile(filepath=os.path.join(REPO, "models", "a10", "a10.blend"))
     obj = bpy.data.objects
@@ -185,8 +189,10 @@ def main():
     src.append("/* a10_data.c - the A-10 model, made by tools/blender/export_a10.py from models/a10/a10.blend.")
     src.append(" * The A-10 parts are adapted from \"A-10 Thunderbolt II - Free\" by bohmerang (https://skfb.ly/oLXBn),")
     src.append(" * CC BY-NC-SA 4.0: see models/a10/LICENSE.md.")
+    if note:
+        src.append(" * " + note)
     src.append(" * Do not edit by hand: change the .blend in Blender and run the exporter again. */")
-    src.append('#include "a10_data.h"')
+    src.append('#include ' + include)
     src.append("")
 
     total = 0
@@ -200,7 +206,7 @@ def main():
         write_mesh(src, "part_" + enum.lower(), v, i)
         stats.append("%-14s %5d triangles%s" % (name, len(i) // 3, " (painted)" if tx else ""))
         total += len(i) // 3
-    src.append("const A10Mesh A10_PARTS[A10_NUM_PARTS] = {")
+    src.append("const A10Mesh A10_PARTS%s[A10_NUM_PARTS] = {" % suffix)
     for enum, name in PARTS:
         src.append("    {part_%s_v, sizeof part_%s_v / sizeof part_%s_v[0], part_%s_i, sizeof part_%s_i / sizeof part_%s_i[0], %d}," %
                    ((enum.lower(),) * 6 + (int(tex_parts[enum]),)))
@@ -217,12 +223,13 @@ def main():
             return (t if "." in t else t + ".0") + "f"
         return "{%s, %s, %s}" % (ff(p[0]), ff(p[1]), ff(p[2]))
 
-    src.append("const float A10_HINGES[A10_NUM_HINGES][3] = {")
-    src.extend("    %s, /* %s */" % (pt(n), e) for e, n in HINGES)
-    src.append("};")
-    src.append("const float A10_LIGHTS[A10_NUM_LIGHTS][3] = {")
-    src.extend("    %s, /* %s */" % (pt(n), e) for e, n in LIGHTS)
-    src.append("};")
+    if not suffix:
+        src.append("const float A10_HINGES[A10_NUM_HINGES][3] = {")
+        src.extend("    %s, /* %s */" % (pt(n), e) for e, n in HINGES)
+        src.append("};")
+        src.append("const float A10_LIGHTS[A10_NUM_LIGHTS][3] = {")
+        src.extend("    %s, /* %s */" % (pt(n), e) for e, n in LIGHTS)
+        src.append("};")
 
     # weapons
     weapons = sorted(bpy.data.collections["Weapons"].objects, key=lambda o: o.name)
@@ -233,7 +240,7 @@ def main():
         write_mesh(src, "store_" + sid.lower(), v, i)
         ids.append((sid, ob))
         stats.append("%-14s %5d triangles" % (ob.name, len(i) // 3))
-    src.append("const A10Store A10_STORES[NUM_STORES] = {")
+    src.append("const A10Store A10_STORES%s[NUM_STORES] = {" % suffix)
     src.append('    {"", "Empty", 0, {0, 0, 0, 0, 0}},')
     for sid, ob in ids:
         s = sid.lower()
@@ -252,10 +259,11 @@ def main():
         loadout.append("STORE_" + key if key else "STORE_NONE")
         if key and key not in [s for s, _ in ids]:
             raise SystemExit("HP_%02d has unknown store %s" % (st, key))
-    src.append("const float A10_STATIONS[A10_NUM_STATIONS][3] = {")
-    src.extend("    %s, /* station %d */" % (s, k + 1) for k, s in enumerate(stations))
-    src.append("};")
-    src.append("const uint8_t A10_DEFAULT_LOADOUT[A10_NUM_STATIONS] = {%s};" % ", ".join(loadout))
+    if not suffix:
+        src.append("const float A10_STATIONS[A10_NUM_STATIONS][3] = {")
+        src.extend("    %s, /* station %d */" % (s, k + 1) for k, s in enumerate(stations))
+        src.append("};")
+        src.append("const uint8_t A10_DEFAULT_LOADOUT[A10_NUM_STATIONS] = {%s};" % ", ".join(loadout))
 
     hdr.append("/* a10_data.h - the A-10 model, made by tools/blender/export_a10.py from models/a10/a10.blend.")
     hdr.append(" * Do not edit by hand: change the .blend in Blender and run the exporter again. */")
@@ -292,12 +300,15 @@ def main():
     hdr.append("")
     hdr.append("#endif")
 
-    write_skin(obj)
+    if skin:
+        write_skin(obj)
 
-    with open(os.path.join(REPO, "src", "a10_data.c"), "w") as f:
+    with open(out_c or os.path.join(REPO, "src", "a10_data.c"), "w") as f:
         f.write("\n".join(src) + "\n")
-    with open(os.path.join(REPO, "src", "a10_data.h"), "w") as f:
-        f.write("\n".join(hdr) + "\n")
+    if out_h is not False:
+        with open(out_h or os.path.join(REPO, "src", "a10_data.h"), "w") as f:
+            f.write("\n".join(hdr) + "\n")
+    return "\n".join(hdr) + "\n"
     print("\n".join(stats))
     print("plane total %d triangles" % total)
 

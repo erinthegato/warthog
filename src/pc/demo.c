@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <SDL.h>
 #include "pc.h"
 #include "game.h"
 #include "world.h"
@@ -62,6 +63,31 @@ int pc_demo_run(const char *dir)
     G.set.crew = 0;
     frames(60);
     shot("02_cockpit_parked");
+    /* the parked jet from outside, close to the nose: the PC's finer model (round wheels, the gun's barrels) */
+    {
+        int cam = G.cam, shown = G.cam_shown;
+        G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+        G.orbit_dist = 16; G.orbit_pitch = 0.10f; G.orbit_yaw = G.ac.heading + 0.75f;
+        frames(3);
+        shot("09_plane_close");
+        G.orbit_yaw = G.ac.heading + 2.6f;
+        frames(3);
+        shot("10_plane_rear");
+        /* how long a frame takes with the finer plane and with the Vita's (a slow software GPU here) */
+        double ms[2];
+        int keep = PC.plane_hi;
+        for (int k = 0; k < 2; k++) {
+            PC.plane_hi = !k;
+            frames(10);
+            Uint64 t0 = SDL_GetPerformanceCounter();
+            frames(60);
+            ms[k] = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency() / 60;
+        }
+        PC.plane_hi = keep;
+        printf("plane detail: %.1f ms a frame with the PC model close by, %.1f ms with the Vita's\n", ms[0], ms[1]);
+        G.cam = cam; G.cam_shown = shown; G.orbit_dist = 0;
+        frames(5);
+    }
     Airport ap;
     world_start_airport(&ap);
     fly_at(&ap, -6000, 0, 300, 140);

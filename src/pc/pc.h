@@ -22,6 +22,7 @@ typedef struct {
     int retro;             /* 1 = the Vita's PS1 look (wobble, snapping, dither) at low resolution */
     int hud_pct;           /* size of the HUD, buttons and menus: 60..140 % */
     int view_far;          /* 1 = see further than the Vita can (PC only) */
+    int plane_hi;          /* 1 = the PC's finer A-10 close by, 0 = the Vita's low-poly one */
     /* flight stick: which axis does what (-1 = none), turned round, dead zone and curve in % */
     int axis[PA_COUNT];
     int axis_inv[PA_COUNT];

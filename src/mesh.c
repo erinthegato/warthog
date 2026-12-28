@@ -222,13 +222,18 @@ void xf_local(Xform *out, const Xform *parent, float px, float py, float pz, int
     xf_mul(out, parent, &c);
 }
 
-static R3DVert g_dv[8192];
+#ifdef WARTHOG_PC
+#define MESH_MAX_VERTS 65535   /* the PC's finer A-10 parts have up to about 16,000 corners */
+#else
+#define MESH_MAX_VERTS 8192
+#endif
+static R3DVert g_dv[MESH_MAX_VERTS];
 
 void mesh_draw_ex(const Mesh *m, const Xform *xf, const R3DTex *tex, int flags, float bright)
 {
     if (!m->nv || !m->ni) return;
     const float *R = xf->rot, *U = xf->rot + 3, *F = xf->rot + 6;
-    int nv = m->nv < 8192 ? m->nv : 8192;
+    int nv = m->nv < MESH_MAX_VERTS ? m->nv : MESH_MAX_VERTS;
     int textured = flags & R3D_TEX;
     for (int i = 0; i < nv; i++) {
         const MVert *s = &m->v[i];
@@ -255,11 +260,11 @@ void mesh_draw_ex(const Mesh *m, const Xform *xf, const R3DTex *tex, int flags, 
     }
     r3d_set_model(xf->x, xf->y, xf->z, xf->rot, 1.0f);
     /* only triangles whose corners are all in range */
-    if (m->nv <= 8192) {
+    if (m->nv <= MESH_MAX_VERTS) {
         r3d_draw(g_dv, nv, m->idx, m->ni / 3, tex, flags);
     } else {
         for (int t = 0; t < m->ni; t += 3)
-            if (m->idx[t] < 8192 && m->idx[t + 1] < 8192 && m->idx[t + 2] < 8192)
+            if (m->idx[t] < MESH_MAX_VERTS && m->idx[t + 1] < MESH_MAX_VERTS && m->idx[t + 2] < MESH_MAX_VERTS)
                 r3d_tri(&g_dv[m->idx[t]], &g_dv[m->idx[t + 1]], &g_dv[m->idx[t + 2]], tex, flags);
     }
 }
