@@ -22,10 +22,10 @@ enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_MFDR, I_GEARP, I_RPLATE, I_START, I_
 /* these never change, so they are drawn once */
 #define I_FIRST_STATIC I_UFC
 /* K_HOT is a place to touch with nothing drawn (a side screen, the master caution light) */
-/* K_FIRE: a red fire T-handle on the glareshield, pulled toward the pilot */
+/* K_FIRE: a fire T-handle on the glareshield's face, pulled toward the pilot (it glows red in a fire) */
 enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL, K_HOT, K_FIRE };
 #define MAX_CTL 128
-enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_GLARE, FR_COUNT };
+enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_COUNT };
 
 typedef struct {
     int kind, action, frame;
@@ -1213,9 +1213,9 @@ static void build_parts(void)
     for (int lit = 0; lit < 2; lit++) {
         Mesh *m = lit ? &m_fire_lit : &m_fire;
         mesh_init(m, NULL, 0);
-        mesh_box(m, 0, 0, -0.012f, 0.004f, 0.004f, 0.012f, metal);
-        mesh_box(m, 0, 0, -0.03f, 0.022f, 0.007f, 0.007f, lit ? RGB(255, 70, 40) : RGB(190, 30, 24));
-        mesh_box(m, 0, -0.0075f, -0.03f, 0.016f, 0.001f, 0.002f, RGB(30, 30, 30));   /* the black stripe */
+        mesh_box(m, 0, 0, -0.006f, 0.004f, 0.004f, 0.006f, metal);
+        mesh_box(m, 0, 0, -0.016f, 0.026f, 0.0065f, 0.005f, lit ? RGB(255, 70, 40) : RGB(196, 198, 192));
+        mesh_box(m, 0, 0, -0.0212f, 0.018f, 0.0015f, 0.0003f, RGB(25, 25, 25));   /* the black stripe */
     }
     glow_all(&m_fire_lit);
     Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick, &m_fire};
@@ -1580,18 +1580,21 @@ static void build(Cockpit *ck, int type)
     small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
     small_panel(ck, FR_ROVER, I_ENV, 0, -0.32f, 0.13f, 0.12f, 64, 64, ENV_SW, 3);
     small_panel(ck, FR_ROVER, I_RADIO, 0, -0.47f, 0.13f, 0.16f, 64, 128, RADIO_SW, 5);
-    /* the three fire handles standing on the glareshield's top, at its left end: left engine,
-     * APU, and the right engine's at the right end */
+    /* the three fire T-handles in a row across the glareshield's face, under the keypad, as in the
+     * A-10C: left engine, APU in the middle, right engine; each on a grey plate, pulled toward the
+     * pilot. Yellow and black stripes mark the ends of the row. */
     {
-        float o[3];
-        fpt(ck, FR_PANEL, 0, 0.17f, -0.03f, o);
-        ck->fr[FR_GLARE] = frame_tilt(o[0], o[1], o[2], 0.12f + PI_F * 0.5f);
-        static const float FX[3] = {-0.32f, -0.262f, 0.32f};
+        static const float FX[3] = {-0.115f, 0, 0.115f};
         static const int FA[3] = {SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R};
+        const float fy = 0.1605f, fz = -0.1155f;
         for (int i = 0; i < 3; i++) {
-            fbox(ck, FR_GLARE, FX[i], 0, -0.002f, 0.024f, 0.012f, 0.002f, RGB(30, 30, 30));
-            add_ctl(ck, K_FIRE, ACT_PANEL0 + FA[i], FR_GLARE, FX[i], 0, 0, i);
+            fbox(ck, FR_PANEL, FX[i], fy, fz - 0.0012f, 0.036f, 0.0085f, 0.0012f, RGB(92, 96, 98));
+            add_ctl(ck, K_FIRE, ACT_PANEL0 + FA[i], FR_PANEL, FX[i], fy + 0.001f, fz - 0.0024f, i);
         }
+        for (int side = -1; side <= 1; side += 2)
+            for (int k = 0; k < 3; k++)
+                fbox(ck, FR_PANEL, side * (0.163f + k * 0.008f), fy, fz - 0.0012f, 0.004f, 0.0085f, 0.0012f,
+                     k & 1 ? RGB(20, 20, 20) : RGB(225, 190, 40));
     }
     for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.02f : -0.02f, 0, 0.02f, e);
     add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.05f, 0, 0.085f, 100);
@@ -1850,7 +1853,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         case K_FIRE:
             m = b;
             {
-                float d = c->anim * 0.03f;   /* pulled: it stands up out of the glareshield */
+                float d = c->anim * 0.03f;   /* pulled: it comes out toward the pilot */
                 m.x -= b.rot[6] * d; m.y -= b.rot[7] * d; m.z -= b.rot[8] * d;
             }
             /* it glows while that engine burns, blinking so the eye finds it */
