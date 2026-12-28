@@ -52,6 +52,8 @@ enum {
 };
 
 void panels_reset(void);
+void panels_cold(void);     /* cold and dark: every switch off, every fire handle in (a new campaign's jet) */
+void panels_all_normal(void);   /* every switch where it goes for flying (the engine autostart), NVG left alone */
 int panels_get(int id);
 /* flip a switch, or turn a knob by delta (0: one step round); returns the new setting */
 int panels_set(int id, int v);

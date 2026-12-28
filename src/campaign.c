@@ -22,7 +22,8 @@ Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 4   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip (1-3 still load) */
+#define CAMP_VERSION 5   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
+                            5: the war can end (won or lost). 1-4 still load */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -163,6 +164,22 @@ static float front_at_after(float across)
     return r;
 }
 static float sector_across(int k) { return (k - (CAMP_SECTORS - 1) * 0.5f) * CAMP_SECTOR_KM; }
+
+/* the Pact headquarters sits CAMP_HQ_KM out toward the enemy, a little to one side. It comes from the
+ * base itself, so an old war gets the same one without anything new in its file */
+float campaign_hq_across(void)
+{
+    uint32_t h = hash32((uint32_t)C.base_cell ^ (uint32_t)(C.base_cell >> 32) ^ 0x48513151u);
+    return (float)((int)(h % 33u) - 16);   /* -16 .. 16 km */
+}
+float campaign_hq_to_go(void) { return CAMP_HQ_KM - campaign_front_at(campaign_hq_across()); }
+float campaign_base_margin(void) { return campaign_front_at(0) - CAMP_BASE_FALLS; }
+int campaign_kills(void)
+{
+    int n = 0;
+    for (int k = 0; k < 8; k++) n += C.rec.kills[k];
+    return n;
+}
 
 /* how far sideways (km) a point is from the line from the base toward the enemy */
 static float across_of(double x, double z)
@@ -707,6 +724,7 @@ static void clear_sortie(void)
     C.sortie_secs = 0;
     C.winch_called = C.bingo_called = C.strip_mark = C.strip_landed = C.strip_stops = 0;
     C.rank_up = -1; C.medal_new = 0;
+    C.end_now = WAR_ON;
     weapons_clear_group(1);
     weapons_clear_smoke();
     weapons_set_area(0, 0, 0, NULL);
@@ -754,6 +772,7 @@ void campaign_save(void)
     fwrite(&C.strip_hdg, sizeof C.strip_hdg, 1, f);
     fwrite(&C.strip_x, sizeof C.strip_x, 1, f);
     fwrite(&C.strip_z, sizeof C.strip_z, 1, f);
+    fwrite(&C.over, sizeof C.over, 1, f);
     save_close(f, p);
 }
 
@@ -823,6 +842,10 @@ void campaign_load(void)
                 fread(&C.strip_z, sizeof C.strip_z, 1, f) == 1;
         if (strip && (!isfinite(C.strip_hdg) || !isfinite(C.strip_x) || !isfinite(C.strip_z) || fabs(C.strip_x) > 1e7 ||
                       fabs(C.strip_z) > 1e7 || (C.strip_on != 0 && C.strip_on != 1))) strip = 0;
+        /* 5: whether the war is over (older wars are still going on) */
+        int over = 0;
+        if (strip && head[1] >= 5 && fread(&over, sizeof over, 1, f) == 1 && over >= WAR_ON && over <= WAR_LOST) C.over = over;
+        else C.over = WAR_ON;
         fclose(f);
     }
     if (!ok || !war_ok()) { campaign_new(); return; }
@@ -1431,6 +1454,12 @@ void campaign_debrief_begin(void)
         if (C.front_after[k] > 80) C.front_after[k] = 80;
     }
     C.front_change = front_at_after(mac) - campaign_front_at(mac);
+    /* does this sortie end the war? our side reaches the Pact headquarters, or theirs reaches the base */
+    C.end_now = WAR_ON;
+    if (!G.practice) {
+        if (front_at_after(campaign_hq_across()) >= CAMP_HQ_KM) C.end_now = WAR_WON;
+        else if (front_at_after(0) <= CAMP_BASE_FALLS) C.end_now = WAR_LOST;
+    }
     for (int k = 0; k < 8 && k < TGT_COUNT; k++) C.my_kills[k] = weapons_kills_of(k);
     C.mig_kills = C.my_kills[CAMP_MIG_KILLS] = migs_kills();   /* the slot after the ground kinds */
     C.gained = C.killed * 100 + C.mig_kills * 150 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200
@@ -1485,8 +1514,18 @@ void campaign_finish(void)
     if (C.result == 2) C.wins++;
     if (C.result == 0) C.losses++;
     C.day++;
+    if (C.end_now) C.over = C.end_now;
     make_offers();
     clear_sortie();
+    if (C.over) {   /* the end screen says the rest */
+        weapons_repair();
+        campaign_save();
+        return;
+    }
+    /* how close the end is: a word when it gets near */
+    float to_go = campaign_hq_to_go(), margin = campaign_base_margin();
+    if (to_go < 10) toast(RGB(140, 240, 160), "The Pact headquarters is only %.0f km behind the front", to_go < 1 ? 1 : to_go);
+    if (margin < 6) toast(RGB(255, 120, 100), "The Pact is %.0f km from taking the base", margin < 1 ? 1 : margin);
     /* the forward strip follows the front */
     int moved = campaign_place_strip(0);
     if (moved == 1) toast(RGB(140, 200, 255), "%s moved to stay behind the new front line", FOB_NAME);
@@ -1709,7 +1748,7 @@ void campaign_war_map(float x, float y, float w, float h, int after, int sel)
     double bxx = 0, bzz = 0;
     if (base_airport(&ap)) { bxx = ap.x; bzz = ap.z; }
     float sn = sinf(C.axis), cs = cosf(C.axis);
-    int n = after ? 1 : CAMP_OFFERS;
+    int n = after ? 1 : C.over ? 0 : CAMP_OFFERS;   /* a war that is over has no missions */
     for (int i = 0; i < n; i++) {
         const Mission *m = after ? &C.m : &C.offer[i];
         double dx = m->x - bxx, dz = m->z - bzz;
@@ -1735,6 +1774,17 @@ void campaign_war_map(float x, float y, float w, float h, int after, int sel)
             gfx_quad(sx - 5, sy + 4, sx + 5, sy + 4, sx, sy - 5, sx, sy - 5, RGB(140, 200, 255));
             gfx_text(sx + 8, sy - 6, 10, RGB(140, 200, 255), FOB_CODE);
         }
+    }
+    /* the Pact headquarters: a red star, green once it is taken */
+    {
+        float hx = WX(campaign_hq_across()), hy = WY(CAMP_HQ_KM);
+        u32 hc = C.over == WAR_WON ? RGB(140, 240, 160) : RGB(255, 200, 90);
+        float r0 = 7, r1 = 3;
+        for (int i = 0; i < 5; i++) {
+            float a0 = -1.5708f + i * 1.2566f, a1 = a0 + 0.6283f, a2 = a0 + 1.2566f;
+            gfx_quad(hx, hy, hx + cosf(a0) * r0, hy + sinf(a0) * r0, hx + cosf(a1) * r1, hy + sinf(a1) * r1, hx + cosf(a2) * r0, hy + sinf(a2) * r0, hc);
+        }
+        gfx_text(hx + 10, hy - 7, 10, hc, "HQ");
     }
     gfx_text(x + 6, y + 4, 11, RGBA(255, 130, 120, 200), "KESSAR PACT");
     #undef WX

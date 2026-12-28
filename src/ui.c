@@ -2159,7 +2159,13 @@ static void brief_draw(void)
     menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Briefing");
     snprintf(buf, sizeof buf, "Day %d of the war   Front line %.0f km %s of base", CAMP.day, CAMP.front_km, campaign_dir_word(CAMP.axis));
     gfx_text_r(SCREEN_W - 50, 24, 15, C_DIM, buf);
-    gfx_text(50, 62, 15, C_TEXT, "The Kessar Pact has crossed the border. Pick a mission, fly it, land back here.");
+    {
+        /* the goal, and how close each end is */
+        float to_go = campaign_hq_to_go(), margin = campaign_base_margin();
+        if (margin < 6) snprintf(buf, sizeof buf, "The Pact is only %.0f km from taking this base. Push them back!", margin < 1 ? 1 : margin);
+        else snprintf(buf, sizeof buf, "Push the front %.0f km more to take the Pact HQ (the star) and win the war.", to_go < 1 ? 1 : to_go);
+        gfx_text(50, 62, 15, margin < 6 ? C_WARN : C_TEXT, buf);
+    }
     /* the three missions on the left */
     for (int i = 0; i < CAMP_OFFERS; i++) {
         float y = 96 + i * 62;
@@ -2284,7 +2290,9 @@ static void debrief_draw(void)
         snprintf(buf, sizeof buf, "Medal: %s", campaign_medal_name(i));
         gfx_text(mx + 38, ty + 1, 15, C_TEXT, buf); ty += 22;
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are up: pause > Missions.");
+    if (CAMP.end_now == WAR_WON) gfx_text_c(SCREEN_W / 2, SCREEN_H - 90, 20, C_GOOD, "Our tanks have reached the Pact headquarters!");
+    else if (CAMP.end_now == WAR_LOST) gfx_text_c(SCREEN_W / 2, SCREEN_H - 90, 20, C_BAD, "Pact tanks have reached the base!");
+    else gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are up: pause > Missions.");
     if (replay_available()) {
         gfx_text_c(SCREEN_W / 2 - 130, SCREEN_H - 60, 18, C_ACC, "X: continue");
         gfx_text_c(SCREEN_W / 2 + 130, SCREEN_H - 60, 18, C_ACC, "Square: watch the replay");
@@ -2300,8 +2308,84 @@ static void debrief_input(const Input *in)
     if ((in->pressed & (BTN_CROSS | BTN_CIRCLE)) || in->tapped) {
         campaign_finish();
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
-        G.mode = M_FLY;
+        G.mode = CAMP.over ? M_WAREND : M_FLY;
+        G.cursor2 = 0;
     }
+}
+
+/* ---- the end of the war ---- */
+
+static void warend_draw(void)
+{
+    char buf[160];
+    int won = CAMP.over == WAR_WON;
+    float bx = SCREEN_W / 2 - 400, bw = 800, by = 26, bh = SCREEN_H - 52;
+    gfx_rect(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, 120));
+    menu_box(bx, by, bw, bh, won ? "Victory" : "Defeat");
+    /* a big word across the top, in a band of the winner's colour */
+    gfx_rect(bx + 2, by + 44, bw - 4, 64, won ? RGBA(40, 120, 60, 150) : RGBA(130, 30, 26, 150));
+    gfx_text_c(SCREEN_W / 2, by + 52, 40, won ? C_GOOD : C_BAD, won ? "THE WAR IS WON" : "THE WAR IS LOST");
+    Airport ap;
+    char base[40] = "the base";
+    if (airport_by_id(CAMP.base_cell, &ap)) snprintf(base, sizeof base, "%s", ap.name);
+    if (won) snprintf(buf, sizeof buf, "On day %d our tanks took the Kessar Pact headquarters. They have asked for peace.", CAMP.day - 1);
+    else snprintf(buf, sizeof buf, "On day %d Pact tanks reached %s. What was left of the wing pulled back.", CAMP.day - 1, base);
+    float sz = 16, w = gfx_text_width(sz, buf);
+    if (w > bw - 40) sz *= (bw - 40) / w;
+    gfx_text_c(SCREEN_W / 2, by + 122, sz, C_TEXT, buf);
+    /* the record on the left */
+    const Pilot *p = &CAMP.rec;
+    float lx = bx + 34, y = by + 162;
+    int rk = campaign_rank(CAMP.score);
+    #define ROW(label, ...) do { gfx_text(lx, y, 16, C_DIM, label); snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(lx + 190, y, 16, C_TEXT, buf); y += 27; } while (0)
+    ROW("Days of war", "%d", CAMP.day - 1);
+    ROW("Sorties flown", "%d (%d won, %d lost)", CAMP.sorties, CAMP.wins, CAMP.losses);
+    ROW("Enemy destroyed", "%d", campaign_kills());
+    ROW("MiGs shot down", "%d", p->kills[CAMP_MIG_KILLS]);
+    ROW("Pilots rescued", "%d", p->rescues);
+    ROW("Hours flown", "%.1f", p->flight_secs / 3600.0f);
+    ROW("Final rank", "%s", campaign_rank_name(rk));
+    ROW("Score", "%d", CAMP.score);
+    #undef ROW
+    int medals = 0;
+    for (int i = 0; i < CAMP_MEDALS; i++) {
+        if (!((p->medals >> i) & 1)) continue;
+        gfx_rect(lx + 190 + medals * 38, y + 4, 30, 12, campaign_medal_colour(i));
+        gfx_rect(lx + 202 + medals * 38, y + 4, 6, 12, RGB(240, 240, 240));
+        medals++;
+    }
+    gfx_text(lx, y, 16, C_DIM, "Medals");
+    if (!medals) gfx_text(lx + 190, y, 16, C_TEXT, "none");
+    /* the war map on the right: where the front ended */
+    campaign_war_map(bx + bw - 290, by + 162, 262, 220, 0, -1);
+    /* the two ways on */
+    static const char *opt[2] = {"Start a new war", "Main menu"};
+    for (int i = 0; i < 2; i++) {
+        float ox = SCREEN_W / 2 - 250 + i * 260, oy = by + bh - 70;
+        gfx_rect(ox, oy, 240, 44, i == G.cursor2 ? RGBA(80, 160, 230, 150) : RGBA(255, 255, 255, 24));
+        gfx_text_c(ox + 120, oy + 11, 19, C_TEXT, opt[i]);
+    }
+}
+
+static void warend_pick(int i)
+{
+    audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+    if (i == 0) game_new_war();
+    else game_enter_title();
+}
+
+static void warend_input(const Input *in)
+{
+    if (in->pressed & (BTN_LEFT | BTN_UP)) G.cursor2 = 0;
+    if (in->pressed & (BTN_RIGHT | BTN_DOWN)) G.cursor2 = 1;
+    if (in->tapped) {
+        for (int i = 0; i < 2; i++) {
+            float ox = SCREEN_W / 2 - 250 + i * 260, oy = 26 + (SCREEN_H - 52) - 70;
+            if (in->tx >= ox && in->tx < ox + 240 && in->ty >= oy - 6 && in->ty < oy + 50) { warend_pick(i); return; }
+        }
+    }
+    if (in->pressed & BTN_CROSS) { warend_pick(G.cursor2 ? 1 : 0); return; }
+    if (in->pressed & BTN_CIRCLE) warend_pick(1);
 }
 
 static void loadout_input(const Input *in)
@@ -2376,11 +2460,12 @@ void ui_draw_mode(void)
     case M_TRAIN: train_draw(); break;
     case M_DEBRIEF: debrief_draw(); break;
     case M_REPLAY: replay_ui(); break;
+    case M_WAREND: warend_draw(); break;
     default: break;
     }
     /* the pause menu, settings and controls cover the whole middle of the screen: messages from flying wait
        until you are back. Other menus show them near the bottom so they don't cover the title or the list */
-    if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP || G.mode == M_REPLAY) return;
+    if (G.mode == M_PAUSE || G.mode == M_SETTINGS || G.mode == M_HELP || G.mode == M_REPLAY || G.mode == M_WAREND) return;
     if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_CABIN && G.mode != M_BOARD && G.mode != M_DRIVE && G.mode != M_EJECT) draw_toasts(G.mode == M_MAP ? SCREEN_H - 104 : SCREEN_H - 66, -34);
 }
 
@@ -2403,6 +2488,7 @@ void ui_input(const Input *in)
     case M_BRIEF: brief_input(in); break;
     case M_TRAIN: train_input(in); break;
     case M_DEBRIEF: debrief_input(in); break;
+    case M_WAREND: warend_input(in); break;
     case M_CONFIRM_NEW:
         if (in->pressed & BTN_CROSS) game_new();
         else if (in->pressed & BTN_CIRCLE) G.mode = M_TITLE;
