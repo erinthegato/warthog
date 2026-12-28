@@ -1456,6 +1456,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 15: strcpy(name, "Cockpit view springs back"); snprintf(val, n, "%s", onoff[s->look_spring]); break;
     case 16: strcpy(name, "Sound effects volume"); if (s->sound_vol) snprintf(val, n, "%d", s->sound_vol); else snprintf(val, n, "Off"); break;
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
+    case 24: strcpy(name, "Gun volume"); if (s->gun_vol) snprintf(val, n, "%d", s->gun_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
     case 19: strcpy(name, "Use the graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
     case 22: { static const char *lv[] = {"Easy", "Normal", "Hard"};
@@ -1490,6 +1491,7 @@ static void setting_change(int i, int d)
     case 15: CYC(s->look_spring, 2); break;
     case 16: s->sound_vol += d; if (s->sound_vol < 0) s->sound_vol = 0; if (s->sound_vol > 10) s->sound_vol = 10; break;
     case 17: s->music_vol += d; if (s->music_vol < 0) s->music_vol = 0; if (s->music_vol > 10) s->music_vol = 10; break;
+    case 24: s->gun_vol += d; if (s->gun_vol < 0) s->gun_vol = 0; if (s->gun_vol > 10) s->gun_vol = 10; break;
     case 18: CYC(s->assist, 2); break;
     case 19: CYC(s->gpu, 2); if (s->gpu) r3d_gpu_retry(); break;
     case 21: CYC(s->crew, 2); break;
@@ -1576,7 +1578,7 @@ static int set_page;     /* SP_* */
 static int log_page;     /* Settings > Test log is open */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 23, SET_BUTTONS, 21};
+static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 24, 23, SET_BUTTONS, 21};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
 #ifdef WARTHOG_PC

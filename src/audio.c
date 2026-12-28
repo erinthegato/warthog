@@ -249,7 +249,8 @@ void audio_mix(int16_t *out, int frames)
         for (int l = 0; l < SND_NUM_LOOPS; l++) {
             Sound *s = &snd[l];
             float v0 = loops[l].vol;
-            float k = fminf(1.0f, blk * 6.0f);
+            /* the gun starts and stops at once, like the real one; the others ease in and out */
+            float k = fminf(1.0f, blk * (l == SND_GUN ? 40.0f : 6.0f));
             float v1 = v0 + (loops[l].want - v0) * k;
             loops[l].pitch += (loops[l].want_pitch - loops[l].pitch) * fminf(1.0f, blk * 4.0f);
             loops[l].vol = v1;

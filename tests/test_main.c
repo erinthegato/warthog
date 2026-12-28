@@ -904,6 +904,38 @@ static void weapons_test(const Airport *ap)
     CHECK(weapons_gun_rounds() < GUN_ROUNDS, "the gun should use rounds");
     listen("gun", 0.1f);
 
+    /* the gun is louder than the engines: full throttle in the cockpit, then the same while firing.
+     * Each level is heard twice and the second time kept, so the sounds have settled. */
+    {
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        a->throttle = 1;
+        int rounds0 = weapons_gun_rounds();
+        float lvl[3];
+        static const int vols[3] = {10, 5, 0};
+        for (int k = 0; k < 3; k++) {
+            G.set.gun_vol = vols[k];
+            in.held &= ~BTN_CROSS;
+            for (int i = 0; i < 60 * 2; i++) { steer(0.05f, 0); a->throttle = 1; frame(); }
+            listen("engines_full", 0.5f);
+            float eng = listen("engines_full", 0.5f);
+            in.held |= BTN_CROSS;
+            for (int i = 0; i < 60 && !(weapons_firing() && weapons_gun_spin() > 0.99f); i++) { steer(0.05f, 0); frame(); }
+            for (int i = 0; i < 10; i++) { steer(0.05f, 0); frame(); }
+            listen("gun_over_engines", 0.25f);
+            char nm[40]; snprintf(nm, sizeof nm, "gun_over_engines_vol%d", vols[k]);
+            float gun = weapons_firing() ? listen(nm, 0.5f) : 0;
+            in.held &= ~BTN_CROSS;
+            lvl[k] = gun / (eng + 1e-6f);
+            printf("  gun volume %d: engines %.3f, firing %.3f (%.1fx)\n", vols[k], eng, gun, lvl[k]);
+        }
+        in.held = 0;
+        G.set.gun_vol = 10;
+        CHECK(weapons_gun_rounds() < rounds0, "the gun should have fired for the loudness check");
+        CHECK(lvl[0] > 3.0f, "firing, the gun should be well over the engines (%.1fx)", lvl[0]);
+        CHECK(lvl[1] > 1.5f && lvl[1] < lvl[0] * 0.8f, "Gun volume 5 should be quieter than 10 but still over the engines (%.1fx, %.1fx)", lvl[1], lvl[0]);
+        CHECK(lvl[2] > 0.7f && lvl[2] < 1.4f, "Gun volume Off should leave the engines as they are (%.1fx)", lvl[2]);
+    }
+
     /* burning wrecks, seen from behind the jet flying low over them */
     {
         int ti = -1;
@@ -4644,13 +4676,18 @@ int main(int argc, char **argv)
         press(BTN_LEFT); press(BTN_LEFT);
         CHECK(G.set.enemy == 0 && game_enemy(1, 2, 3) == 1, "two steps left should make the enemies Easy (%d)", G.set.enemy);
         press(BTN_RIGHT);
-        G.cursor2 = 10; press(BTN_RIGHT);
+        G.cursor2 = 10; press(BTN_LEFT);
+        CHECK(G.set.gun_vol == 9, "the row after the music volume should turn the gun down (%d)", G.set.gun_vol);
+        press(BTN_LEFT); press(BTN_LEFT); press(BTN_LEFT); press(BTN_LEFT); run(0.2f); snap("35g_settings_gun_volume");
+        for (int i = 0; i < 5; i++) press(BTN_RIGHT);
+        CHECK(G.set.gun_vol == 10, "the gun volume should go back up to 10 (%d)", G.set.gun_vol);
+        G.cursor2 = 11; press(BTN_RIGHT);
         CHECK(G.set.voices == 0, "the row after the volumes should turn the radio voices off (%d)", G.set.voices);
         press(BTN_LEFT);
         CHECK(memcmp(&G.set, &before, sizeof before) == 0, "the settings should be as they were after going there and back");
     }
     /* Settings > Gameplay > Buttons: give the X jobs to O. The two swap, so O's jobs land on X */
-    G.cursor2 = 11; press(BTN_CROSS);
+    G.cursor2 = 12; press(BTN_CROSS);
     press(BTN_RIGHT);
     CHECK(G.set.btn_job[0] == 5 && G.set.btn_job[1] == 4, "X's jobs should move to O and O's to X (%d %d)", G.set.btn_job[0], G.set.btn_job[1]);
     {
