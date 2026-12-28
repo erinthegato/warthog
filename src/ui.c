@@ -454,28 +454,28 @@ static void draw_hud(const Aircraft *a)
     if (a->on_ground && a->brake_p > 0.1f) gfx_text_r(b.x1 - 2, b.y1 - (a->spd_brake > 0.05f ? 42 : 28), 11, HUD_GREEN, "BRAKES");
 }
 
-/* sharp labels next to the cockpit's switches and levers */
+/* one sharp label, for the switch or lever in the middle of the view: look at a control to read
+ * it, and the rest of the cockpit stays clear (a touched control still shows its name at the top) */
 static void draw_cockpit_tags(const Aircraft *a)
 {
     CockpitTag t[96];
     int n = cockpit_tags(a, t, 96);
-    /* the small panels crowd: a tag that would cover one already drawn is left out (it shows
-     * when that part of the cockpit is looked at more closely, or when the switch is touched) */
-    float bx0[96], by0[96], bx1[96], by1[96];
-    int nb = 0;
+    const float cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.5f, reach = 64;
+    int best = -1;
+    float bd = reach * reach;
     for (int i = 0; i < n; i++) {
-        u32 c = t[i].state == 1 ? C_GOOD : t[i].state == 2 ? C_WARN : t[i].state == 3 ? C_BAD : RGB(215, 215, 220);
-        float size = 12, w = gfx_text_width(size, t[i].text);
-        float y = t[i].y + 15;
-        if (y > SCREEN_H - 16) y = t[i].y - 30;
-        float x0 = t[i].x - w / 2 - 3, x1 = t[i].x + w / 2 + 3, y0 = y - 2, y1 = y + 14;
-        int hit = 0;
-        for (int k = 0; k < nb && !hit; k++) hit = x0 < bx1[k] && x1 > bx0[k] && y0 < by1[k] && y1 > by0[k];
-        if (hit) continue;
-        bx0[nb] = x0; bx1[nb] = x1; by0[nb] = y0; by1[nb] = y1; nb++;
-        gfx_rect(x0, y0, w + 6, 16, RGBA(0, 0, 0, 150));
-        gfx_text_c(t[i].x, y, size, c, t[i].text);
+        float dx = t[i].x - cx, dy = t[i].y - cy, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
     }
+    if (best < 0) return;
+    const CockpitTag *g = &t[best];
+    u32 c = g->state == 1 ? C_GOOD : g->state == 2 ? C_WARN : g->state == 3 ? C_BAD : RGB(215, 215, 220);
+    float size = 13, w = gfx_text_width(size, g->text);
+    float y = g->y + 16;
+    if (y > SCREEN_H - 18) y = g->y - 32;
+    gfx_ring(g->x, g->y, 9, 1.5f, RGBA(255, 255, 255, 140));
+    gfx_rect(g->x - w / 2 - 4, y - 2, w + 8, 17, RGBA(0, 0, 0, 160));
+    gfx_text_c(g->x, y, size, c, g->text);
 }
 
 static void hud_fly(void)
