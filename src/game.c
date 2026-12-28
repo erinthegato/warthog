@@ -236,14 +236,14 @@ void game_save(void)
     plat_make_data_dir();
     path(p, sizeof p, "save.bin");
     FILE *f = save_open(p);
-    if (!f) { toast(RGB(255, 120, 100), "Could not save the game"); return; }
+    if (!f) { toast(RGB(255, 120, 100), "Couldn't save the game"); return; }
     SaveData d;
     memset(&d, 0, sizeof d);
     d.magic = SAVE_MAGIC; d.version = SAVE_VERSION; d.seed = G.seed; d.ac = G.ac;
     d.env_time = G.env.time; d.money = G.money; d.points = G.points; d.deliveries = G.deliveries;
     d.unlocked = G.unlocked; d.job = G.job; d.home_cell = G.home_cell; d.map = world_map();
     fwrite(&d, sizeof d, 1, f);
-    if (!save_close(f, p)) { toast(RGB(255, 120, 100), "Could not save the game"); return; }
+    if (!save_close(f, p)) { toast(RGB(255, 120, 100), "Couldn't save the game"); return; }
     campaign_save();
     G.has_save = 1;
 }
@@ -656,7 +656,7 @@ static void nav_to_job(void)
 void game_accept_job(int i)
 {
     if (i < 0 || i >= G.board_n) return;
-    if (G.job.active) { toast(RGB(255, 200, 120), "Finish or cancel your current job first."); return; }
+    if (G.job.active) { toast(RGB(255, 200, 120), "Finish or cancel your job first."); return; }
     char why[48];
     if (!job_check(&G.board[i], G.ac.type, why, sizeof why)) { toast(RGB(255, 150, 120), "Can't take it: %s", why); return; }
     G.job = G.board[i];
@@ -930,12 +930,12 @@ const char *game_start_hint(void)
     const Aircraft *a = &G.ac;
     if (a->crashed || G.autostart) return NULL;
     if (a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN) {
-        if (a->on_ground && a->apu_sw) return "Engines running: switch the APU off and close the canopy";
+        if (a->on_ground && a->apu_sw) return "Engines running: APU off, close the canopy";
         if (a->on_ground && a->canopy_open) return "Close the canopy (square), then D-pad up for power";
         return NULL;
     }
     if (!a->on_ground) return NULL;
-    if (!a->pump[0] || !a->pump[1]) return "Start: switch on FUEL L and FUEL R";
+    if (!a->pump[0] || !a->pump[1]) return "Start: turn on FUEL L and R";
     if (!a->apu_sw) return "Start: switch the APU on";
     if (a->apu_state != SYS_RUN && a->eng_state[0] != SYS_RUN && a->eng_state[1] != SYS_RUN) return "Start: wait for the APU READY light";
     for (int e = 0; e < 2; e++) {
@@ -1045,7 +1045,7 @@ static int hud_button(int b)
     case HB_TIME: game_tc_next(); return 1;
     case HB_WALK:
         if (game_can_walk()) game_start_walk();
-        else toast(RGB(255, 210, 120), "Stop the plane, or turn on the autopilot in an airliner, to walk");
+        else toast(RGB(255, 210, 120), "Stop the plane to walk (or use the autopilot in an airliner)");
         return 1;
     case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; return 1;
     case HB_MENU: open_pause(); return 1;

@@ -798,7 +798,7 @@ static int title_items(Item *it, const char **about)
     int sm = G.has_save ? game_save_map() : -1;
     snprintf(cont, sizeof cont, "Back to the war on %s, where you left it", world_map_name(sm < 0 ? 0 : sm));
     snprintf(map, sizeof map, "Map:  <  %s  >", world_map_name(G.set.map));
-    if (G.has_save) ADD(T_CONTINUE, "Continue the campaign", cont);
+    if (G.has_save) ADD(T_CONTINUE, "Continue campaign", cont);
     ADD(T_NEW, G.has_save ? "New campaign" : "Campaign", "A new war on the map below: start the jet at the main base");
     ADD(T_MAP, map, world_map_about(G.set.map));
     ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
@@ -861,7 +861,7 @@ static void title_input(const Input *in)
 choose:
     audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
     switch (it[G.title_cursor].id) {
-    case T_CONTINUE: if (!game_load()) toast(C_BAD, "Could not load the save"); break;
+    case T_CONTINUE: if (!game_load()) toast(C_BAD, "Couldn't load your save"); break;
     case T_NEW: if (G.has_save) { G.mode = M_CONFIRM_NEW; G.cursor = 1; } else game_new(); break;
     case T_MAP: game_title_map(G.set.map + 1); break;
     case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
@@ -895,13 +895,13 @@ static int pause_items(Item *it)
     #define ADD(ID, TXT, EN) do { it[n].id = ID; snprintf(it[n].label, sizeof it[n].label, "%s", TXT); it[n++].enabled = EN; } while (0)
     ADD(P_RESUME, "Resume", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active() && !G.practice)
-        ADD(P_MISSIONS, "Missions (the war)", 1);
+        ADD(P_MISSIONS, "Missions", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && replay_available() && !training_active())
         ADD(P_REPLAY, "Watch the last sortie", 1);
     if (training_active()) ADD(P_TRAIN_STOP, "Stop this lesson", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active())
         ADD(P_TRAIN, "Training lessons", 1);
-    if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE || CAMP.state == CS_LOST) ADD(P_ABORT, "Call off this sortie", 1);
+    if (CAMP.state == CS_ACTIVE || CAMP.state == CS_DONE || CAMP.state == CS_LOST) ADD(P_ABORT, "End this sortie", 1);
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
@@ -918,7 +918,7 @@ static int pause_items(Item *it)
     ADD(P_SETTINGS, "Settings", 1);
     ADD(P_HELP, "Controls", 1);
     if (!G.practice) ADD(P_SAVE, "Save game", !G.ac.crashed && !eject_active());
-    ADD(P_TITLE, G.practice ? "Quit to the main menu" : "Save and quit to the main menu", 1);
+    ADD(P_TITLE, G.practice ? "Quit to main menu" : "Save and quit to main menu", 1);
     #undef ADD
     return n;
 }
@@ -1097,7 +1097,7 @@ static void jobs_draw(void)
         gfx_text(60, y, 16, C_WARN, buf);
         y += 26;
     }
-    if (G.board_n == 0) gfx_text(60, y + 10, 18, C_DIM, "No jobs here today. Try another airport, or come back tomorrow.");
+    if (G.board_n == 0) gfx_text(60, y + 10, 18, C_DIM, "No jobs here today. Try another airport or come back tomorrow.");
     for (int i = 0; i < G.board_n; i++) {
         const Job *j = &G.board[i];
         float ry = y + i * 60;
@@ -1457,7 +1457,7 @@ static void setting_text(int i, char *name, char *val, int n)
     case 16: strcpy(name, "Sound effects volume"); if (s->sound_vol) snprintf(val, n, "%d", s->sound_vol); else snprintf(val, n, "Off"); break;
     case 17: strcpy(name, "Music volume"); if (s->music_vol) snprintf(val, n, "%d", s->music_vol); else snprintf(val, n, "Off"); break;
     case 18: strcpy(name, "Flying assist"); snprintf(val, n, "%s", s->assist ? "Normal" : "Easy (no stalls, start tips)"); break;
-    case 19: strcpy(name, "Draw 3D on graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
+    case 19: strcpy(name, "Use the graphics chip"); snprintf(val, n, "%s", onoff[s->gpu]); break;
     case 22: { static const char *lv[] = {"Easy", "Normal", "Hard"};
         strcpy(name, "Enemies"); snprintf(val, n, "%s", lv[s->enemy]); break; }
     case 23: strcpy(name, "Radio voices"); snprintf(val, n, "%s", onoff[s->voices]); break;
@@ -1532,7 +1532,7 @@ static void buttons_draw(void)
             snprintf(v, sizeof v, "<  %s  >", btn_label(G.set.btn_job[i]));
             gfx_text_r(SCREEN_W / 2 + 306, y + 7, 16, moved ? RGB(255, 210, 120) : C_ACC, v);
         } else {
-            gfx_text(SCREEN_W / 2 - 306, y + 7, 16, C_TEXT, i == NUM_JOBS ? "Put every button back to usual" : "Back");
+            gfx_text(SCREEN_W / 2 - 306, y + 7, 16, C_TEXT, i == NUM_JOBS ? "Reset all buttons" : "Back");
         }
     }
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "up/down: choose   left/right: change the button   O: back");
@@ -1822,7 +1822,7 @@ static const HelpPage HELP[] = {
     {"War & radio", {
         "The war: main menu > Campaign",
         "Parked at your base, pause and pick Missions",
-        "Fly the sortie, then land back at base for the debrief",
+        "Fly the mission, then land at base for the debrief",
         "Lessons: main menu > Training, or pause > Training lessons",
         "Radio (R): the tower, Magic (AWACS), your mission or Warthog 2",
         "Wingman (K): ATTACK sends Warthog 2 at targets, REJOIN calls it back",
@@ -1883,7 +1883,7 @@ static const HelpPage HELP[] = {
     {"War & radio", {
         "The war: main menu > Campaign",
         "Parked at your base, pause and pick Missions",
-        "Fly the sortie, then land back at base for the debrief",
+        "Fly the mission, then land at base for the debrief",
         "Lessons: main menu > Training, or pause > Training lessons",
         "Radio: tap RADIO for the tower, Magic (AWACS), your mission or Warthog 2",
         "Wingman: ATTACK sends Warthog 2 at targets, REJOIN calls it back",
@@ -2003,7 +2003,7 @@ static void loadout_draw(void)
             gfx_text(x + 268, y + 5, 17, k ? C_TEXT : RGBA(140, 150, 160, 160), k ? store_full_name(k) : "empty");
             if (r == G.cursor2) gfx_text_r(x + w - 12, y + 6, 15, C_ACC, "< >");
         } else {
-            gfx_text(x + 14, y + 5, 18, C_GOOD, "Done: load them and close");
+            gfx_text(x + 14, y + 5, 18, C_GOOD, "Load and close");
         }
     }
     int kg = 0;
@@ -2057,7 +2057,7 @@ static void loadout_close(void)
         int jobs = CREW_ARM | (crew_jet_hurt() ? CREW_FIX : 0);
         crew_start(jobs, want, 0);
         audio_play(SND_GEAR, 0.4f, 1.3f);
-        toast(C_GOOD, "The weapons loaders are on their way. Tap SKIP to have it done now");
+        toast(C_GOOD, "Loaders on the way. Tap SKIP to finish now");
     } else {
     weapons_rearm();
     /* new fuel tanks come full; tanks taken off take their fuel with them */
@@ -2192,7 +2192,7 @@ static void brief_draw(void)
         gfx_text(382, 140 + i * 26, sz, i == n - 1 ? C_GOOD : C_TEXT, lines[i]);
     }
     gfx_rect(366, 410, SCREEN_W - 416, 42, RGBA(80, 160, 230, 90));
-    gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission: choose the loadout");
+    gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission");
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: take it   square: wingman   triangle: pilot record   O: back");
 }
 
@@ -2282,7 +2282,7 @@ static void debrief_draw(void)
         snprintf(buf, sizeof buf, "Medal: %s", campaign_medal_name(i));
         gfx_text(mx + 38, ty + 1, 15, C_TEXT, buf); ty += 22;
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are waiting in the briefing (pause menu, Missions).");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 84, 15, C_DIM, "New missions are up: pause > Missions.");
     if (replay_available()) {
         gfx_text_c(SCREEN_W / 2 - 130, SCREEN_H - 60, 18, C_ACC, "X: continue");
         gfx_text_c(SCREEN_W / 2 + 130, SCREEN_H - 60, 18, C_ACC, "Square: watch the replay");
@@ -2338,8 +2338,8 @@ static void crash_draw(void)
     gfx_text_c(SCREEN_W / 2, 210, 22, C_BAD, G.ac.crash_reason);
     char buf[128];
     Airport ap;
-    if (airport_by_id(G.home_cell, &ap)) snprintf(buf, sizeof buf, "Recover at %s", ap.name);
-    else snprintf(buf, sizeof buf, "Recover at the last airport");
+    if (airport_by_id(G.home_cell, &ap)) snprintf(buf, sizeof buf, "Go back to %s", ap.name);
+    else snprintf(buf, sizeof buf, "Go back to the last airport");
     gfx_text_c(SCREEN_W / 2, 256, 18, C_TEXT, buf);
     gfx_text_c(SCREEN_W / 2, 284, 16, C_DIM, "A new jet will be waiting, engines running.");
     gfx_text_c(SCREEN_W / 2, 330, 18, C_ACC, "X: recover");

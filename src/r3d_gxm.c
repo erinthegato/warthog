@@ -509,7 +509,7 @@ int r3dg_init(void)
 {
     r3d_gpu = 0;
     if (mark_exists()) {
-        log_line("the graphics chip start did not finish last time, so the CPU draws (turn \"Draw 3D on graphics chip\" off and on in Settings to try again)");
+        log_line("the graphics chip start did not finish last time, so the CPU draws (turn \"Use the graphics chip\" off and on in Settings to try again)");
         return fail("graphics chip crashed last time");
     }
     mark_set();

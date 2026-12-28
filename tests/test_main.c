@@ -4206,11 +4206,11 @@ int main(int argc, char **argv)
         press(BTN_START);
         int quit = -1;
         for (int i = 0; i < 22; i++) {
-            if (!strcmp(ui_pause_label(i), "Quit to the main menu")) quit = i;
-            CHECK(strcmp(ui_pause_label(i), "Save game") && strcmp(ui_pause_label(i), "Missions (the war)"),
+            if (!strcmp(ui_pause_label(i), "Quit to main menu")) quit = i;
+            CHECK(strcmp(ui_pause_label(i), "Save game") && strcmp(ui_pause_label(i), "Missions"),
                   "Free flight's pause menu should not offer %s", ui_pause_label(i));
         }
-        CHECK(quit >= 0, "Free flight's pause menu should offer Quit to the main menu");
+        CHECK(quit >= 0, "Free flight's pause menu should offer Quit to main menu");
         G.cursor = quit;
         press(BTN_CROSS);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "Quit should go back to the main menu (mode %d)", G.mode);
