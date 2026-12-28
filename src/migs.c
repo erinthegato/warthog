@@ -543,7 +543,7 @@ static void update_mig(int i, float dt)
         } else if (m->rounds > 0 && m->gun_cool <= 0 && dist < 1000 && aim_off < 0.06f && see) {
             m->burst = 14;
             m->shot_t = 0;
-            play_at(SND_GUN, m->x, m->y, m->z, 0.55f, 5000);
+            play_at(SND_GUN, m->x, m->y, m->z, 0.39f, 5000);
         }
         /* about to fly into you, or past you: run out and come back */
         float behind = fwd[0] * to[0] + fwd[1] * to[1] + fwd[2] * to[2];
@@ -655,7 +655,7 @@ static void update_helo(int i, float dt)
             } else if (m->gun_cool <= 0 && dist < 1700 && off < 0.6f && m->rounds > 0) {
                 m->burst = 16;
                 m->shot_t = 0;
-                play_at(SND_GUN, m->x, m->y, m->z, 0.5f, 4500);
+                play_at(SND_GUN, m->x, m->y, m->z, 0.35f, 4500);
             }
         } else {
             /* circle the hunting ground, about 900 m round */

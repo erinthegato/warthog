@@ -231,10 +231,16 @@ def explosion():
 
 
 def main():
+    """python3 tools/make_weapon_sounds.py [names...]: only those are written (all are still made,
+    in order, so each keeps its random numbers)"""
+    only = set(sys.argv[1:])
     os.makedirs(OUT, exist_ok=True)
-    for name, fn, loud in (("gun", gun, -8), ("gun_hit", gun_hit, -17), ("rocket", rocket, -15),
+    # the gun is 3 dB louder than it first was (-8 to -5): its peaks are rounded off, so it is denser
+    for name, fn, loud in (("gun", gun, -5), ("gun_hit", gun_hit, -17), ("rocket", rocket, -15),
                            ("missile", missile, -15), ("release", release, -19), ("explosion", explosion, -12)):
-        save(name, fn(), loud)
+        x = fn()
+        if not only or name in only:
+            save(name, x, loud)
 
 
 if __name__ == "__main__":
