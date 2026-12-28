@@ -84,6 +84,7 @@ static void random_play(float secs, int allow_start)
     for (int i = 0; i < n; i++) {
         if (rnd() % 12 == 0) {
             in.lx = frand2(); in.ly = frand2(); in.rx = frand2() * (rnd() % 3 == 0); in.ry = frand2() * (rnd() % 3 == 0);
+            in.pinch = rnd() % 4 == 0 ? 1.0f + frand2() * 0.15f : 0;   /* pinch zoom on the rear touchpad */
             in.held = 0;
             for (int b = 0; b < 12; b++) if (rnd() % 9 == 0) in.held |= ALL_BTN[b];
             if (!allow_start) in.held &= ~BTN_START;

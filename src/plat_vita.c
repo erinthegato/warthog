@@ -386,6 +386,7 @@ int main(void)
 
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);   /* pinch to zoom */
 
     par_init();
     r3d_opt.threads = plat_cores();
@@ -399,6 +400,8 @@ int main(void)
 
     unsigned prev = 0;
     int was_touch = 0;
+    float pinch_d0 = 0, pinch_last = 0;   /* the fingers' spread when they came down, and last frame */
+    int pinching = 0;
     SceUInt64 last = sceKernelGetProcessTimeWide();
 
     for (;;) {
@@ -437,6 +440,24 @@ int main(void)
             in.tapped = !was_touch;
         }
         was_touch = in.touching;
+
+        /* the rear touchpad: two fingers spreading or closing zoom the cockpit view. Hands rest on
+         * the back, so the fingers must move apart or together a little before it counts */
+        SceTouchData back;
+        memset(&back, 0, sizeof back);
+        sceTouchPeek(SCE_TOUCH_PORT_BACK, &back, 1);
+        if (back.reportNum >= 2) {
+            float dx = (float)back.report[0].x - back.report[1].x, dy = (float)back.report[0].y - back.report[1].y;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (d < 1) d = 1;
+            if (pinch_d0 <= 0) { pinch_d0 = d; pinching = 0; }
+            else if (!pinching && fabsf(d - pinch_d0) > 60) pinching = 1;
+            if (pinching && pinch_last > 0) in.pinch = d / pinch_last;
+            pinch_last = d;
+        } else {
+            pinch_d0 = pinch_last = 0;
+            pinching = 0;
+        }
 
         SceUInt64 now = sceKernelGetProcessTimeWide();
         float dt = (float)(now - last) / 1000000.0f;

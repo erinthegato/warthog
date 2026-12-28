@@ -330,6 +330,44 @@ static void test_cdu(void)
     CHECK(cockpit_mfd_page(0) == PG_TAD, "left screen back on TAD");
 }
 
+/* v0.67: pinching on the rear touchpad (the mouse wheel on the PC) zooms the cockpit view in, and the
+ * instruments swap to their sharper pictures */
+static void test_cockpit_zoom(void)
+{
+    int spring = G.set.look_spring;
+    G.set.look_spring = 0;
+    /* a side screen zoomed takes the pinch away from the view */
+    look(0, 0);
+    CHECK(tap_action(ACT_MFD_L), "left screen on view");
+    in.pinch = 1.5f; frame(); in.pinch = 0;
+    CHECK(G.cock_zoom == 1, "a pinch while a side screen is up should do nothing (%.2f)", G.cock_zoom);
+    tap(60, 300);
+    look(0, -0.15f);
+    soft_draw = 1;
+    for (int i = 0; i < 25; i++) { in.pinch = 1.06f; frame(); }
+    in.pinch = 0;
+    run(0.5f);
+    soft_draw = 0;
+    CHECK(fabsf(G.cock_zoom - 3) < 0.01f, "spreading two fingers should zoom in, up to 3 times (%.2f)", G.cock_zoom);
+    CHECK(G.view.fov_y < 0.45f, "a narrower view when zoomed (%.2f)", G.view.fov_y);
+    CHECK(cockpit_sharp(), "zoomed in, the instruments should use their sharper pictures");
+    snap("06q_cockpit_zoom");
+    /* the right stick looks round slower, so aiming is easier */
+    float y0 = G.look_yaw;
+    in.rx = 1; run(0.5f); in.rx = 0;
+    float slow = G.look_yaw - y0;
+    CHECK(slow > 0.2f && slow < 0.5f, "looking round should be 3 times slower at 3x (%.2f in half a second)", slow);
+    for (int i = 0; i < 12; i++) { in.pinch = 0.9f; frame(); }
+    in.pinch = 0;
+    soft_draw = 1; run(0.5f); soft_draw = 0;
+    CHECK(G.cock_zoom == 1, "pinching the fingers together zooms back out (%.2f)", G.cock_zoom);
+    CHECK(!cockpit_sharp(), "and the usual pictures come back");
+    CHECK(fabsf(G.view.fov_y - 1.05f) < 0.01f, "the usual view (%.2f)", G.view.fov_y);
+    snap("06q2_cockpit_unzoomed");
+    G.set.look_spring = spring;
+    look(0, 0);
+}
+
 /* the v0.25 cockpit systems, parked with both engines running: side screens, lights, fuel */
 static void test_cockpit_systems(void)
 {
@@ -4192,6 +4230,7 @@ int main(int argc, char **argv)
     snap("06_cockpit_running");
     test_cockpit_systems();
     test_cdu();
+    test_cockpit_zoom();
     test_switch_panels();
     /* looking back over each shoulder: no holes behind the seat */
     look(-2.6f, 0.1f);

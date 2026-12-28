@@ -513,6 +513,7 @@ static void audio_start(void)
 static SDL_GameController *g_pad;
 static int g_mouse_look;
 static float g_look_dx, g_look_dy;
+static float g_wheel;   /* mouse wheel clicks since the last frame */
 static float g_kb_x, g_kb_y, g_kb_yaw;
 
 static void open_pad(void)
@@ -651,6 +652,9 @@ static void read_input(Input *in, float dt, unsigned *prev_btn, unsigned *prev_e
         if (fabsf(ly) > fabsf(in->ry)) in->ry = ly;
     }
     g_look_dx = g_look_dy = 0;
+    /* the mouse wheel zooms the cockpit view, like a pinch on the Vita's rear touchpad */
+    if (g_wheel != 0) in->pinch = powf(1.12f, g_wheel);
+    g_wheel = 0;
     /* left mouse button: a finger on the screen */
     int mx, my;
     Uint32 mb = SDL_GetMouseState(&mx, &my);
@@ -809,6 +813,9 @@ int main(int argc, char **argv)
                 break;
             case SDL_MOUSEBUTTONUP:
                 if (e.button.button == SDL_BUTTON_RIGHT) g_mouse_look = 0;
+                break;
+            case SDL_MOUSEWHEEL:
+                g_wheel += (float)(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y);
                 break;
             case SDL_MOUSEMOTION:
                 if (g_mouse_look) { g_look_dx += e.motion.xrel; g_look_dy += e.motion.yrel; }

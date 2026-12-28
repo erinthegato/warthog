@@ -121,7 +121,9 @@ static void cam_cockpit(const Aircraft *a)
         sh = a->buffet * 0.006f * (sinf(ph) + 0.6f * sinf(ph * 2.3f + 1.0f));
     }
     xf_local(&v2, &v1, 0, 0, 0, 0, -0.3f + G.look_pitch + sh);
-    cam_from_xf(&v2, x, y, z, 1.05f, 0.05f);
+    /* zoomed in (pinch, mouse wheel): a narrower view */
+    float zm = G.cock_zoom_shown < 1 ? 1 : G.cock_zoom_shown;
+    cam_from_xf(&v2, x, y, z, 2.0f * atanf(tanf(0.525f) / zm), 0.05f);
 }
 
 /* your own body when you look down while walking: drawn just behind the camera, without the head */
@@ -463,6 +465,12 @@ void view_update(const Input *in, float dt)
         float rx = deadz(in->rx, 0.15f), ry = deadz(in->ry, 0.15f);
         int cs = G.cam_shown;
         int zs = cockpit_mfd_zoomed();
+        /* pinch on the rear touchpad (the mouse wheel on the PC) zooms the cockpit view */
+        if (cs == CAM_COCKPIT && in->pinch > 0 && zs < 0)
+            G.cock_zoom = clampf(G.cock_zoom * in->pinch, 1.0f, 3.0f);
+        if (cs != CAM_COCKPIT) G.cock_zoom = 1;
+        float zk = G.cock_zoom_shown > 1 ? 1.0f / G.cock_zoom_shown : 1.0f;   /* look slower when zoomed */
+        rx *= zk; ry *= zk;
         if (cs == CAM_COCKPIT && (zs == 0 || zs == 1) && cockpit_mfd_page(zs) == PG_TGP) {
             /* the pod's screen is up: the right stick turns the pod */
             tgp_slew(rx * dt * 0.5f, ry * dt * 0.5f);
@@ -487,6 +495,10 @@ void view_update(const Input *in, float dt)
         }
     }
 
+    if (G.cock_zoom < 1) G.cock_zoom = 1;
+    if (G.cock_zoom_shown < 1) G.cock_zoom_shown = 1;
+    G.cock_zoom_shown += (G.cock_zoom - G.cock_zoom_shown) * (1.0f - expf(-dt * 14.0f));
+    if (fabsf(G.cock_zoom - G.cock_zoom_shown) < 0.002f) G.cock_zoom_shown = G.cock_zoom;
     switch (G.cam_shown) {
     case CAM_COCKPIT: cam_cockpit(a); break;
     case CAM_CHASE: cam_chase(a); break;
@@ -616,6 +628,10 @@ void view_draw(void)
         ci.autostart = G.autostart;
         ci.master_caution = G.master_caution;
         ci.armed = weapons_armed();
+        /* zoomed well in: the instruments' sharper textures (back to the usual ones a bit lower, so
+           they don't swap back and forth) */
+        if (G.cock_zoom_shown >= 1.6f) cockpit_set_sharp(1);
+        else if (G.cock_zoom_shown < 1.3f) cockpit_set_sharp(0);
         cockpit_draw(a, &xf, &ci, g_dt);
         if (!stepin) rain_draw_glass(a, &xf);   /* the drops on the windscreen and canopy */
         if (!stepin) damage_draw_glass(a, &xf); /* cracks from the hits */
