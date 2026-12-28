@@ -2036,7 +2036,7 @@ static void update_wing(float dt)
     if (bank > 1.2f) bank = 1.2f;
     if (bank < -1.2f) bank = -1.2f;
     WG.bank += (bank - WG.bank) * fminf(1, dt * 3);
-    if (WG.firing) play_at(SND_GUN, WG.x, WG.y, WG.z, 0.5f, 5000);
+    if (WG.firing) play_at(SND_GUN, WG.x, WG.y, WG.z, 0.35f, 5000);
     if (WG.state != WG_DOWN) wing_danger(dt);
     if (WG.hp < 60 && frand() < dt * 10 && cam_dist(WG.x, WG.y, WG.z) < 8000) part_add(PK_SMOKE, WG.x, WG.y + 1, WG.z, 1.2f, 3, 3.0f, 1);
 }

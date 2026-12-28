@@ -290,6 +290,12 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s, const A10Mesh 
     mesh_from_data(&pm->wing, &P[A10_WING]);
     mesh_from_data(&pm->pylons, &P[A10_PYLONS]);
     mesh_from_data(&pm->gun, &P[A10_GUN]);
+    /* the GAU-8's barrels are black, not the body's grey */
+    pm->gun.tex = NULL;
+    pm->gun.flags &= ~R3D_TEX;
+    for (int i = 0; i < pm->gun.nv; i++) {
+        pm->gun.v[i].c[0] = 24; pm->gun.v[i].c[1] = 24; pm->gun.v[i].c[2] = 26;
+    }
     mesh_from_data(&pm->flap[0], &P[A10_FLAP_L]);
     mesh_from_data(&pm->flap[1], &P[A10_FLAP_R]);
     mesh_from_data(&pm->ail[0], &P[A10_AIL_L]);
