@@ -219,7 +219,7 @@ int airport_buildings(const Airport *a, AirportBuilding *out, int max)
         B(c, x1 - 40, 36, 18, 9, BB_HQ);                  /* ops building, door toward the road */
         B(c, x1 - 40 - 9 - 1.2, 6, 2.4f, 3.2f, BB_HQ_PORCH);
         B(c - 80, x0 + 100, 12, 40, 6, BB_BARRACKS);
-        B(c + 80, x0 + 100, 12, 40, 6, BB_BARRACKS);
+        B(c + 80, x0 + 100, 12, 40, 6, BB_BARRACKS_B);
         B(c + 60, x0 + 28, 18, 24, 6, BB_MESS);
         B(c - 70, x0 + 30, 16, 26, 7, BB_MOTOR_POOL);
         B(c - 100, x1 - 15, 6, 6, 18, BB_WATER_TOWER);

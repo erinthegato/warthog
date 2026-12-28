@@ -44,6 +44,7 @@ typedef struct {
     int voices;           /* 0/1: radio chatter voices under the radio messages */
     int map;              /* MAP_*: where a new campaign, training and free flight happen */
     int gun_vol;          /* 0..10: the gun's own volume, on top of the sound effects volume */
+    int start_in;         /* 0: each campaign day starts in your barracks room, 1: in the cockpit */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */
@@ -87,7 +88,7 @@ enum {
 
 /* what X would use while walking (G.walk_target) */
 enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO,
-       WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD };   /* the last five: inside the rooms (rooms.c) */
+       WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED };   /* the last six: inside the rooms (rooms.c) */
 
 /* the steps of boarding (G.board_phase) */
 enum { B_APPROACH, B_LADDER, B_CLIMB, B_STEPIN, B_STRAP, B_SETTLE };
@@ -180,6 +181,8 @@ typedef struct {
     float board_len;      /* how long the walk to the ladder takes */
     float board_from[3], board_from_yaw;  /* where the walk to the ladder started (plane space) */
     PilotPose pilot;      /* the pilot's pose (plane space) while boarding */
+    float day_card_t;     /* the "Day N" card after waking up (seconds left) */
+    int day_card_day;
 } Game;
 
 extern Game G;
@@ -195,6 +198,8 @@ int game_can_walk(void);
 void game_start_walk(void);
 int game_in_building(double x, double z);    /* inside one of the airfield's buildings (cameras stay out) */
 void game_back_to_cockpit(void);
+void game_sleep(void);                       /* the bed in your barracks room: end the day and save */
+int game_wake(void);                         /* start the day in your barracks room, if you can; 1 if you did */
 void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
 float game_strap_t(void);                    /* 0..1 through strapping in */
 float game_tc(void);

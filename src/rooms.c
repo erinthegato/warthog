@@ -33,6 +33,7 @@ static const RoomShape SHAPES[] = {
     {BB_HQ, 2.4f, 2.6f, 4.0f, T_BRICK, 0, 0, 4, 1, RGB(205, 200, 185), RGB(104, 106, 102), RGB(225, 225, 215)},
     {BB_MESS, 2.0f, 2.4f, 3.6f, -1, RGB(196, 186, 160), RGB(196, 186, 160), 4, 0, RGB(226, 214, 178), RGB(150, 118, 88), RGB(232, 230, 220)},
     {BB_HANGAR, 30.0f, 11.0f, 0, T_HANGAR, 0, RGB(150, 155, 160), 8, 1, RGB(168, 170, 172), RGB(140, 140, 135), RGB(118, 120, 124)},
+    {BB_BARRACKS, 1.5f, 2.3f, 3.2f, -1, RGB(186, 168, 126), RGB(186, 168, 126), 4, 0, RGB(214, 206, 180), RGB(116, 100, 80), RGB(226, 224, 214)},
 };
 #define NSHAPES (int)(sizeof SHAPES / sizeof SHAPES[0])
 
@@ -105,6 +106,33 @@ static const Piece PIECES[] = {
     {BB_HANGAR, 12, -6.0f, 1.2f, 3.0f, 0, 0.5f, RGB(210, 190, 40), 1},
     {BB_HANGAR, 11.8f, -6.0f, 0.36f, 2.4f, 0.5f, 0.36f, RGB(80, 96, 70), 0},
     {BB_HANGAR, 12.3f, -6.0f, 0.36f, 2.4f, 0.5f, 0.36f, RGB(80, 96, 70), 0},
+    /* ---- barracks: the bunk bay by the door, your own room at the back ---- */
+    /* the wall between them, with a doorway in the middle */
+    {BB_BARRACKS, -3.2f, 8.0f, 5.0f, 0.15f, 0, 3.05f, RGB(214, 206, 180), 1},
+    {BB_BARRACKS, 3.2f, 8.0f, 5.0f, 0.15f, 0, 3.05f, RGB(214, 206, 180), 1},
+    {BB_BARRACKS, 0, 8.0f, 1.4f, 0.15f, 2.2f, 0.85f, RGB(214, 206, 180), 0},
+    {BB_BARRACKS, 1.0f, 7.9f, 0.4f, 0.04f, 1.5f, 0.18f, RGB(200, 170, 80), 0},     /* your name plate */
+    /* bunk beds along both side walls, each with a foot locker */
+#define BUNK(S, DC) {BB_BARRACKS, (S) * 4.75f, DC, 1.9f, 0.9f, 0, 0.45f, RGB(78, 92, 62), 1}, \
+                    {BB_BARRACKS, (S) * 4.75f, DC, 1.9f, 0.9f, 1.3f, 0.25f, RGB(78, 92, 62), 0}, \
+                    {BB_BARRACKS, (S) * 5.62f, DC, 0.1f, 0.9f, 0, 1.75f, STEEL, 0}, \
+                    {BB_BARRACKS, (S) * 3.84f, DC, 0.08f, 0.9f, 0, 1.6f, STEEL, 0}, \
+                    {BB_BARRACKS, (S) * 3.5f, DC, 0.5f, 0.7f, 0, 0.42f, RGB(96, 108, 84), 1}
+    BUNK(-1, -15.5f), BUNK(1, -15.5f), BUNK(-1, -11.0f), BUNK(1, -11.0f), BUNK(-1, -6.5f), BUNK(1, -6.5f),
+    BUNK(-1, -2.0f), BUNK(1, -2.0f), BUNK(-1, 2.5f), BUNK(1, 2.5f),
+#undef BUNK
+    /* your room: the bed, a pillow, the locker, a desk and chair, a rug and a picture of a Warthog */
+    {BB_BARRACKS, -4.75f, 16.5f, 2.0f, 1.0f, 0, 0.5f, RGB(60, 78, 124), 1},
+    {BB_BARRACKS, -5.35f, 16.5f, 0.5f, 0.7f, 0.5f, 0.12f, RGB(236, 236, 228), 0},
+    {BB_BARRACKS, -5.65f, 16.5f, 0.1f, 1.0f, 0, 1.0f, WOOD, 0},
+    {BB_BARRACKS, 5.25f, 18.9f, 0.8f, 1.0f, 0, 1.95f, RGB(96, 108, 90), 1},
+    {BB_BARRACKS, 4.83f, 18.9f, 0.04f, 0.04f, 0.9f, 0.3f, RGB(40, 40, 40), 0},
+    {BB_BARRACKS, 5.1f, 13.0f, 0.9f, 1.6f, 0, 0.75f, WOOD, 1},
+    {BB_BARRACKS, 5.15f, 13.4f, 0.25f, 0.25f, 0.75f, 0.35f, RGB(230, 210, 140), 0},
+    {BB_BARRACKS, 4.25f, 12.8f, 0.45f, 0.45f, 0, 0.45f, RGB(70, 70, 76), 1},
+    {BB_BARRACKS, -0.5f, 14.5f, 2.6f, 3.2f, 0, 0.02f, RGB(140, 62, 52), 0},
+    {BB_BARRACKS, 0, 19.62f, 1.4f, 0.04f, 1.3f, 0.9f, RGB(60, 66, 70), 0},
+    {BB_BARRACKS, 0, 19.58f, 1.0f, 0.04f, 1.55f, 0.18f, RGB(120, 124, 120), 0},
 };
 #define NPIECES (int)(sizeof PIECES / sizeof PIECES[0])
 
@@ -138,6 +166,9 @@ static const Body BODIES[] = {
     {BB_HANGAR, 3.0f, -4.5f, 0, 3, BLUE},   /* mechanics at the jet */
     {BB_HANGAR, -7.0f, 3.0f, 0, 2, RED},
     {BB_HANGAR, -14, 13.8f, 0, 0, BLUE},
+    {BB_BARRACKS, -4.4f, -6.5f, 0.45f, 2, GREEN},  /* pilots off duty in the bunk bay */
+    {BB_BARRACKS, 0.6f, -3.0f, 0, 1, GREEN},
+    {BB_BARRACKS, 4.4f, 2.5f, 0.45f, 3, BLUE},
 };
 #define NBODIES (int)(sizeof BODIES / sizeof BODIES[0])
 
@@ -155,6 +186,7 @@ static const Spot SPOTS[] = {
     {BB_HQ, -12, -2.6f, 2.4f, WT_MAPTABLE, "X: Map table - world map"},
     {BB_MESS, 5.5f, -10.4f, 2.2f, WT_NEWS, "X: News board"},
     {BB_HQ, 12, 3.6f, 2.2f, WT_RECORD, "X: Duty desk - your record"},
+    {BB_BARRACKS, -3.3f, 16.5f, 1.8f, WT_BED, "X: Sleep - end the day and save"},
 };
 #define NSPOTS (int)(sizeof SPOTS / sizeof SPOTS[0])
 
@@ -412,13 +444,27 @@ void rooms_spot(const Airport *a, int which, double *x, double *z)
 {
     *x = a->x; *z = a->z;
     AirportBuilding b;
-    if (which >= 0 && which < NSPOTS) {
-        if (find_building(a, SPOTS[which].kind, &b)) world_of(a, &b, SPOTS[which].da, SPOTS[which].dc, x, z);
-    } else if (which == 6) {
+    if (which == 6) {
         if (find_building(a, BB_HANGAR, &b)) world_of(a, &b, 0, -b.wide / 2 - 4, x, z);
     } else if (which == 7) {
         if (find_building(a, BB_MESS, &b)) world_of(a, &b, 0, -b.wide / 2 - 3, x, z);
+    } else if (which == 8) {
+        if (find_building(a, BB_BARRACKS, &b)) world_of(a, &b, 0, -b.wide / 2 - 3, x, z);
+    } else {
+        int k = which < 6 ? which : which - 3;   /* 9: the bed (the spots after the first six) */
+        if (k >= 0 && k < NSPOTS && find_building(a, SPOTS[k].kind, &b)) world_of(a, &b, SPOTS[k].da, SPOTS[k].dc, x, z);
     }
+}
+
+int rooms_wake_spot(const Airport *a, double *x, double *z, float *yaw, double *car_x, double *car_z, float *car_yaw)
+{
+    AirportBuilding b;
+    if (!airport_has_base(a) || !find_building(a, BB_BARRACKS, &b)) return 0;
+    world_of(a, &b, -3.1f, 15.6f, x, z);          /* up out of bed, facing the door */
+    *yaw = face_hdg(a, 1);
+    world_of(a, &b, 6.0f, -b.wide / 2 - 6.5f, car_x, car_z);   /* the car outside, pointing at the flight line */
+    *car_yaw = face_hdg(a, 1);
+    return 1;
 }
 
 static const char *const MEALS[] = {
@@ -454,6 +500,9 @@ void rooms_use(int target)
               p->flight_secs / 3600.0f, kills, p->landings, p->rescues);
         break;
     }
+    case WT_BED:
+        game_sleep();
+        break;
     case WT_CHIEF:
         if (G.ac.crashed)
             toast(RGB(255, 210, 120), "Crew chief: we'll need a new jet for you. Start gets you one.");

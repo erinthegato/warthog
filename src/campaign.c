@@ -22,8 +22,8 @@ Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 5   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
-                            5: the war can end (won or lost). 1-4 still load */
+#define CAMP_VERSION 6   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
+                            5: the war can end (won or lost); 6: the day you last slept. 1-5 still load */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -773,6 +773,7 @@ void campaign_save(void)
     fwrite(&C.strip_x, sizeof C.strip_x, 1, f);
     fwrite(&C.strip_z, sizeof C.strip_z, 1, f);
     fwrite(&C.over, sizeof C.over, 1, f);
+    fwrite(&C.slept_day, sizeof C.slept_day, 1, f);
     save_close(f, p);
 }
 
@@ -844,8 +845,12 @@ void campaign_load(void)
                       fabs(C.strip_z) > 1e7 || (C.strip_on != 0 && C.strip_on != 1))) strip = 0;
         /* 5: whether the war is over (older wars are still going on) */
         int over = 0;
-        if (strip && head[1] >= 5 && fread(&over, sizeof over, 1, f) == 1 && over >= WAR_ON && over <= WAR_LOST) C.over = over;
-        else C.over = WAR_ON;
+        int got_over = strip && head[1] >= 5 && fread(&over, sizeof over, 1, f) == 1 && over >= WAR_ON && over <= WAR_LOST;
+        C.over = got_over ? over : WAR_ON;
+        /* 6: the day you last slept (older wars: not yet) */
+        int slept = 0;
+        if (got_over && head[1] >= 6 && fread(&slept, sizeof slept, 1, f) == 1 && slept >= 0 && slept <= C.day) C.slept_day = slept;
+        else C.slept_day = 0;
         fclose(f);
     }
     if (!ok || !war_ok()) { campaign_new(); return; }
@@ -853,6 +858,20 @@ void campaign_load(void)
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
     clear_sortie();
+}
+
+int campaign_sleep(void)
+{
+    int rest = 0;
+    if (!G.practice && !C.over && C.state == CS_NONE) {
+        if (C.slept_day == C.day) {   /* slept again without flying: a day off, and ops plans new missions */
+            C.day++;
+            make_offers();
+            rest = 1;
+        }
+        C.slept_day = C.day;
+    }
+    return rest;
 }
 
 int campaign_at_base(void)

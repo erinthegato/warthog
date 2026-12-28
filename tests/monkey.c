@@ -430,7 +430,9 @@ int main(int argc, char **argv)
         rng = rng_seed * 2654435761u | 1;
         t_game = 0;
         G.time_real = 1.25f + r;
+        G.set.start_in = rnd() & 1;
         game_new();
+        if (G.mode == M_WALK) { run(2); game_back_to_cockpit(); }   /* woke in the barracks: straight to the jet */
         G.set.assist = rnd() & 1;
         game_autostart();
         run(60);
