@@ -658,8 +658,16 @@ void view_draw(void)
         } else if (m == M_BOARD) model_draw_harness(&xf, game_strap_t());
     } else {
         model_draw_plane(a, &xf, 0, G.time_real);
+        model_draw_nose_art(a, &xf);   /* from the Base Exchange: only on your own jet */
         damage_draw_plane(a, &xf, 0);
         model_draw_lights(a, &xf, G.time_real);
+        /* you in the seat, seen through the canopy (with the helmet you chose at the Base Exchange) */
+        if (m == M_FLY && !model_canopy_gone() && !eject_active() &&
+            (!a->crashed || a->crashed == CRASH_SLIDE)) {
+            PilotPose pp;
+            model_seated_pose(&pp);
+            model_draw_pilot(&xf, &pp);
+        }
         if (m == M_BOARD) {
             PilotPose pp = G.pilot;
             pp.first_person = 1;

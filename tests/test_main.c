@@ -38,6 +38,7 @@
 #include "../src/scene.h"
 #include "../src/a10_data.h"
 #include "../src/backswipe.h"
+#include "../src/exchange.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -4450,6 +4451,98 @@ static void barracks_test(const Airport *ap)
     run(0.2f);
 }
 
+/* the Base Exchange: walk in, buy a helmet and nose art with campaign points, see them on the jet */
+static void exchange_test(const Airport *ap)
+{
+    const float FWD = 1.5708f;
+    AirportBuilding bx;
+    double x, z;
+    CHECK(room_of(ap, BB_STORE, &bx), "the main base has the Base Exchange");
+    park_at(ap);
+    G.set.weather = WX_CLEAR; G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    bx_reset();
+    CHECK(bx_points() == 0 && bx_chosen(BX_HELMET) == 0 && bx_chosen(BX_ART) == 0, "a fresh exchange.bin: no points, standard helmet, no nose art");
+    /* in through the door, the clerk's counter */
+    G.mode = M_WALK; G.back_mode = M_FLY;
+    rooms_spot(ap, 11, &x, &z);
+    G.walk_x = x; G.walk_z = z;
+    walk_at(ap, bx.along, bx.across - bx.wide / 2 - 3, FWD, 0);
+    in.ly = -1; run(2.0f); in.ly = 0;
+    CHECK(inside_room(ap, &bx), "walking through the door takes you into the Base Exchange");
+    walk_at(ap, bx.along + 5.5, bx.across - bx.wide / 2 + 0.9, FWD + 0.55f, -0.1f);
+    snap("197_exchange_inside");
+    rooms_spot(ap, 10, &x, &z);
+    G.walk_x = x; G.walk_z = z; run(0.3f);
+    CHECK(G.walk_target == WT_STORE && strstr(G.walk_prompt, "Base Exchange"), "at the counter X opens the shop ('%s')", G.walk_prompt);
+    press(BTN_CROSS);
+    CHECK(G.mode == M_STORE, "X at the counter opens the Base Exchange (mode %d)", G.mode);
+    /* not enough points: nothing bought */
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    press(BTN_DOWN);
+    press(BTN_CROSS);
+    CHECK(!bx_owned(BX_HELMET, 1) && strstr(G.store_msg, "Campaign sorties"), "with no points the clerk says how to earn them");
+    /* a campaign sortie earns points; a practice flight does not */
+    CAMP.gained = 0;
+    bx_earn(4000);
+    CHECK(bx_points() == 4000, "a sortie's score becomes points (%d)", bx_points());
+    bx_earn(-300);
+    CHECK(bx_points() == 4000, "a sortie that loses score takes no points away (%d)", bx_points());
+    /* buy the squadron red helmet: row 4 */
+    for (int i = 0; i < 3; i++) press(BTN_DOWN);
+    CHECK(G.cursor2 == 4, "cursor on the squadron red helmet (%d)", G.cursor2);
+    press(BTN_CROSS);
+    CHECK(bx_owned(BX_HELMET, 4) && bx_chosen(BX_HELMET) == 4 && bx_points() == 4000 - bx_price(BX_HELMET, 4), "bought and wearing the red helmet (%d points left)", bx_points());
+    run(0.4f);
+    snap("198_exchange_helmets");
+    /* the nose art tab: the shark mouth */
+    press(BTN_R);
+    CHECK(G.store_tab == 1 && G.cursor2 == 0, "R shows the nose art");
+    int shark = -1;
+    for (int i = 0; i < bx_count(BX_ART); i++) if (!strcmp(bx_name(BX_ART, i), "Shark mouth")) shark = i;
+    CHECK(shark > 0, "the shop sells a shark mouth");
+    for (int i = 0; i < shark; i++) press(BTN_DOWN);
+    press(BTN_CROSS);
+    CHECK(bx_owned(BX_ART, shark) && bx_chosen(BX_ART) == shark && bx_points() == 4000 - bx_price(BX_HELMET, 4) - bx_price(BX_ART, shark),
+          "bought the shark mouth (%d points left)", bx_points());
+    run(0.4f);
+    snap("199_exchange_nose_art");
+    /* wearing an owned one again costs nothing */
+    press(BTN_L);
+    press(BTN_UP); press(BTN_UP); press(BTN_UP); press(BTN_UP);
+    int p0 = bx_points();
+    press(BTN_CROSS);
+    CHECK(bx_chosen(BX_HELMET) == 0 && bx_points() == p0, "back to the standard helmet, free");
+    press(BTN_DOWN); press(BTN_DOWN); press(BTN_DOWN); press(BTN_DOWN);
+    press(BTN_CROSS);
+    CHECK(bx_chosen(BX_HELMET) == 4 && bx_points() == p0, "the red one again, free (it's yours)");
+    press(BTN_CIRCLE);
+    CHECK(G.mode == M_WALK, "O leaves the shop (mode %d)", G.mode);
+    /* kept in exchange.bin */
+    bx_init();
+    CHECK(bx_chosen(BX_HELMET) == 4 && bx_chosen(BX_ART) == shark && bx_points() == p0, "exchange.bin keeps points and what you wear");
+    /* the debrief's score goes into the points, practice does not */
+    int before = bx_points();
+    G.practice = 1; CAMP.gained = 500; bx_earn(G.practice ? 0 : CAMP.gained);
+    CHECK(bx_points() == before, "practice earns nothing");
+    G.practice = 0;
+    /* on the jet: the nose art and the pilot in the red helmet, seen from outside */
+    park_at(ap);
+    G.mode = M_FLY;
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    G.orbit_yaw = G.ac.heading + 0.35f; G.orbit_pitch = 0.2f; G.orbit_dist = 15;
+    run(1.0f);
+    snap("19a_jet_shark_red_helmet");
+    G.orbit_dist = 0;
+    int tris = model_nose_art_tris();
+    CHECK(tris > 20 && tris < 1500, "the nose art is drawn, and small (%d triangles)", tris);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    /* leave the shop's choices as they were for the rest of the tests */
+    bx_reset();
+    G.mode = M_FLY;
+    run(0.2f);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -5084,6 +5177,7 @@ int main(int argc, char **argv)
     damage_test(&ap);
     war_end_test(&ap);
     barracks_test(&ap);
+    exchange_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

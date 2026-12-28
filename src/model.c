@@ -6,6 +6,7 @@
 #include "tex.h"
 #include "scene.h"
 #include "a10_data.h"
+#include "exchange.h"
 #ifdef WARTHOG_PC
 #include "a10_pc_data.h"
 #endif
@@ -1228,6 +1229,7 @@ static void draw_ladder(const Xform *xf)
 static Mesh g_pil_body, g_pil_torso, g_pil_arm, g_pil_leg;
 static int g_pil_built;
 static const u32 SUIT = RGB(92, 98, 66), VEST = RGB(66, 70, 50), GLOVE = RGB(34, 32, 30);
+static u32 g_helmet = RGB(204, 206, 200), g_helmet_stripe;   /* from the Base Exchange (store.c) */
 
 static void build_pilot(void)
 {
@@ -1235,7 +1237,9 @@ static void build_pilot(void)
     mesh_box(&g_pil_body, 0, 1.17f, 0, 0.2f, 0.3f, 0.12f, SUIT);
     mesh_box(&g_pil_body, 0, 1.3f, 0, 0.21f, 0.18f, 0.135f, VEST);        /* survival vest and harness */
     mesh_box(&g_pil_body, 0, 1.58f, 0, 0.09f, 0.1f, 0.09f, RGB(222, 178, 140));
-    mesh_box(&g_pil_body, 0, 1.68f, -0.01f, 0.13f, 0.13f, 0.135f, RGB(204, 206, 200)); /* helmet */
+    mesh_box(&g_pil_body, 0, 1.68f, -0.01f, 0.13f, 0.13f, 0.135f, g_helmet);              /* helmet */
+    if (g_helmet_stripe)   /* a band over the top, front to back, standing a little proud of the shell */
+        mesh_box(&g_pil_body, 0, 1.68f, -0.012f, 0.036f, 0.134f, 0.139f, g_helmet_stripe);
     mesh_box(&g_pil_body, 0, 1.65f, 0.12f, 0.1f, 0.045f, 0.025f, RGB(34, 36, 46));     /* visor */
     /* the same body without its head, for seeing yourself from your own eyes */
     mesh_init(&g_pil_torso, NULL, 0);
@@ -1249,6 +1253,26 @@ static void build_pilot(void)
     mesh_box(&g_pil_leg, 0, -0.4f, 0, 0.085f, 0.4f, 0.09f, SUIT);
     mesh_box(&g_pil_leg, 0, -0.81f, 0.04f, 0.09f, 0.05f, 0.14f, GLOVE);    /* boots */
     g_pil_built = 1;
+}
+
+void model_set_helmet(u32 shell, u32 stripe)
+{
+    if (shell == g_helmet && stripe == g_helmet_stripe) return;
+    g_helmet = shell;
+    g_helmet_stripe = stripe;
+    if (g_pil_built) {
+        mesh_free(&g_pil_body); mesh_free(&g_pil_torso); mesh_free(&g_pil_arm); mesh_free(&g_pil_leg);
+        g_pil_built = 0;   /* made again, in the new colours, the next time the pilot is drawn */
+    }
+}
+
+void model_seated_pose(PilotPose *p)
+{
+    memset(p, 0, sizeof *p);
+    p->pos[1] = 0.52f; p->pos[2] = 5.17f;   /* the last step of strapping in (game.c board_update) */
+    p->lean = 0.08f;
+    p->arm[0] = p->arm[1] = 0.75f;
+    p->leg[0] = p->leg[1] = 1.45f;
 }
 
 void model_draw_pilot(const Xform *plane, const PilotPose *p)
@@ -1419,3 +1443,101 @@ void model_draw_harness(const Xform *plane, float t)
     mesh_draw(&g_seat_body, plane);
     mesh_draw(m, plane);
 }
+
+/* ---- nose art (bought at the Base Exchange): painted on both sides of your own jet's nose ----
+ * The picture is ART_W x ART_H squares. Each corner of the grid is found on the body by a ray from
+ * the side, then each run of squares of one colour (a few at a time) becomes a flat quad a couple of
+ * centimetres off the skin. Made again only when the art changes; a few hundred triangles. */
+
+#define ART_Z0 8.50f    /* the front column */
+#define ART_DZ 0.055f
+#define ART_Y0 1.32f    /* the top row */
+#define ART_DY 0.06f
+#define ART_LIFT 0.025f
+
+static const char *const *g_art_rows;
+static int g_art_gen = 1;
+static Mesh g_art_mesh[2];               /* [0] the usual model, [1] the PC's finer one */
+static int g_art_built[2];
+
+void model_set_nose_art(const char *const *rows)
+{
+    if (rows == g_art_rows) return;
+    g_art_rows = rows;
+    g_art_gen++;
+}
+
+/* the outside of the body at (y, z) on one side (sg +1 right, -1 left): 1 and its x, or 0 if none */
+static int body_side_x(const Mesh *m, float y, float z, float sg, float *ox)
+{
+    float best = 0;
+    int got = 0;
+    for (int i = 0; i + 2 < m->ni; i += 3) {
+        const float *a = m->v[m->idx[i]].p, *b = m->v[m->idx[i + 1]].p, *c = m->v[m->idx[i + 2]].p;
+        if (a[0] * sg < 0.05f && b[0] * sg < 0.05f && c[0] * sg < 0.05f) continue;
+        float d = (b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2]);
+        if (fabsf(d) < 1e-9f) continue;
+        float u = ((y - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (z - a[2])) / d;
+        float v = ((b[1] - a[1]) * (z - a[2]) - (y - a[1]) * (b[2] - a[2])) / d;
+        if (u < 0 || v < 0 || u + v > 1) continue;
+        float x = a[0] + u * (b[0] - a[0]) + v * (c[0] - a[0]);
+        if (!got || x * sg > best * sg) { best = x; got = 1; }
+    }
+    *ox = best;
+    return got && best * sg > 0.15f;   /* not under or over the nose, where the side runs out */
+}
+
+static void build_nose_art(Mesh *out, const Mesh *body)
+{
+    mesh_free(out);
+    mesh_init(out, NULL, 0);
+    if (!g_art_rows) return;
+    static float cx[2][ART_H + 1][ART_W + 1];
+    static unsigned char ok[2][ART_H + 1][ART_W + 1];
+    for (int s = 0; s < 2; s++) {
+        float sg = s ? 1.0f : -1.0f;
+        for (int r = 0; r <= ART_H; r++)
+            for (int c = 0; c <= ART_W; c++)
+                ok[s][r][c] = (unsigned char)body_side_x(body, ART_Y0 - r * ART_DY, ART_Z0 - c * ART_DZ, sg, &cx[s][r][c]);
+    }
+    for (int s = 0; s < 2; s++) {
+        float sg = s ? 1.0f : -1.0f;
+        for (int r = 0; r < ART_H; r++) {
+            const char *row = g_art_rows[r];
+            for (int c = 0; c < ART_W;) {
+                u32 col = bx_art_col(row[c]);
+                if (!col || !ok[s][r][c] || !ok[s][r + 1][c] || !ok[s][r][c + 1] || !ok[s][r + 1][c + 1]) { c++; continue; }
+                /* a run of the same colour, at most 4 squares, all with the skin under every corner */
+                int e = c + 1;
+                while (e < ART_W && e - c < 4 && row[e] == row[c] && ok[s][r][e + 1] && ok[s][r + 1][e + 1]) e++;
+                float y0 = ART_Y0 - r * ART_DY, y1 = y0 - ART_DY, z0 = ART_Z0 - c * ART_DZ, z1 = ART_Z0 - e * ART_DZ;
+                float p0[3] = {cx[s][r][c] + sg * ART_LIFT, y0, z0}, p1[3] = {cx[s][r][e] + sg * ART_LIFT, y0, z1};
+                float p2[3] = {cx[s][r + 1][e] + sg * ART_LIFT, y1, z1}, p3[3] = {cx[s][r + 1][c] + sg * ART_LIFT, y1, z0};
+                float in[3] = {0, (y0 + y1) / 2, (z0 + z1) / 2};
+                mesh_quad(out, p0, p1, p2, p3, in, NULL, col);
+                c = e;
+            }
+        }
+    }
+}
+
+void model_draw_nose_art(const Aircraft *a, const Xform *xf)
+{
+    if (!g_art_rows || a->type != PLANE_A10) return;
+    const R3DCam *cam = r3d_camera();
+    double dx = xf->x - cam->x, dy = xf->y - cam->y, dz = xf->z - cam->z;
+    double d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) return;   /* too small to see on the simple model */
+    int k = 0;
+    const PlaneModel *pm = model_plane(a->type);
+#ifdef WARTHOG_PC
+    if (d2 < (double)HI_MODEL_DIST * HI_MODEL_DIST && g_hi[a->type].built && pc_plane_hi()) { pm = &g_hi[a->type]; k = 1; }
+#endif
+    if (g_art_built[k] != g_art_gen) {
+        build_nose_art(&g_art_mesh[k], &pm->fus);
+        g_art_built[k] = g_art_gen;
+    }
+    mesh_draw(&g_art_mesh[k], xf);
+}
+
+int model_nose_art_tris(void) { return g_art_rows && g_art_built[0] == g_art_gen ? g_art_mesh[0].ni / 3 : -1; }

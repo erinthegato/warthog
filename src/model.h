@@ -74,6 +74,15 @@ typedef struct {
     int first_person;       /* leave the head off, because the camera is in it */
 } PilotPose;
 void model_draw_pilot(const Xform *plane, const PilotPose *p);
+/* the pose of the pilot sitting in the seat, strapped in (plane space) */
+void model_seated_pose(PilotPose *p);
+/* the helmet's colours, from the Base Exchange (stripe 0 = none) */
+void model_set_helmet(u32 shell, u32 stripe);
+/* nose art, from the Base Exchange: ART_H rows of ART_W letters (store.h), or NULL for none */
+void model_set_nose_art(const char *const *rows);
+/* draw the nose art on a jet (your own: the caller decides); nothing far away or with no art chosen */
+int model_nose_art_tris(void);   /* the painted nose art last drawn, for the tests (-1: none) */
+void model_draw_nose_art(const Aircraft *a, const Xform *xf);
 /* where the pilot's eyes are (in the frame the pose is in), fwd metres in front of the face's middle */
 void model_pilot_eye(const PilotPose *p, float fwd, float *eye);
 #define PILOT_EYE_FWD 0.16f

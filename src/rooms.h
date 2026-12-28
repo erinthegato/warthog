@@ -21,10 +21,11 @@ int rooms_kind(int kind);
 /* what X would do standing here inside a room: WT_* (WT_NONE if nothing), and the prompt;
  * *dist is how far the spot is */
 int rooms_target(double x, double z, char *prompt, int size, double *dist);
-/* X on one of those: WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED */
+/* X on one of those: WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED, WT_STORE */
 void rooms_use(int target);
 /* for the robot test: a spot in a room (0 briefing, 1 mess counter, 2 hangar chief, 3 map table,
- * 4 news board, 5 duty desk, 6 the hangar door, 7 the mess door, 8 the barracks door, 9 your bed) */
+ * 4 news board, 5 duty desk, 6 the hangar door, 7 the mess door, 8 the barracks door, 9 your bed,
+ * 10 the Base Exchange counter, 11 the Base Exchange door) */
 void rooms_spot(const Airport *a, int which, double *x, double *z);
 /* waking up in your barracks room at the main base: where you stand, and where the car waits
  * outside; 0 if this airport has no barracks */

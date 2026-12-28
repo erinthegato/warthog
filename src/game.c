@@ -26,6 +26,7 @@
 #include "cdu.h"
 #include "tgp.h"
 #include "hmcs.h"
+#include "exchange.h"
 
 Game G;
 
@@ -346,6 +347,7 @@ int game_load(void)
     reset_view();
     weapons_reset();
     campaign_load();
+    bx_seed(CAMP.score);   /* a war from before the Base Exchange opened: what it has earned so far */
     if (CAMP.over) { G.mode = M_WAREND; G.cursor2 = 0; }   /* a finished war: its end screen, then a new one */
     else game_wake();   /* parked at base with no sortie on: the day starts in your barracks room */
     return 1;
@@ -442,6 +444,7 @@ void game_new(void)
     weapons_reset();
     eject_reset();
     campaign_new();
+    bx_seed(0);
     training_stop();
     radio_reset();
     crew_reset();
@@ -1729,7 +1732,7 @@ static void walk_update(const Input *in, float dt)
         case WT_HELO: eject_board(); return;
         case WT_CAR: car_get_in(); break;
         case WT_HQ: hq_open(); break;
-        case WT_MAPTABLE: case WT_MEAL: case WT_NEWS: case WT_CHIEF: case WT_RECORD: case WT_BED: rooms_use(G.walk_target); break;
+        case WT_MAPTABLE: case WT_MEAL: case WT_NEWS: case WT_CHIEF: case WT_RECORD: case WT_BED: case WT_STORE: rooms_use(G.walk_target); break;
         case WT_FUEL: G.mode = M_FUEL; G.back_mode = M_WALK; G.fuel_choice = 3; break;
         case WT_TERMINAL:
             if (airport_at(G.walk_x, G.walk_z, &ap)) game_make_board(&ap);
@@ -1812,6 +1815,16 @@ void game_sleep(void)
     else
         toast(RGB(200, 230, 255), "Good morning, pilot. Ops has today's missions. Game saved.");
     game_save();
+}
+
+void game_open_store(void)
+{
+    G.mode = M_STORE;
+    G.back_mode = M_WALK;
+    G.cursor2 = 0;
+    G.store_tab = 0;
+    G.store_msg[0] = 0;
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;   /* the shop shows its own messages */
 }
 
 /* ------------------------------------------------------------------ boarding */
@@ -2382,6 +2395,7 @@ void game_init(void)
     memset(&G, 0, sizeof G);
     testlog_init();
     settings_load();
+    bx_init();
     audio_init();
     SaveData d;
     G.has_save = read_save(&d) != 0;

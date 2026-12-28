@@ -777,6 +777,15 @@ static void draw_base(const Airport *a, float dist, const SceneOptions *opt)
             if (!(open_at(a) & (1u << BB_MESS))) box(x, 0, z, w, h, l, -1, -1, 196, 186, 160, 4);
             box(x, h, z, w + 0.6f, 0.5f, l + 0.6f, -1, -1, 120, 60, 50, 4);
             break;
+        case BB_STORE:
+            if (!(open_at(a) & (1u << BB_STORE))) box(x, 0, z, w, h, l, -1, -1, 168, 178, 186, 4);
+            box(x, h, z, w + 0.6f, 0.4f, l + 0.6f, -1, -1, 70, 80, 96, 4);
+            /* the sign over the door: a blue board with a red and a white band */
+            box(x - w / 2 - 0.06f, 3.05f, z, 0.12f, 1.0f, 5.0f, -1, -1, 36, 64, 140, 4);
+            box(x - w / 2 - 0.14f, 3.25f, z, 0.06f, 0.18f, 4.4f, -1, -1, 230, 230, 224, 4);
+            box(x - w / 2 - 0.14f, 3.55f, z, 0.06f, 0.18f, 4.4f, -1, -1, 190, 40, 36, 4);
+            if (opt->lights && SL.night > 0.3f) light_dot(x - w / 2 - 0.5f, 2.9f, z, 0.45f, k, k * 8 / 10, k / 2);
+            break;
         case BB_MOTOR_POOL:
             box(x, 0, z, w, h, l, T_HANGAR, T_ROOF, 0, 0, 0, 8);
             break;

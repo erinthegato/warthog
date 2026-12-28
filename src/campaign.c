@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "campaign.h"
+#include "exchange.h"
 #include "crew.h"
 #include "game.h"
 #include "weapons.h"
@@ -1529,6 +1530,7 @@ void campaign_finish(void)
     p->stores += C.stores_used;
     p->medals |= C.medal_new;
     C.score += C.gained;
+    if (!G.practice) bx_earn(C.gained);   /* mission points to spend at the Base Exchange */
     C.sorties++;
     if (C.result == 2) C.wins++;
     if (C.result == 0) C.losses++;
