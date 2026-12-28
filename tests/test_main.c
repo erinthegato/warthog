@@ -4315,6 +4315,98 @@ static void map_test(void)
     CHECK(world_map() == MAP_PLAINS && !strcmp(ap.name, "Fort Talon Air Base"), "a new campaign on Talon Plains starts at Fort Talon again (%s)", ap.name);
 }
 
+/* the war can end: take the Pact headquarters and it is won, let them reach the base and it is lost.
+ * The end screen starts a new war, and a war that ended stays ended in the save */
+static void mission_point(double along, double across, double *x, double *z)
+{
+    Airport b;
+    double bx = 0, bz = 0;
+    if (airport_by_id(CAMP.base_cell, &b)) { bx = b.x; bz = b.z; }
+    float s = sinf(CAMP.axis), c = cosf(CAMP.axis);
+    *x = bx + s * along * 1000 + c * across * 1000;
+    *z = bz + c * along * 1000 - s * across * 1000;
+}
+
+static void war_end_test(const Airport *ap)
+{
+    static unsigned char camp[4096];
+    park_at(ap);
+    G.env.time = env_day(&G.env) * 86400.0 + 10.0 * 3600.0;
+    CHECK(CAMP.over == WAR_ON, "the war is still going on (%d)", CAMP.over);
+    float hq = campaign_hq_across();
+    CHECK(hq >= -16 && hq <= 16, "the Pact headquarters is near the middle of the front (%.0f km)", hq);
+    float keep[CAMP_SECTORS];
+    memcpy(keep, CAMP.sector, sizeof keep);
+    int day0 = CAMP.day;
+    /* the briefing shows the headquarters and how far there is to go */
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = 47;
+    G.mode = M_BRIEF; G.cursor2 = 0; run(0.1f);
+    snap("189_briefing_hq");
+    CHECK(fabsf(campaign_hq_to_go() - (CAMP_HQ_KM - 47)) < 0.1f, "%.0f km to go to the headquarters", campaign_hq_to_go());
+    G.mode = M_FLY;
+
+    /* a won mission next to the headquarters, with the front one km short of it: the war is won */
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = CAMP_HQ_KM - 1;
+    campaign_set_offer(0, MIS_CAS);
+    campaign_pick(0);
+    campaign_start();
+    mission_point(CAMP_HQ_KM - 4, hq, &CAMP.m.x, &CAMP.m.z);
+    CAMP.state = CS_DONE;
+    campaign_debrief_begin();
+    G.mode = M_DEBRIEF; run(0.1f);
+    CHECK(CAMP.end_now == WAR_WON, "pushing the front onto the headquarters wins the war (%d)", CAMP.end_now);
+    snap("190_debrief_war_won");
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_WAREND && CAMP.over == WAR_WON, "after the debrief comes the end screen (mode %d, over %d)", G.mode, CAMP.over);
+    snap("191_war_won");
+    /* kept in the save: loading the game shows the end screen again */
+    game_save();
+    CHECK(game_load() && G.mode == M_WAREND && CAMP.over == WAR_WON, "a won war loads as won (mode %d, over %d)", G.mode, CAMP.over);
+    /* an older campaign.bin (version 4, before the war could end) still loads, as a war going on */
+    long n = file_get("campaign.bin", camp, sizeof camp);
+    unsigned v4 = 4;
+    memcpy(camp + 4, &v4, 4);
+    file_put("campaign.bin", camp, n - 4);
+    campaign_load();
+    CHECK(CAMP.over == WAR_ON && CAMP.day == day0 + 1, "an old war file loads, still going on (over %d, day %d)", CAMP.over, CAMP.day);
+    unsigned v5 = 5;
+    memcpy(camp + 4, &v5, 4);
+    file_put("campaign.bin", camp, n);
+    campaign_load();
+    CHECK(CAMP.over == WAR_WON, "and the new file is still won (%d)", CAMP.over);
+    /* Start a new war: same base and world, day 1 */
+    G.mode = M_WAREND; G.cursor2 = 0;
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_FLY && CAMP.over == WAR_ON && CAMP.day == 1 && CAMP.sorties == 0, "a new war starts on day 1 (mode %d, day %d)", G.mode, CAMP.day);
+    CHECK(G.ac.eng_state[0] == SYS_OFF && G.ac.apu_state == SYS_OFF && !panels_dc(&G.ac), "the new war's jet is cold and dark too");
+    CHECK(campaign_hq_across() == hq, "the headquarters stays in the same place for the same base");
+
+    /* a failed mission at the base's doorstep, with the Pact one km short of it: the war is lost */
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = CAMP_BASE_FALLS + 1;
+    campaign_set_offer(0, MIS_CAS);
+    campaign_pick(0);
+    campaign_start();
+    mission_point(CAMP_BASE_FALLS + 3, 0, &CAMP.m.x, &CAMP.m.z);
+    CAMP.state = CS_FAILED;
+    snprintf(CAMP.why, sizeof CAMP.why, "The convoy got through");
+    campaign_debrief_begin();
+    G.mode = M_DEBRIEF; run(0.1f);
+    CHECK(CAMP.end_now == WAR_LOST, "losing the fight in front of the base loses the war (%d)", CAMP.end_now);
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_WAREND && CAMP.over == WAR_LOST, "the end screen for a lost war (mode %d, over %d)", G.mode, CAMP.over);
+    snap("192_war_lost");
+    /* Main menu, then Continue: the end screen again; then a new war */
+    press(BTN_RIGHT);
+    press(BTN_CROSS); run(0.2f);
+    CHECK(G.mode == M_TITLE, "Main menu on the end screen goes to the main menu (mode %d)", G.mode);
+    CHECK(game_load() && G.mode == M_WAREND, "Continue on a lost war shows the end screen (mode %d)", G.mode);
+    tap(SCREEN_W / 2 - 250 + 120, 26 + (SCREEN_H - 52) - 70 + 22);
+    run(0.2f);
+    CHECK(G.mode == M_FLY && CAMP.over == WAR_ON && CAMP.day == 1, "tapping Start a new war starts one (mode %d, over %d)", G.mode, CAMP.over);
+    memcpy(CAMP.sector, keep, sizeof keep);
+    campaign_save();
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -4484,6 +4576,12 @@ int main(int argc, char **argv)
     /* the engine start panel is on the left console, just behind the throttles */
     look(-1.45f, -0.8f); run(0.01f); snap("03d_engine_panel");
 
+    /* cold and dark: the battery first (right console), then the rest of the switches */
+    CHECK(!panels_dc(a), "a new campaign's jet has no power until the battery goes on");
+    CHECK(look_tap(ACT_PANEL0 + SW_BATT), "battery switch on the right console");
+    CHECK(panels_get(SW_BATT) && panels_dc(a), "battery on by touch");
+    panels_all_normal();
+    look(-1.45f, -0.8f); run(0.01f);
     /* start both engines by touching the switches, like a player */
     CHECK(tap_tag("FUEL L"), "FUEL L switch on screen");
     CHECK(tap_tag("FUEL R"), "FUEL R switch on screen");
@@ -4735,6 +4833,14 @@ int main(int argc, char **argv)
     G.time_real = 1.25f;
     game_new();
     run(0.5f);
+    /* a new campaign's jet is cold and dark: engines, APU, battery and every switch off, canopy open */
+    {
+        int on = 0;
+        for (int i = 0; i < SW_COUNT; i++) if (i != KN_UHF_VOL && panels_get(i)) on++;
+        CHECK(on == 0 && !panels_dc(a) && a->apu_state == SYS_OFF && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF && a->canopy_open,
+              "a new campaign starts cold and dark (%d switches on, power %d)", on, panels_dc(a));
+        snap("19c_cold_and_dark");
+    }
     look(-1.45f, -0.8f);
     CHECK(tap_tag("AUTO START"), "AUTO START button on screen");
     CHECK(G.autostart, "auto start should run");
@@ -4742,6 +4848,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 60 * 90 && G.autostart; i++) frame();
     log_ac("autostart");
     CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && !a->apu_sw && !a->canopy_open, "auto start should finish with both engines running");
+    CHECK(panels_mfd_on(a) && panels_get(SW_EGI) && panels_get(SW_OXY), "auto start also sets the screens, navigator and oxygen switches");
 
     /* walking */
     tap_hud(2); /* WALK */
@@ -4950,6 +5057,7 @@ int main(int argc, char **argv)
     replay_test(&ap);
     enemy_test(&ap);
     damage_test(&ap);
+    war_end_test(&ap);
     {
         double x, z;
         airport_point(&ap, -20000, 0, &x, &z);

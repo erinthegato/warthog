@@ -345,6 +345,7 @@ int game_load(void)
     reset_view();
     weapons_reset();
     campaign_load();
+    if (CAMP.over) { G.mode = M_WAREND; G.cursor2 = 0; }   /* a finished war: its end screen, then a new one */
     return 1;
 }
 
@@ -444,6 +445,7 @@ void game_new(void)
     crew_reset();
     tanker_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
+    panels_cold();               /* cold and dark: every switch off, battery too */
     G.ac.park_brake = 1;
     G.autostart = 0;
     env_init(&G.env, 8.0 * 3600.0);
@@ -458,7 +460,29 @@ void game_new(void)
     G.cam = CAM_COCKPIT;
     reset_view();
     G.mode = M_FLY;
-    toast(RGB(200, 230, 255), "Welcome to %s. The jet is cold: start the engines.", ap.name);
+    toast(RGB(200, 230, 255), "Welcome to %s. The jet is cold and dark: battery on, then start it up.", ap.name);
+    game_save();
+}
+
+/* the war is over: start the next one from the same base, in the same world, with the same jet */
+void game_new_war(void)
+{
+    G.practice = PR_NONE;
+    weapons_reset();
+    campaign_new();
+    weapons_repair();
+    if (G.ac.on_ground && !G.ac.crashed) {   /* a new war: the jet starts cold and dark */
+        ac_cold(&G.ac);
+        panels_cold();
+        G.ac.park_brake = 1;
+        G.autostart = 0;
+    }
+    crew_reset();
+    tanker_reset();
+    G.mode = M_FLY;
+    G.cursor = G.cursor2 = 0;
+    toast(RGB(200, 230, 255), "A new war: the Kessar Pact has crossed the border again. Day 1.");
+    campaign_save();
     game_save();
 }
 
@@ -961,12 +985,8 @@ void game_autostart(void)
     if (a->fuel <= 0) { toast(RGB(255, 150, 120), "No fuel!"); return; }
     G.autostart = 1;
     G.autostart_t = 0;
-    /* the switches it needs: the battery and generators on, the fire handles in */
-    if (a->type == PLANE_A10) {
-        static const int NEED[] = {SW_BATT, SW_GEN_L, SW_GEN_R, SW_GEN_APU};
-        for (unsigned i = 0; i < sizeof NEED / sizeof NEED[0]; i++) panels_set(NEED[i], 1);
-        panels_set(SW_FIRE_L, 0); panels_set(SW_FIRE_R, 0); panels_set(SW_FIRE_APU, 0);
-    }
+    /* the switches: power, screens, navigator, oxygen and the rest where they go for flying, the fire handles in */
+    if (a->type == PLANE_A10) panels_all_normal();
     toast(RGB(150, 255, 170), "Starting the engines for you. Watch the switches.");
 }
 

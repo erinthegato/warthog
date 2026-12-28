@@ -82,7 +82,8 @@ enum {
     M_DRIVE,              /* driving the base car around the airfield */
     M_EJECT,              /* ejected: in the seat or under the parachute (eject.c) */
     M_TRAIN,              /* the list of flying lessons (training.c) */
-    M_REPLAY              /* watching the last sortie again (replay.c) */
+    M_REPLAY,             /* watching the last sortie again (replay.c) */
+    M_WAREND              /* the war is over: won or lost, and a new one to start */
 };
 
 /* what X would use while walking (G.walk_target) */
@@ -224,6 +225,7 @@ FILE *load_open(const char *path);
 /* the pad as the game sees it while you play: the buttons swapped as set in Settings > Gameplay > Buttons */
 Input input_remap(const Input *in);
 void game_new(void);
+void game_new_war(void);   /* the war is over: a new one from the same base, same world */
 /* Training or Free flight from the main menu: the same world as the campaign, no war and nothing saved */
 enum { PR_NONE, PR_TRAIN, PR_FREE };
 void game_practice(int kind);

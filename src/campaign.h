@@ -18,6 +18,10 @@ enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED, CS_LOST };
 /* when a sortie flies and in what weather */
 enum { WHEN_DAY, WHEN_DAWN, WHEN_DUSK, WHEN_NIGHT, WHEN_COUNT };
 enum { SKY_CLEAR, SKY_CLOUDY, SKY_RAIN, SKY_FOG, SKY_COUNT };
+/* how the war ends: take the Pact headquarters, or lose the base */
+enum { WAR_ON, WAR_WON, WAR_LOST };
+#define CAMP_HQ_KM 58.0f      /* the Pact headquarters: this far from the base toward the enemy */
+#define CAMP_BASE_FALLS 15.0f /* the Pact takes the base once the front is this close to it */
 #define CAMP_RADIO 3          /* radio lines kept on screen */
 
 typedef struct {
@@ -61,7 +65,9 @@ typedef struct {
     int strip_on;             /* the forward strip (Anvil) is open */
     float strip_hdg;          /* its runway */
     double strip_x, strip_z;  /* its middle */
+    int over;                 /* the war is over: WAR_WON or WAR_LOST (WAR_ON while it goes on) */
     /* ---- this sortie (not kept) ---- */
+    int end_now;              /* this debrief ends the war: WAR_WON or WAR_LOST */
     float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
     int war_sector;           /* where the ground war moved the front by itself today */
     float war_change;
@@ -150,6 +156,10 @@ void campaign_mark_strip(void);             /* show the strip's marker on the HU
 float campaign_front_at(float across_km);   /* the front's distance from base this far sideways */
 /* the war map: the front line (and where it will be after the debrief), the base and the offers */
 void campaign_war_map(float x, float y, float w, float h, int after, int sel);
+float campaign_hq_across(void);             /* the Pact headquarters: km sideways from the line to the enemy */
+float campaign_hq_to_go(void);              /* km the front still has to move to reach the headquarters */
+float campaign_base_margin(void);           /* km between the front and the point where the base falls */
+int campaign_kills(void);                   /* everything you destroyed in this war, MiGs included */
 int campaign_rank(int score);
 const char *campaign_rank_name(int rank);
 const char *campaign_rank_short(int rank);
