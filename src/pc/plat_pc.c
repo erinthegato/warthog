@@ -686,6 +686,9 @@ void pc_set_window_size(int w, int h)
     }
 }
 
+/* model.c: draw the PC's finer A-10 for planes close by (not in the Vita look) */
+int pc_plane_hi(void) { return PC.plane_hi && !PC.retro; }
+
 void pc_set_vsync(int on)
 {
     PC.vsync = on;

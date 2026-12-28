@@ -478,7 +478,11 @@ static void add_tri(Lane *ln, const CV *a, const CV *b, const CV *c, const R3DTe
     for (int i = 1; i + 1 < n; i++) setup_tri(ln, &in[0], &in[i], &in[i + 1], tex, flags);
 }
 
+#ifdef WARTHOG_PC
+#define MAX_DRAW_VERTS 65536
+#else
 #define MAX_DRAW_VERTS 8192
+#endif
 static CV g_cv[MAX_DRAW_VERTS];
 
 static inline void make_cv_x(const Xf *m, const R3DVert *v, CV *o, int flags)

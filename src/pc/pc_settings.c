@@ -78,6 +78,7 @@ void pc_settings_defaults(void)
     PC.retro = 0;
     PC.hud_pct = 100;
     PC.view_far = 1;
+    PC.plane_hi = 1;
     pc_stick_defaults("");
 }
 
@@ -92,7 +93,7 @@ static const char *path(void)
 }
 
 #define INT_KEYS(X) X(win_w) X(win_h) X(fullscreen) X(vsync) X(render_pct) X(msaa) X(smooth_tex) X(retro) \
-    X(hud_pct) X(view_far) X(hat_look)
+    X(hud_pct) X(view_far) X(plane_hi) X(hat_look)
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 

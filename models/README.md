@@ -44,6 +44,18 @@ It writes `src/a10_data.c` and `src/a10_data.h` and prints how many triangles ea
 (A part with a `game_texture` material would also write the paint the game loads, `tex/a10_skin.bin`.)
 Keep the whole plane under about 4,000 triangles so it runs well on the Vita; it has about 3,200. The front (nose, cockpit area, gun bay and nose gear) was rebuilt as one smooth shape, and all three wheels have plain new legs.
 
+### The PC's finer A-10
+
+The PC version draws a higher-detail copy of the same plane for planes close to the camera:
+
+    blender --background --python tools/blender/make_a10_pc.py -- --previews
+
+It smooths every part with a subdivision surface (sharp edges stay sharp), builds round wheels, the GAU-8's
+seven barrels, engine fans and antennas, smooths the weapons, and writes `src/pc/a10_pc_data.c`
+(about 24,000 triangles for the plane; flat stretches are merged back so laptops keep up). Only the PC build uses that file; the Vita keeps `src/a10_data.c`.
+Run it again after changing `a10/a10.blend` and running `export_a10.py`. Its pictures are in `previews/pc/`.
+It is bohmerang's model too, under the same licence.
+
 To render the preview pictures again:
 
     blender --background models/a10/a10.blend --python tools/blender/render_previews.py

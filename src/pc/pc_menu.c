@@ -40,7 +40,7 @@ static void close_menu(void)
 }
 
 /* ---------------------------------------------------------------- the rows of each page */
-enum { D_SCREEN, D_SIZE, D_VSYNC, D_SHARP, D_MSAA, D_TEX, D_LOOK, D_HUD, D_BACK, D_ROWS };
+enum { D_SCREEN, D_SIZE, D_VSYNC, D_SHARP, D_MSAA, D_TEX, D_LOOK, D_MODEL, D_HUD, D_BACK, D_ROWS };
 enum { S_RESET, S_ROLL, S_PITCH, S_YAW, S_THR, S_DEAD, S_CURVE, S_RDEAD, S_RCURVE, S_HAT, S_BUTTONS, S_BACK, S_ROWS };
 #define B_ROWS (EXT_COUNT + 1)
 
@@ -83,6 +83,7 @@ static void change_display(int row, int dir)
     }
     case D_TEX: PC.smooth_tex = !PC.smooth_tex; break;
     case D_LOOK: PC.retro = !PC.retro; break;
+    case D_MODEL: PC.plane_hi = !PC.plane_hi; break;
     case D_HUD: PC.hud_pct = clampi(PC.hud_pct + dir * 5, 60, 110); pc_apply_hud(); break;
     case D_BACK: close_menu(); break;
     }
@@ -224,7 +225,7 @@ static void value_text(float y, float rh, const char *v, int live)
 static void draw_display(void)
 {
     static const char *names[D_ROWS] = {"Screen", "Window size", "V-sync", "3D sharpness", "Smooth edges",
-                                        "Textures", "Look", "HUD and menu size", "Back"};
+                                        "Textures", "Look", "Plane detail", "HUD and menu size", "Back"};
     float y0 = row_y0(), rh = row_h(), x = panel_x() + 30;
     char v[96];
     for (int r = 0; r < D_ROWS; r++) {
@@ -240,6 +241,7 @@ static void draw_display(void)
         case D_MSAA: if (PC.msaa) snprintf(v, sizeof v, "%dx", PC.msaa); else snprintf(v, sizeof v, "Off"); break;
         case D_TEX: snprintf(v, sizeof v, "%s", PC.smooth_tex ? "Smooth" : "Blocky, like the Vita"); break;
         case D_LOOK: snprintf(v, sizeof v, "%s", PC.retro ? "Vita (PS1 wobble, low resolution)" : "Sharp"); break;
+        case D_MODEL: snprintf(v, sizeof v, "%s", PC.plane_hi ? "High (rounder A-10, gun barrels)" : "Vita's low-poly A-10"); break;
         case D_HUD: snprintf(v, sizeof v, "%d %%", PC.hud_pct); break;
         }
         if (v[0]) {

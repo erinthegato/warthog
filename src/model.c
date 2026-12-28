@@ -6,6 +6,9 @@
 #include "tex.h"
 #include "scene.h"
 #include "a10_data.h"
+#ifdef WARTHOG_PC
+#include "a10_pc_data.h"
+#endif
 
 static int g_canopy_gone;   /* the canopy was blown off (an ejection) */
 
@@ -16,6 +19,15 @@ static int g_stores_built;
 
 /* beyond this distance from the camera the simple model is drawn (metres) */
 #define FAR_MODEL_DIST 140.0f
+
+#ifdef WARTHOG_PC
+/* the PC's higher-detail A-10 (src/pc/a10_pc_data.c), drawn for planes closer than HI_MODEL_DIST */
+static PlaneModel g_hi[NUM_PLANES];
+static Mesh g_stores_hi[STORE_ALL];
+static int g_stores_hi_built;
+#define HI_MODEL_DIST 90.0f
+int pc_plane_hi(void);   /* plat_pc.c: Settings > PC display > Plane detail */
+#endif
 
 typedef char a10_stations_match[(AC_STATIONS == A10_NUM_STATIONS) ? 1 : -1];
 
@@ -270,27 +282,28 @@ static void mesh_from_data(Mesh *m, const A10Mesh *d)
 
 static void copy3(float *o, const float *p) { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; }
 
-/* the detailed A-10 from src/a10_data.c (made by tools/blender/export_a10.py) */
-static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
+/* the detailed A-10 from src/a10_data.c (made by tools/blender/export_a10.py); P is A10_PARTS,
+   or on the PC the finer A10_PARTS_HI */
+static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P)
 {
-    mesh_from_data(&pm->fus, &A10_PARTS[A10_BODY]);
-    mesh_from_data(&pm->wing, &A10_PARTS[A10_WING]);
-    mesh_from_data(&pm->pylons, &A10_PARTS[A10_PYLONS]);
-    mesh_from_data(&pm->gun, &A10_PARTS[A10_GUN]);
-    mesh_from_data(&pm->flap[0], &A10_PARTS[A10_FLAP_L]);
-    mesh_from_data(&pm->flap[1], &A10_PARTS[A10_FLAP_R]);
-    mesh_from_data(&pm->ail[0], &A10_PARTS[A10_AIL_L]);
-    mesh_from_data(&pm->ail[1], &A10_PARTS[A10_AIL_R]);
-    mesh_from_data(&pm->elev, &A10_PARTS[A10_ELEV]);
-    mesh_from_data(&pm->rud, &A10_PARTS[A10_RUD_L]);
-    mesh_from_data(&pm->rud2, &A10_PARTS[A10_RUD_R]);
+    mesh_from_data(&pm->fus, &P[A10_BODY]);
+    mesh_from_data(&pm->wing, &P[A10_WING]);
+    mesh_from_data(&pm->pylons, &P[A10_PYLONS]);
+    mesh_from_data(&pm->gun, &P[A10_GUN]);
+    mesh_from_data(&pm->flap[0], &P[A10_FLAP_L]);
+    mesh_from_data(&pm->flap[1], &P[A10_FLAP_R]);
+    mesh_from_data(&pm->ail[0], &P[A10_AIL_L]);
+    mesh_from_data(&pm->ail[1], &P[A10_AIL_R]);
+    mesh_from_data(&pm->elev, &P[A10_ELEV]);
+    mesh_from_data(&pm->rud, &P[A10_RUD_L]);
+    mesh_from_data(&pm->rud2, &P[A10_RUD_R]);
     /* clear glass: its faint colour is added to what is behind, so the cockpit shows through */
     mesh_init(&pm->canopy, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
-    mesh_from_data(&pm->canopy, &A10_PARTS[A10_CANOPY]);
-    mesh_from_data(&pm->gear, &A10_PARTS[A10_GEAR]);
+    mesh_from_data(&pm->canopy, &P[A10_CANOPY]);
+    mesh_from_data(&pm->gear, &P[A10_GEAR]);
     /* the windscreen in front of the canopy: clear glass too */
     mesh_init(&pm->glass, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
-    mesh_from_data(&pm->glass, &A10_PARTS[A10_GLASS]);
+    mesh_from_data(&pm->glass, &P[A10_GLASS]);
     copy3(pm->flap_hinge[0], A10_HINGES[A10_H_FLAP_L]);
     copy3(pm->flap_hinge[1], A10_HINGES[A10_H_FLAP_R]);
     copy3(pm->ail_hinge[0], A10_HINGES[A10_H_AIL_L]);
@@ -309,7 +322,7 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s)
     pm->span = s->wing_area / s->chord;
     /* how high the outer wing sits (the wing camera looks from just above it) */
     {
-        const A10Mesh *w = &A10_PARTS[A10_WING];
+        const A10Mesh *w = &P[A10_WING];
         float sum = 0;
         int n = 0;
         for (int i = 0; i < w->nv; i++)
@@ -343,9 +356,16 @@ static void build(PlaneModel *pm, int type)
     tex_init();
     init_meshes(pm);
     if (s->engines == ENG_REAR_PODS) {
-        build_a10_blender(pm, s);
+        build_a10_blender(pm, s, A10_PARTS);
         build_cabin(pm, s);
         pm->built = 1;
+#ifdef WARTHOG_PC
+        PlaneModel *hm = &g_hi[type];
+        init_meshes(hm);
+        build_a10_blender(hm, s, A10_PARTS_HI);
+        build_cabin(hm, s);
+        hm->built = 1;
+#endif
         /* and the simple one for far away */
         PlaneModel *fm = &g_far[type];
         init_meshes(fm);
@@ -805,13 +825,35 @@ const Mesh *model_store(int store)
     return &g_stores[store];
 }
 
-/* pylons and the weapons hanging on them (also seen from the cockpit, under the wings) */
-static void draw_stores(const PlaneModel *pm, const Aircraft *a, const Xform *xf)
+#ifdef WARTHOG_PC
+/* the finer weapons for planes close by; the drop tank is the same */
+static const Mesh *model_store_hi(int store)
 {
+    if (store <= STORE_NONE || store >= STORE_ALL) return NULL;
+    if (store >= NUM_STORES) return model_store(store);
+    if (!g_stores_hi_built) {
+        for (int i = 1; i < NUM_STORES; i++) {
+            mesh_init(&g_stores_hi[i], NULL, 0);
+            mesh_from_data(&g_stores_hi[i], &A10_STORES_HI[i].mesh);
+        }
+        g_stores_hi_built = 1;
+    }
+    return &g_stores_hi[store];
+}
+#endif
+
+/* pylons and the weapons hanging on them (also seen from the cockpit, under the wings) */
+static void draw_stores(const PlaneModel *pm, const Aircraft *a, const Xform *xf, int hi)
+{
+    (void)hi;
     if (!pm->has_stores) return;
     mesh_draw(&pm->pylons, xf);
     for (int i = 0; i < A10_NUM_STATIONS; i++) {
+#ifdef WARTHOG_PC
+        const Mesh *m = hi ? model_store_hi(a->stores[i]) : model_store(a->stores[i]);
+#else
         const Mesh *m = model_store(a->stores[i]);
+#endif
         if (!m) continue;
         const float *p = A10_STATIONS[i];
         Xform t = *xf;
@@ -848,12 +890,19 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
     const PlaneModel *pm = model_plane(a->type);
     const PlaneSpec *s = &PLANES[a->type];
     (void)time;
-    int near = 1;
+    int near = 1, hi = 0;
     if (!inside) {
         const R3DCam *cam = r3d_camera();
         double dx = xf->x - cam->x, dy = xf->y - cam->y, dz = xf->z - cam->z;
-        if (dx * dx + dy * dy + dz * dz > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) { pm = model_plane_far(a->type); near = 0; }
+        double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > (double)FAR_MODEL_DIST * FAR_MODEL_DIST) { pm = model_plane_far(a->type); near = 0; }
+#ifdef WARTHOG_PC
+        else if (d2 < (double)HI_MODEL_DIST * HI_MODEL_DIST && g_hi[a->type].built && pc_plane_hi()) { pm = &g_hi[a->type]; hi = 1; }
+#endif
     }
+#ifdef WARTHOG_PC
+    else if (g_hi[a->type].built && pc_plane_hi()) { pm = &g_hi[a->type]; hi = 1; }   /* the wings and weapons seen from the cockpit */
+#endif
     if (!inside) {
         mesh_draw(&pm->fus, xf);
         mesh_draw(&pm->glass, xf);
@@ -884,7 +933,7 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
         if (near && a->type == PLANE_A10) draw_ladder(xf);
     }
     mesh_draw(&pm->wing, xf);
-    draw_stores(pm, a, xf);
+    draw_stores(pm, a, xf, hi);
     for (int side = 0; side < 2; side++) {
         Xform t;
         float sg = side ? 1.0f : -1.0f;
