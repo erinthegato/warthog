@@ -146,6 +146,7 @@ static void park_at_base(void)
     if (!base_airport(&ap)) return;
     double x, z;
     airport_point(&ap, -ap.len / 2 + 40, 0, &x, &z);
+    eject_reset();   /* a fresh jet: the game does this when the helicopter brings you home */
     ac_init(&G.ac, PLANE_A10, x, z, ap.hdg);
     G.ac.park_brake = 1; G.ac.throttle = 0;
     G.mode = M_FLY;
@@ -248,6 +249,7 @@ static void a_belly(const Airport *ap)
     Aircraft *a = &G.ac;
     double x, z;
     airport_point(ap, -ap->len / 2 + 200 + frand() * 600, frand2() * 10, &x, &z);
+    eject_reset();
     ac_init(a, PLANE_A10, x, z, ap->hdg + frand2() * 0.1f);
     a->on_ground = 0; a->park_brake = 0; a->gear = 0; a->gear_down = 0;
     a->y = world_height(x, z) + PLANES[PLANE_A10].fus_h * 0.5f + frand() * 1.5f;
@@ -264,13 +266,14 @@ static void sc_crash(void)
     if (!base_airport(&ap)) return;
     double x, z;
     airport_point(&ap, -15000 + frand() * 5000, frand2() * 3000, &x, &z);
+    eject_reset(); G.ac.crashed = 0;   /* a fresh start, whatever the play before left behind */
     teleport_air(x, z, 400 + frand() * 400, frand() * 6.283f, 130);
     G.mode = M_FLY;
     int how = rnd() % 3;
     if (how == 1) {
         /* eject: random stick under the chute, maybe the pause menu, then the helicopter or a walk */
         game_action(ACT_EJECT, 0); game_action(ACT_EJECT, 0);
-        if (G.mode != M_EJECT) BAD("two pulls of the handle didn't eject (mode %d)", G.mode);
+        if (G.mode != M_EJECT) BAD("two pulls of the handle didn't eject (mode %d, crashed %d, ground %d)", G.mode, G.ac.crashed, G.ac.on_ground);
         random_play(3 + frand() * 6, 0);
         for (int i = 0; i < 60 * 240 && G.mode == M_EJECT; i++) { in.lx = frand2(); in.rx = frand2() * 0.5f; frame(); }
         memset(&in, 0, sizeof in);
