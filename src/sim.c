@@ -612,6 +612,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
 
     float flapfac = a->flaps / (float)FLAP_STEPS;
     float astall = s->alpha_stall - 0.02f * flapfac;
+    if (c.hyd_out & 2) astall -= 0.015f;   /* no right hydraulics: the slats don't come out */
 
     /* easy flying: ease the stick off before the wing stalls */
     if (a->assist && !a->on_ground && V > 20) {
@@ -630,8 +631,15 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     /* gear */
     float gt = a->gear_down ? 1.0f : 0.0f;
     if (!s->retract) gt = 1, a->gear_down = 1;
-    if (a->gear < gt) a->gear = fminf(gt, a->gear + dt * 0.25f);
-    if (a->gear > gt) a->gear = fmaxf(gt, a->gear - dt * 0.25f);
+    if (c.gear_emer) {
+        /* the emergency handle: the gear falls down by its own weight, and stays down */
+        a->gear_down = 1;
+        a->gear = fminf(1, a->gear + dt * 0.4f);
+    } else if (!(c.hyd_out & 1)) {
+        /* the left hydraulics move it; without them it stays where it is */
+        if (a->gear < gt) a->gear = fminf(gt, a->gear + dt * 0.25f);
+        if (a->gear > gt) a->gear = fmaxf(gt, a->gear - dt * 0.25f);
+    }
 
     /* speed brakes: the A-10's split ailerons open top and bottom while X is held. In the air with
      * the gear down they only open 40%, so the ailerons can still roll the jet. On the ground they
@@ -639,15 +647,36 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     {
         float bt = 0;
         if (c.brakes) bt = !a->on_ground ? (a->gear_down ? 0.4f : 1.0f) : (ac_speed(a) > 15 ? 1.0f : 0.0f);
+        if (c.hyd_out & 1) bt = a->spd_brake;   /* no left hydraulics: they stay as they are */
         if (a->spd_brake < bt) a->spd_brake = fminf(bt, a->spd_brake + dt * 0.7f);
         if (a->spd_brake > bt) a->spd_brake = fmaxf(bt, a->spd_brake - dt * 0.7f);
     }
 
-    /* control surfaces follow the stick (they show in the model and the cockpit) */
+    /* control surfaces follow the stick (they show in the model and the cockpit). Two hydraulic
+     * systems move them (emerg.h): with one gone the other does it a little slower; with both gone
+     * they stay where they were. Manual reversion moves them by cables and trim tabs instead:
+     * slowly, and only part of the way */
     float k_cs = fminf(1, dt * 8);
+    int stuck = 0;
+    if (c.man_rev) {
+        k_cs = fminf(1, dt * 2.2f);
+        c.pitch = clampf(c.pitch, -0.45f, 0.5f);
+        c.roll = clampf(c.roll, -0.4f, 0.4f);
+        c.yaw = clampf(c.yaw, -0.6f, 0.6f);
+    } else if ((c.hyd_out & 3) == 3) {
+        k_cs = 0;
+        stuck = 1;
+    } else if (c.hyd_out) k_cs = fminf(1, dt * 5);
     a->elev += (c.pitch - a->elev) * k_cs;
     a->ail += (c.roll - a->ail) * k_cs;
     a->rud += (c.yaw - a->rud) * k_cs;
+    if (c.man_rev || c.hyd_out) {
+        /* the jet answers the surfaces, not the stick */
+        int ground_yaw = a->on_ground;
+        float yaw_in = c.yaw;
+        c.pitch = a->elev; c.roll = a->ail; c.yaw = a->rud;
+        if (ground_yaw && !(c.hyd_out & 1)) c.yaw = yaw_in;   /* the nose wheel still steers */
+    }
 
     /* lift and drag */
     float st_drag, roll_inertia;
@@ -769,11 +798,12 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         int on_paved = field_at(a->x, a->z, &ap) && ap.size != AP_STRIP;
         float rain = env_rain(env, a->x, a->z), wet = clampf(rain * 1.5f, 0, 1);
         float sp = fabsf(spd);
-        float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
+        float steer = (c.hyd_out & 1) ? 0 : clampf(c.yaw + c.roll * 0.7f, -1, 1);   /* nose wheel steering needs the left hydraulics */
         /* wheel brakes: holding X builds the pressure up over about a quarter of a second and
          * brakes both main wheels hard. Like a pilot's toe brakes on the rudder pedals, holding L or
          * R as well brakes that side's wheel harder, so the jet pivots that way */
         a->brake_p += ((c.brakes ? 1.0f : 0.0f) - a->brake_p) * fminf(1, dt * (c.brakes ? 8.0f : 12.0f));
+        if (c.hyd_out & 1) a->brake_p = fminf(a->brake_p, 0.45f);   /* only the spare tank: weak brakes */
         float bl = a->brake_p, br = a->brake_p;
         if (c.brakes) { bl *= 1 - fmaxf(0, c.yaw) * 0.85f; br *= 1 + fminf(0, c.yaw) * 0.85f; }
         float bmean = (bl + br) * 0.5f, bdiff = bl - br;   /* bdiff > 0: the left wheel is braked harder */
@@ -908,7 +938,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     /* heavy bombs far out on the wings make the jet slower to roll */
     float roll_rate = (0.4f + 2.2f * s->pitch_rate) / sqrtf(roll_inertia);
     float r_t = c.roll * roll_rate * auth;
-    if (fabsf(c.roll) < 0.05f && fabsf(a->bank) < 0.12f) r_t -= a->bank * 0.4f;   /* settles level */
+    if (fabsf(c.roll) < 0.05f && fabsf(a->bank) < 0.12f && !stuck) r_t -= a->bank * 0.4f;   /* settles level */
     if (a->stall && frand() < dt) a->rate[1] += (frand() - 0.5f) * 0.8f;       /* a wing drops */
     float y_t = c.yaw * 0.35f * s->pitch_rate * auth + turn * cb + beta * 2.5f * auth + asym * s->eng_yaw;
 #ifdef WARTHOG_PC

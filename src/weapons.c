@@ -20,6 +20,7 @@
 #include "hmcs.h"
 #include "migs.h"
 #include "replay.h"
+#include "emerg.h"
 #include "damage.h"
 #include "panels.h"
 #include "cdu.h"
@@ -1081,7 +1082,8 @@ static struct {
     float damage;
     int flares, hits, launches;
     int eng_dead[2];
-    float fire_t[2];          /* how long a hit engine keeps burning */
+    float fire_t[2];          /* how long an engine has been burning (0: no fire) */
+    int fire_said[2];         /* the fire is spreading: said once */
     int manual_flare;         /* the FLARE button was pressed */
     float flare_t, smoke_t, beep_t, radar_seen;
     int warn;
@@ -1102,6 +1104,13 @@ void weapons_repair(void)
     TH.hits = TH.launches = 0;
     TH.eng_dead[0] = TH.eng_dead[1] = 0;
     TH.fire_t[0] = TH.fire_t[1] = 0;
+    TH.fire_said[0] = TH.fire_said[1] = 0;
+    emerg_reset();
+    /* the crew resets the emergency handles and the manual reversion switch */
+    panels_set(SW_MRFCS, 0);
+    panels_set(SW_GEAR_EMER, 0);
+    panels_set(SW_FIRE_L, 0);
+    panels_set(SW_FIRE_R, 0);
     damage_clear();
     G.ac.eng_broken[0] = G.ac.eng_broken[1] = 0;
     threats_clear();
@@ -1119,7 +1128,16 @@ void weapons_extinguish(int e)
 {
     if (e < 0 || e > 1 || TH.fire_t[e] <= 0) return;
     TH.fire_t[e] = 0;
+    TH.fire_said[e] = 0;
     toast(RGB(150, 255, 170), e ? "The right engine fire is out" : "The left engine fire is out");
+}
+
+/* an engine catches fire (a failure by itself, or a lesson): it keeps running until its handle is pulled */
+void weapons_engine_fire_start(int e)
+{
+    if (e < 0 || e > 1 || G.ac.crashed || TH.fire_t[e] > 0) return;
+    TH.fire_t[e] = 0.01f;
+    TH.fire_said[e] = 0;
 }
 
 /* the FLARE button on the right console: a pair goes out now (the next frame) */
@@ -1184,16 +1202,17 @@ static void jet_hit(float d, const char *what, const double *at, int burst)
     TH.hits++;
     replay_event(RE_HIT, 0, a->x, a->y, a->z);
     damage_hit(a, d, at, burst);   /* holes in the skin, maybe a crack in the glass */
+    emerg_hit(d);                  /* maybe a hydraulic pipe */
     for (int k = 0; k < 4; k++) part_add(PK_SPARK, a->x + srand1() * 3, a->y + srand1() * 2, a->z + srand1() * 3, 1.2f, 1, 0.25f, 0);
     audio_play(SND_GUN_HIT, 0.5f, 1.4f);
     if (before < 40 && TH.damage >= 40) {
         TH.eng_dead[0] = 1;
-        TH.fire_t[0] = 25;
+        weapons_engine_fire_start(0);
         toast(RGB(255, 110, 90), "Left engine hit and on fire! It has shut down");
         audio_play(SND_V_ENGINE_OUT, 1, 1);
     } else if (before < 80 && TH.damage >= 80) {
         TH.eng_dead[1] = 1;
-        TH.fire_t[1] = 25;
+        weapons_engine_fire_start(1);
         toast(RGB(255, 110, 90), "Right engine hit and on fire! Glide to a landing");
         audio_play(SND_V_ENGINE_OUT, 1, 1);
     } else if ((int)(before / 10) != (int)(TH.damage / 10)) {
@@ -1520,10 +1539,23 @@ static void update_threats(float dt)
     for (int e = 0; e < 2; e++) {
         if (TH.fire_t[e] <= 0) continue;
         if (a->crashed) { TH.fire_t[e] = 0; continue; }
-        TH.fire_t[e] -= dt;
-        if (TH.fire_t[e] <= 0) {
-            toast(RGB(255, 200, 120), e ? "The right engine fire has gone out" : "The left engine fire has gone out");
-            continue;
+        /* a fire burns until its handle is pulled. After about 12 seconds it burns through that
+         * side's hydraulic pipes; after 30 it spreads into the jet itself */
+        TH.fire_t[e] += dt;
+        if (TH.fire_t[e] > 12 && !emerg_leaking(e)) emerg_fail(e ? EM_HYD_R : EM_HYD_L);
+        if (TH.fire_t[e] > 30 && G.mode == M_FLY) {
+            if (!TH.fire_said[e]) {
+                TH.fire_said[e] = 1;
+                toast(RGB(255, 90, 70), "The %s engine fire is spreading! Pull its handle now", e ? "right" : "left");
+            }
+            TH.damage += dt * 1.5f;
+            if (TH.damage >= 100) {
+                TH.damage = 100;
+                part_add(PK_FLASH, a->x, a->y, a->z, 14, 20, 0.4f, 0);
+                play_at(SND_EXPLODE, a->x, a->y, a->z, 1.0f, 12000);
+                ac_shot_down(a, "Lost to an engine fire");
+                continue;
+            }
         }
         /* the flames themselves are drawn on the jet (damage.c); here only a few sparks fly off */
         if (cam_dist(a->x, a->y, a->z) < 1500 && frand() < dt * 6) {

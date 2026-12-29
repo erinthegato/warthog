@@ -45,6 +45,7 @@
 #include "../src/tower.h"
 #include "../src/roster.h"
 #include "../src/career.h"
+#include "../src/emerg.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -2418,7 +2419,8 @@ static void threat_test(const Airport *ap)
         }
         printf("  AA gun: %d hits, damage %.0f%%, %s\n", weapons_hits_taken(), weapons_damage(), a->crash_reason);
         CHECK(lost_engine, "the AA gun should knock out an engine");
-        CHECK(a->crashed && strstr(a->crash_reason, "Shot down"), "the AA gun should shoot the jet down in the end (%s)", a->crash_reason);
+        /* (the hits set the engine on fire too, and a fire nobody puts out can finish the jet first) */
+        CHECK(a->crashed && (strstr(a->crash_reason, "Shot down") || strstr(a->crash_reason, "engine fire")), "the AA gun should shoot the jet down in the end (%s)", a->crash_reason);
         run(0.3f);
         CHECK(CAMP.state == CS_FAILED, "being shot down fails the sortie (state %d)", CAMP.state);
     }
@@ -4550,13 +4552,143 @@ static void damage_test(const Airport *ap)
         G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     }
     G.env.time = t0;
-    /* the fire burns out after a while; the smoke goes on */
-    run(26);
-    CHECK(!weapons_engine_fire(0), "the engine fire should go out after a while");
+    /* the fire keeps burning until its handle's bottle puts it out; the smoke goes on */
+    run(6);
+    CHECK(weapons_engine_fire(0), "an engine fire keeps burning until the fire handle is pulled");
+    weapons_extinguish(0);
+    CHECK(!weapons_engine_fire(0), "the bottle puts the engine fire out");
     CHECK(damage_holes() >= 11, "the holes stay until the jet is repaired");
     weapons_repair();
     CHECK(damage_holes() == 0 && damage_cracks() == 0 && !weapons_engine_fire(0), "repairs patch the holes and the glass");
     G.set.enemy = enemy0;
+}
+
+/* emergencies: an engine fire and its handle, the hydraulics running down, both gone, manual
+ * reversion, the emergency gear handle, repairs, and Settings > Failures */
+#ifndef EM_CAU_YAW
+#define EM_CAU_YAW 0.165f
+#define EM_CAU_PIT -0.47f
+#endif
+static void emerg_test(const Airport *ap)
+{
+    printf("emergencies\n");
+    Aircraft *a = &G.ac;
+    int fail0 = G.set.failures, assist0 = G.set.assist, spring0 = G.set.look_spring;
+    G.set.look_spring = 0;   /* the head stays where it was turned, for the close-up pictures */
+    G.set.failures = 0;
+    G.set.assist = 1;   /* Normal flying: Easy would flip MAN REV by itself */
+    double x, z;
+    airport_point(ap, -9000, 0, &x, &z);
+    migs_reset();
+    fly_at(x, z, 900, ap->x, ap->z, 130);
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    G.mode = M_FLY;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    weapons_repair();
+    panels_all_normal();
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 130; a->ap_hdg = a->heading;
+    run(1);
+    CHECK(emerg_hyd_out() == 0 && emerg_hyd(0) > 0.9f && emerg_hyd(1) > 0.9f, "both engines running: both hydraulics up (%.2f %.2f)", emerg_hyd(0), emerg_hyd(1));
+    CHECK(!(cockpit_cautions(a) & (1u << CAU_L_HYD | 1u << CAU_R_HYD)), "no HYD lights with both systems up");
+    CHECK(emerg_advice() == NULL, "nothing to do when all is well");
+
+    CHECK(a->ap_on, "the autopilot stays on after a repair (the hydraulics read as up)");
+    /* a fire in the left engine: the warning tone, the advice, and the handle on the glareshield */
+    clear_toasts();
+    emerg_fail(EM_FIRE_L);
+    run(1.6f);
+    CHECK(weapons_engine_fire(0) && emerg_failures() == 1, "the left engine should be on fire");
+    CHECK(emerg_advice() && strstr(emerg_advice(), "left fire handle"), "the advice should say to pull the left fire handle (%s)", emerg_advice() ? emerg_advice() : "none");
+    look(0, 0.05f);
+    frame();
+    snap("188_emerg_engine_fire");
+    clear_toasts();
+    CHECK(look_tap(ACT_PANEL0 + SW_FIRE_L), "the left fire handle is on the glareshield");
+    CHECK(panels_get(SW_FIRE_L) && !weapons_engine_fire(0) && a->thr_cut[0], "pulling it puts the fire out and shuts that engine (pulled %d, fire %d, cut %d)",
+          panels_get(SW_FIRE_L), weapons_engine_fire(0), a->thr_cut[0]);
+    look(0, 0);
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_hdg = a->heading;
+
+    /* the left engine spins down, and the left system's pressure goes with it */
+    run(12);
+    CHECK(emerg_hyd_out() == 1, "with the left engine off the left hydraulics run down (%.2f %.2f)", emerg_hyd(0), emerg_hyd(1));
+    CHECK(cockpit_cautions(a) & (1u << CAU_L_HYD), "L HYD lights on the caution panel");
+    CHECK(!(cockpit_cautions(a) & (1u << CAU_R_HYD)), "R HYD stays dark");
+    CHECK(a->ap_on, "one system left: the autopilot still flies");
+    {
+        float g0 = a->gear;
+        clear_toasts();
+        press(BTN_CIRCLE);
+        CHECK(toast_has("gear handle does nothing"), "the gear handle says why it does nothing");
+        run(3);
+        CHECK(!a->gear_down && fabsf(a->gear - g0) < 0.01f, "without left hydraulics the gear handle does nothing (gear %.2f)", a->gear);
+    }
+
+    /* then the right one leaks: both gone, the controls stick and the autopilot lets go */
+    emerg_fail(EM_HYD_R);
+    CHECK(emerg_leaking(1), "the right system should be leaking");
+    run(12);
+    CHECK(emerg_hyd_out() == 3 && G.ctl.hyd_out == 3, "both hydraulics should be out now (%.2f %.2f)", emerg_hyd(0), emerg_hyd(1));
+    CHECK(!a->ap_on, "with both systems gone the autopilot lets go");
+    CHECK(emerg_advice() && strstr(emerg_advice(), "MAN REV"), "the advice should say MAN REV (%s)", emerg_advice() ? emerg_advice() : "none");
+    {
+        /* the stick does nothing while the controls are stuck */
+        float r0 = a->rate[0];
+        for (int i = 0; i < 60; i++) { in.ly = 1; frame(); }
+        in.ly = 0;
+        CHECK(fabsf(a->rate[0] - r0) < 0.05f, "stuck controls: pulling the stick changes nothing (%.3f -> %.3f)", r0, a->rate[0]);
+    }
+    look(EM_CAU_YAW, EM_CAU_PIT);
+    G.cock_zoom = 3;
+    run(0.2f);
+    snap("189_emerg_both_hydraulics_out");
+    G.cock_zoom = 1;
+    clear_toasts();
+    CHECK(look_tap(ACT_PANEL0 + SW_MRFCS), "the MAN REV switch is on the flight controls panel");
+    CHECK(panels_get(SW_MRFCS) && G.ctl.man_rev, "MAN REV should be on");
+    run(0.5f);
+    G.cock_zoom = 2.2f;
+    run(0.2f);
+    snap("190_emerg_man_rev_on");
+    G.cock_zoom = 1;
+    CHECK(emerg_advice() && strstr(emerg_advice(), "EMER"), "now the advice is the emergency gear (%s)", emerg_advice() ? emerg_advice() : "none");
+
+    /* the emergency gear handle lets the gear fall, and it stays down */
+    clear_toasts();
+    CHECK(look_tap(ACT_PANEL0 + SW_GEAR_EMER), "the EMER handle is by the gear handle");
+    run(4);
+    CHECK(panels_get(SW_GEAR_EMER) && a->gear_down && a->gear > 0.99f, "the gear should be down and locked (gear %.2f)", a->gear);
+    G.cock_zoom = 2.2f;
+    run(0.2f);
+    snap("191_emerg_gear_down");
+    G.cock_zoom = 1;
+    clear_toasts();
+    press(BTN_CIRCLE);
+    CHECK(toast_has("stays down"), "the gear handle says the gear stays down");
+    run(1);
+    CHECK(a->gear_down && a->gear > 0.99f, "the gear can't come up again after EMER");
+    CHECK(emerg_advice() == NULL, "nothing more to do but land (%s)", emerg_advice() ? emerg_advice() : "none");
+    look(0, 0);
+
+    /* the ground crew fixes everything */
+    weapons_repair();
+    CHECK(!emerg_leaking(0) && !emerg_leaking(1) && emerg_failures() == 0 && !weapons_engine_fire(0), "repairs fix the leaks and the fire");
+    CHECK(!panels_get(SW_MRFCS) && !panels_get(SW_GEAR_EMER) && !panels_get(SW_FIRE_L), "and the switches go back");
+
+    /* Settings > Failures: Off never breaks anything by itself, Often does (once a flight) */
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    for (int i = 0; i < 300; i++) emerg_update(a, 60);
+    CHECK(emerg_failures() == 0, "Failures Off: nothing breaks by itself (%d)", emerg_failures());
+    G.set.failures = 2;
+    for (int i = 0; i < 300; i++) emerg_update(a, 60);
+    CHECK(emerg_failures() == 1, "Failures Often: one thing breaks in a long flight, and only one (%d)", emerg_failures());
+    weapons_repair();
+    for (int e = 0; e < 2; e++) weapons_extinguish(e);
+    G.set.failures = fail0;
+    G.set.assist = assist0;
+    G.set.look_spring = spring0;
+    clear_toasts();
 }
 
 /* the second map, Gull Coast: the main menu's Map row, the land (sea, beaches, mountains), a war on it,
@@ -5829,6 +5961,7 @@ int main(int argc, char **argv)
     btn_reset();   /* a run that stopped half way may have saved swapped buttons */
     file_gone("career.bin");   /* a career from an earlier run would change the ranks */
     career_clear();
+    G.set.failures = 0;   /* nothing breaks by itself in the tests unless a test asks */
     G.set.start_in = 1;   /* the tests start in the cockpit; the barracks test turns the barracks on */
     run(3);
     snap("01_title");
@@ -5949,6 +6082,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         tower_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "emerg")) {
+        Airport sap;
+        world_start_airport(&sap);
+        emerg_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -6509,6 +6649,7 @@ int main(int argc, char **argv)
     roster_test(&ap);
     career_test();
     warmap_test();
+    emerg_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);

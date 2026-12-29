@@ -58,6 +58,7 @@ add_executable(${PROJECT_NAME}
   src/tower.c
   src/roster.c
     src/career.c
+    src/emerg.c
   src/crew.c
   src/traffic.c
   src/flyers.c

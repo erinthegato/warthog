@@ -45,6 +45,9 @@ enum {
     SW_NVG,        /* night vision goggles down (the same as the thumb menu's NVG) */
     /* fire handles (pulled = 1): shut off fuel and fire the bottle */
     SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R,
+    /* emergencies (emerg.h) */
+    SW_MRFCS,      /* manual reversion: cables and trim tabs move the controls when the hydraulics are gone */
+    SW_GEAR_EMER,  /* the emergency gear handle (pulled = 1): the gear falls down by its own weight */
     /* knobs (several steps) */
     KN_UHF_VOL,    /* 0..4 */
     KN_DEFOG,      /* 0..3: the windscreen's warm air */

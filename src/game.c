@@ -25,6 +25,7 @@
 #include "scene.h"
 #include "model.h"
 #include "cockpit.h"
+#include "emerg.h"
 #include "panels.h"
 #include "cdu.h"
 #include "tgp.h"
@@ -81,6 +82,7 @@ static void settings_default(Settings *s)
     s->start_in = 0;
     s->traffic = 1;
     s->flyers = 1;
+    s->failures = 1;
     s->look_spring = 1;
     s->assist = 0;
     s->crew = 1;
@@ -206,7 +208,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10); FIX(start_in, 1); FIX(traffic, 1); FIX(flyers, 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10); FIX(start_in, 1); FIX(traffic, 1); FIX(flyers, 1); FIX(failures, 2);
 #undef FIX
 }
 
@@ -822,6 +824,8 @@ static void panel_action(Aircraft *a, int id, int delta)
     v = panels_set(id, v);
     /* (the big label over the view already says the new position) */
     /* what some of them do at once */
+    if (id == SW_GEAR_EMER && v) toast(RGB(255, 200, 120), "Emergency gear handle PULLED: the gear falls down and locks. It can't come up again");
+    if (id == SW_MRFCS && v && !emerg_hyd_out()) toast(RGB(255, 210, 120), "Manual reversion on: the controls are slow and weak. Flip it back to NORM");
     if (id == SW_EAC && !v && a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off: it needs EAC on (left console)"); }
     if ((id == SW_GEN_L || id == SW_GEN_R || id == SW_GEN_APU) && !panels_ac(a) && (a->engine_on || a->apu_state == SYS_RUN))
         toast(RGB(255, 200, 90), "No AC power: the HUD, screens and pod are off. Generators are on the right console");
@@ -854,6 +858,8 @@ void game_action(int act, int delta)
     case ACT_GEAR:
         if (!s->retract) { toast(RGB(200, 230, 255), "The %s's wheels don't fold up", s->name); break; }
         if (a->gear_down && a->on_ground) { toast(RGB(255, 210, 120), "Not on the ground!"); break; }
+        if (a->type == PLANE_A10 && panels_get(SW_GEAR_EMER)) { toast(RGB(255, 210, 120), "The emergency handle dropped the gear: it stays down until the ground crew fixes it"); break; }
+        if (a->type == PLANE_A10 && (emerg_hyd_out() & 1)) { toast(RGB(255, 170, 70), "No left hydraulics: the gear handle does nothing. Pull EMER by the gear handle"); break; }
         a->gear_down = !a->gear_down;
         toast(RGB(200, 230, 255), "Gear %s", a->gear_down ? "down" : "up");
         break;
@@ -1331,9 +1337,15 @@ static void sim_run(float dt_real)
     /* the cockpit's stability and anti-skid switches (they work with power on) */
     if (G.ac.type == PLANE_A10) {
         int dc = panels_dc(&G.ac);
-        G.ctl.sas_off = (!panels_get(SW_YAW_SAS) || !dc ? 1 : 0) | (!panels_get(SW_PITCH_SAS) || !dc ? 2 : 0);
+        G.ctl.hyd_out = emerg_hyd_out();
+        G.ctl.man_rev = panels_get(SW_MRFCS);
+        G.ctl.gear_emer = panels_get(SW_GEAR_EMER);
+        /* the stability system works through the hydraulics too */
+        int hyd_sas = G.ctl.man_rev || G.ctl.hyd_out == 3;
+        G.ctl.sas_off = (!panels_get(SW_YAW_SAS) || !dc || hyd_sas ? 1 : 0) | (!panels_get(SW_PITCH_SAS) || !dc || hyd_sas ? 2 : 0);
         G.ctl.no_antiskid = !panels_get(SW_ANTISKID) || !dc;
-    }
+        if (G.ac.ap_on && hyd_sas) { ac_ap_engage(&G.ac, 0); toast(RGB(255, 210, 120), "Autopilot off: it can't fly without the hydraulics"); }
+    } else G.ctl.hyd_out = G.ctl.man_rev = G.ctl.gear_emer = 0;
     for (int i = 0; i < n; i++) {
         ac_step(&G.ac, h, &G.ctl, &G.env);
         carrier_step(&G.ac, h);   /* the catapult and the wires */
@@ -1342,6 +1354,7 @@ static void sim_run(float dt_real)
         if (G.tc_idx > 0) { tc_check(); if (G.tc_idx == 0) break; }
     }
     env_update(&G.env, total * day_rate(), dt_real, G.ac.x, G.ac.z);
+    emerg_update(&G.ac, total);
     if (G.ac.type == PLANE_A10)
         panels_update(&G.ac, total, fmaxf(env_rain(&G.env, G.ac.x, G.ac.z), env_fog(&G.env, G.ac.x, G.ac.z)));
 }
