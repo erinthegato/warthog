@@ -179,9 +179,9 @@ float campaign_hq_to_go(void) { return CAMP_HQ_KM - campaign_front_at(campaign_h
 float campaign_base_margin(void) { return campaign_front_at(0) - CAMP_BASE_FALLS; }
 int campaign_kills(void)
 {
-    int n = 0;
+    long long n = 0;
     for (int k = 0; k < 8; k++) n += C.rec.kills[k];
-    return n;
+    return n > 100000000 ? 100000000 : (int)n;
 }
 
 /* how far sideways (km) a point is from the line from the base toward the enemy */
@@ -858,12 +858,13 @@ static int war_ok(void)
     if (C.sorties < 0) C.sorties = 0;
     if (C.wins < 0) C.wins = 0;
     if (C.losses < 0) C.losses = 0;
+    if (C.score < -100000000 || C.score > 100000000) C.score = 0;
     int offers = 1;
     for (int i = 0; i < CAMP_OFFERS; i++) offers &= offer_ok(&C.offer[i]);
     if (!offers) make_offers();
     Pilot *p = &C.rec;
     if (!isfinite(p->flight_secs) || p->flight_secs < 0) p->flight_secs = 0;
-    for (int k = 0; k < 8; k++) if (p->kills[k] < 0) p->kills[k] = 0;
+    for (int k = 0; k < 8; k++) if (p->kills[k] < 0 || p->kills[k] > 1000000) p->kills[k] = 0;
     p->medals &= (1u << CAMP_MEDALS) - 1;
     C.wing_off = C.wing_off != 0;
     return 1;
@@ -917,13 +918,13 @@ void campaign_load(void)
         squad = got_slept && head[1] >= 7 && roster_load(f);
         fclose(f);
     }
-    if (!ok) { campaign_new(); return; }
+    if (!ok) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
     C.rescue_who = -1;
     if (!squad) {
         roster_new((uint32_t)G.seed);
         if (C.wing_off) roster_set_pick(-1);
     }
-    if (!war_ok()) { campaign_new(); return; }
+    if (!war_ok()) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
     front_mean();
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
@@ -1949,7 +1950,11 @@ static const char *RANK_SHORT[CAMP_RANKS] = {"2nd Lt.", "1st Lt.", "Capt.", "Maj
 static const int RANK_SCORE[CAMP_RANKS] = {0, 1500, 4000, 8000, 14000, 22000, 32000, 45000};
 
 /* your rank goes on from war to war: the wars before this one, and this one so far */
-int campaign_career_score(void) { return CAREER.score + C.score; }
+int campaign_career_score(void)
+{
+    long long v = (long long)CAREER.score + C.score;
+    return v > 200000000 ? 200000000 : v < -200000000 ? -200000000 : (int)v;
+}
 
 int campaign_rank(int score)
 {

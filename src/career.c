@@ -33,7 +33,7 @@ void career_save(void)
 /* anything the game never writes means the file is damaged */
 static int career_ok(void)
 {
-    if (K.wars < 0 || K.won < 0 || K.lost < 0 || K.won + K.lost > K.wars || K.wars > 100000) return 0;
+    if (K.wars < 0 || K.won < 0 || K.score < -100000000 || K.score > 100000000 || K.sorties > 100000000 || K.kills > 100000000 || K.lost < 0 || K.won + K.lost > K.wars || K.wars > 100000) return 0;
     if (K.sorties < 0 || K.kills < 0 || K.log_n < 0 || !isfinite(K.flight_secs) || K.flight_secs < 0) return 0;
     K.medals &= (1u << CAREER_MEDALS) - 1;
     for (int i = 0; i < CAREER_MEDALS; i++) {
@@ -64,15 +64,21 @@ void career_load(void)
 
 int career_war(void) { return K.wars + 1; }
 
+static int add_capped(int a, int b)
+{
+    long long v = (long long)a + b;
+    return v > 100000000 ? 100000000 : v < -100000000 ? -100000000 : (int)v;
+}
+
 void career_bank(int score, int won, int sorties, float flight_secs, int kills)
 {
-    K.wars++;
-    K.score += score;
-    K.sorties += sorties;
-    if (isfinite(flight_secs) && flight_secs > 0) K.flight_secs += flight_secs;
-    K.kills += kills;
-    if (won > 0) K.won++;
-    if (won < 0) K.lost++;
+    if (K.wars < 100000) K.wars++;
+    K.score = add_capped(K.score, score);
+    K.sorties = add_capped(K.sorties, sorties > 0 ? sorties : 0);
+    if (isfinite(flight_secs) && flight_secs > 0 && flight_secs < 1e9f) K.flight_secs += flight_secs;
+    K.kills = add_capped(K.kills, kills > 0 ? kills : 0);
+    if (won > 0 && K.won < K.wars) K.won++;
+    if (won < 0 && K.won + K.lost < K.wars) K.lost++;
     career_save();
 }
 
