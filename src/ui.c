@@ -1467,6 +1467,7 @@ static void setting_text(int i, char *name, char *val, int n)
         strcpy(name, "Enemies"); snprintf(val, n, "%s", lv[s->enemy]); break; }
     case 23: strcpy(name, "Radio voices"); snprintf(val, n, "%s", onoff[s->voices]); break;
     case 21: strcpy(name, "Ground crew"); snprintf(val, n, "%s", s->crew ? "Watch them work" : "Done at once"); break;
+    case 26: strcpy(name, "Base traffic"); snprintf(val, n, "%s", onoff[s->traffic]); break;
     case 25: strcpy(name, "Start the day in"); snprintf(val, n, "%s", s->start_in ? "The cockpit" : "Your barracks room"); break;
     case SET_BUTTONS: strcpy(name, "Buttons"); snprintf(val, n, "%s", btn_changed() ? "Changed" : "Usual"); break;
     default: strcpy(name, "Back"); val[0] = 0; break;
@@ -1503,6 +1504,7 @@ static void setting_change(int i, int d)
     case 22: CYC(s->enemy, 3); break;
     case 23: CYC(s->voices, 2); break;
     case 25: CYC(s->start_in, 2); break;
+    case 26: CYC(s->traffic, 2); break;
     case SET_BUTTONS: btn_page = 1; btn_cursor = 0; break;
     }
     #undef CYC
@@ -1584,7 +1586,7 @@ static int set_page;     /* SP_* */
 static int log_page;     /* Settings > Test log is open */
 static int set_top_cursor;
 static const signed char PAGE_GFX[] = {19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 24, 23, SET_BUTTONS, 21, 25};
+static const signed char PAGE_PLAY[] = {18, 22, 13, 15, 14, 12, 10, 11, 16, 17, 24, 23, SET_BUTTONS, 21, 26, 25};
 #define N_GFX ((int)sizeof PAGE_GFX)
 #define N_PLAY ((int)sizeof PAGE_PLAY)
 #ifdef WARTHOG_PC
