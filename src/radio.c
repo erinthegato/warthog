@@ -1,7 +1,8 @@
 /* radio.c - the radio menu (see radio.h).
  *
- * Four stations: the tower at the nearest airfield, your wingman Warthog 2, Magic the AWACS and the
- * people on your mission (the JTAC, the helicopters, the downed pilot). Each call is a line you say
+ * Five stations: the tower at the nearest airfield, your wingman Warthog 2, Magic the AWACS, the
+ * people on your mission (the JTAC, the helicopters, the downed pilot) and the other friendly flights
+ * (the Bronco spotter Nail 21 and the Hornets of Lion flight). Each call is a line you say
  * on the radio box, then an answer a second or two later. Everything in the answers comes from the
  * world as it is: the wind and runway, where the MiGs are, how far home is. */
 #include "radio.h"
@@ -17,6 +18,7 @@
 #include "tanker.h"
 #include "fob.h"
 #include "panels.h"
+#include "flyers.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -205,6 +207,8 @@ enum { A_PICTURE, A_HOME, A_TARGET, A_TANKER, A_STRIP, A_N };
 static const char *A_NAMES[A_N] = {"Request picture", "Vector to home base", "Vector to the target", "Request tanker", "Vector to forward strip"};
 enum { M_AGAIN, M_NEXT, M_N };
 static const char *M_NAMES[M_N] = {"Say again", "What's next?"};
+enum { F_WHO, F_SPOT, F_COVER, F_N };
+static const char *F_NAMES[F_N] = {"Magic: who else is up?", "Nail 21: find me a target", "Lion 11: cover me"};
 
 const char *radio_station_name(int st)
 {
@@ -221,6 +225,7 @@ const char *radio_station_name(int st)
         if (w) { snprintf(buf, sizeof buf, "%s", w); return buf; }
         return "Mission";
     }
+    case RS_FLIGHTS: return "Other flights";
     }
     return "";
 }
@@ -232,12 +237,13 @@ static const char *station_why(int st)
     if (G.ac.type == PLANE_A10) {
         if (!panels_get(SW_UHF)) return "The radio is OFF (UHF, right console)";
         if (!panels_dc(&G.ac)) return "No power for the radio";
-        if ((st == RS_AWACS || st == RS_MISSION) && !panels_get(SW_IFF)) return "IFF is OFF: they can't tell who you are";
+        if ((st == RS_AWACS || st == RS_MISSION || st == RS_FLIGHTS) && !panels_get(SW_IFF)) return "IFF is OFF: they can't tell who you are";
     }
     switch (st) {
     case RS_TOWER: return tower_airport(&ap) ? NULL : "Too far from an airfield";
     case RS_WING: return weapons_wing_up() ? NULL : "No wingman with you";
     case RS_MISSION: return mission_on() ? NULL : "Not on a mission";
+    case RS_FLIGHTS: return flyers_on() ? NULL : G.set.flyers ? "Nobody else up near here" : "Other aircraft are off (Settings)";
     }
     return NULL;
 }
@@ -251,6 +257,7 @@ int radio_calls(int st)
     case RS_WING: return W_N;
     case RS_AWACS: return A_N;
     case RS_MISSION: return M_N;
+    case RS_FLIGHTS: return F_N;
     }
     return 0;
 }
@@ -263,6 +270,7 @@ const char *radio_call_name(int st, int i)
     case RS_WING: return W_NAMES[i];
     case RS_AWACS: return A_NAMES[i];
     case RS_MISSION: return M_NAMES[i];
+    case RS_FLIGHTS: return F_NAMES[i];
     }
     return "";
 }
@@ -294,6 +302,9 @@ int radio_call_ok(int st, int i, const char **why)
     } else if (st == RS_MISSION) {
         if (i == M_AGAIN && !campaign_last_caller()) w = "Nothing to repeat yet";
         if (i == M_NEXT && !campaign_prompt()) w = "Nothing new";
+    } else if (st == RS_FLIGHTS) {
+        if (i == F_COVER && a->on_ground) w = "Only in the air";
+        if (i == F_COVER && flyers_cover_left() > 0) w = "Lion flight is already with you";
     }
     if (why) *why = w;
     return w == NULL;
@@ -460,6 +471,57 @@ static void mission_call(int i)
     }
 }
 
+static void flights_call(int i)
+{
+    const Aircraft *a = &G.ac;
+    double px = a->x, pz = a->z;
+    if (G.mode == M_WALK) { px = G.walk_x; pz = G.walk_z; }
+    char d[24];
+    FlyerInfo f;
+    switch (i) {
+    case F_WHO: {
+        campaign_say(ME, "Magic, Warthog 1, who else is up?");
+        /* one line each for Lion flight, Nail 21 and Dustoff flight, then the rest */
+        char line[120];
+        if (flyers_info(FL_LION1, &f)) {
+            dist_words(world_dist(px, pz, f.x, f.z), d, sizeof d);
+            snprintf(line, sizeof line, "Lion 11, two Hornets, %s, bearing %03d for %s, angels %d.",
+                     f.state == FS_COVER ? "covering you" : "on patrol", bearing_deg(px, pz, f.x, f.z), d, (int)lround(f.y * 3.28084 / 1000.0));
+            answer(1.8f, MAGIC, "%s", line);
+        }
+        if (flyers_info(FL_NAIL, &f)) {
+            dist_words(world_dist(px, pz, f.x, f.z), d, sizeof d);
+            answer(3.4f, MAGIC, "Nail 21, a Bronco spotter over the front, bearing %03d for %s.", bearing_deg(px, pz, f.x, f.z), d);
+        }
+        if (flyers_info(FL_DUSTOFF1, &f)) {
+            dist_words(world_dist(px, pz, f.x, f.z), d, sizeof d);
+            const char *what = f.state == FS_GROUND ? (f.at_base ? "on the pads at base" : "down at their landing zone")
+                             : f.at_base ? "two Black Hawks heading home" : "two Black Hawks heading to the front";
+            answer(5.0f, MAGIC, "Dustoff 1, %s, bearing %03d for %s. Herky 61 and Magic are behind the base.", what, bearing_deg(px, pz, f.x, f.z), d);
+        }
+        break;
+    }
+    case F_SPOT: {
+        campaign_say(ME, "Nail 21, Warthog 1, find me a target.");
+        int k = flyers_spot();
+        if (k < 0) { answer(2.0f, "Nail 21", "Warthog 1, Nail 21, nothing moving within 12 km of you. Keep looking."); break; }
+        const Target *t = weapons_target(k);
+        dist_words(world_dist(px, pz, t->x, t->z), d, sizeof d);
+        answer(2.2f, "Nail 21", "Warthog 1, Nail 21, smoke is down! %s at the white smoke, bearing %03d for %s from you. It's marked.",
+               weapons_target_name(t->kind), bearing_deg(px, pz, t->x, t->z), d);
+        break;
+    }
+    case F_COVER: {
+        campaign_say(ME, "Lion 11, Warthog 1, request cover.");
+        int r = flyers_cover();
+        if (!r || !flyers_info(FL_LION1, &f)) { answer(1.8f, "Lion 11", "Warthog 1, Lion 11, unable right now."); break; }
+        dist_words(world_dist(px, pz, f.x, f.z), d, sizeof d);
+        answer(1.8f, "Lion 11", "Warthog 1, Lion 11, two Hornets on the way, %s out. We'll keep the MiGs off you for a few minutes.", d);
+        break;
+    }
+    }
+}
+
 int radio_send(int st, int i)
 {
     if (!can_use() || !radio_call_ok(st, i, NULL)) return 0;
@@ -468,6 +530,7 @@ int radio_send(int st, int i)
     case RS_WING: wing_call(i); break;
     case RS_AWACS: awacs_call(i); break;
     case RS_MISSION: mission_call(i); break;
+    case RS_FLIGHTS: flights_call(i); break;
     }
     R.open = 0;
     return 1;

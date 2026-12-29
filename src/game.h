@@ -46,6 +46,7 @@ typedef struct {
     int gun_vol;          /* 0..10: the gun's own volume, on top of the sound effects volume */
     int start_in;         /* 0: each campaign day starts in your barracks room, 1: in the cockpit */
     int traffic;          /* 1: other jets, trucks and people at the main base (traffic.c) */
+    int flyers;           /* 1: other friendly aircraft in the sky (flyers.c) */
 } Settings;
 
 /* the jobs that can move to another button (Start stays put, so the pause menu can't be lost) */

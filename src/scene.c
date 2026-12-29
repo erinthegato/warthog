@@ -6,6 +6,7 @@
 #include "scene.h"
 #include "carrier.h"
 #include "traffic.h"
+#include "flyers.h"
 #include "tex.h"
 #include "noise.h"
 #include "fob.h"
@@ -857,6 +858,24 @@ static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
             float w = i == 0 || i == n - 1 ? 45 : 30;
             ground_rect(W / 2, ex[i] - w, t0 + 1, ex[i] + w, 0.1f, 0, 0, (t0 + 1 - W / 2) / 32, 2 * w / 32, pad);
         }
+        /* the two Black Hawk pads (flyers.c): a dark square with a white edge and a white H */
+        const R3DTex *keep_tex = g_tex;
+        int keep_flags = g_flags;
+        g_tex = NULL; g_flags = R3D_DECAL;
+        uint8_t dk[3], wh[3];
+        scene_shade(up, 70, 72, 70, dk);
+        scene_shade(up, 225, 225, 215, wh);
+        for (int k = 0; k < 2; k++) {
+            double pal, pac;
+            flyers_pad(k, &pal, &pac);
+            float x = (float)pac, z = (float)pal;
+            ground_rect(x - 11, z - 11, x + 11, z + 11, 0.12f, 0, 0, 1, 1, wh);
+            ground_rect(x - 10, z - 10, x + 10, z + 10, 0.13f, 0, 0, 1, 1, dk);
+            ground_rect(x - 4, z - 5, x - 2.6f, z + 5, 0.14f, 0, 0, 1, 1, wh);
+            ground_rect(x + 2.6f, z - 5, x + 4, z + 5, 0.14f, 0, 0, 1, 1, wh);
+            ground_rect(x - 2.6f, z - 0.7f, x + 2.6f, z + 0.7f, 0.14f, 0, 0, 1, 1, wh);
+        }
+        g_tex = keep_tex; g_flags = keep_flags;
     }
     /* runway lights at night (seen from far away too) */
     if (opt->lights && SL.night > 0.3f && a->size != AP_STRIP) {
