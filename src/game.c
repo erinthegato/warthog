@@ -15,6 +15,7 @@
 #include "crew.h"
 #include "rooms.h"
 #include "tanker.h"
+#include "carrier.h"
 #include "replay.h"
 #include "fob.h"
 #include "audio.h"
@@ -335,6 +336,7 @@ int game_load(void)
     int r = read_save(&d);
     if (!r) return 0;
     G.practice = PR_NONE;
+    carrier_reset();
     G.seed = d.seed;
     world_set_map(d.map);
     world_set_seed(G.seed);
@@ -437,6 +439,7 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
 void game_new(void)
 {
     G.practice = PR_NONE;
+    carrier_reset();
     G.seed = 0x5EED0000u ^ (uint32_t)(G.time_real * 1000.0f) ^ hash32((uint32_t)(G.time_real * 7919.0f));
     world_set_map(G.set.map);
     world_set_seed(G.seed);
@@ -479,6 +482,7 @@ void game_new(void)
 void game_new_war(void)
 {
     G.practice = PR_NONE;
+    carrier_reset();
     weapons_reset();
     campaign_new();
     weapons_repair();
@@ -503,14 +507,16 @@ void game_practice(int kind)
 {
     /* the campaign's world if it is on the chosen map, so the bases are where you know them */
     SaveData d;
-    uint32_t seed = read_save(&d) && d.map == G.set.map ? d.seed : 0x5EED2027u;
+    int map = kind == PR_CARRIER ? MAP_COAST : G.set.map;   /* the carrier needs the sea: Gull Coast */
+    uint32_t seed = read_save(&d) && d.map == map ? d.seed : 0x5EED2027u;
     G.practice = kind;
     G.seed = seed;
-    world_set_map(G.set.map);
+    world_set_map(map);
     world_set_seed(G.seed);
     Airport ap;
     world_start_airport(&ap);
-    place_at_airport(&ap, PLANE_A10, 0.8f);
+    carrier_reset();
+    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : PLANE_A10, 0.8f);
     weapons_reset();
     eject_reset();
     campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
@@ -545,6 +551,15 @@ void game_practice(int kind)
         a->throttle = 0.75f;
         G.chase_hdg = ap.hdg;
         toast(RGB(200, 230, 255), "Free flight from %s. Fly anywhere: nothing is saved.", ap.name);
+    } else if (kind == PR_CARRIER) {
+        /* the Super Hornet on the carrier's catapult, out at sea off the main base */
+        if (carrier_place(ap.x, ap.z)) {
+            carrier_spawn(&G.ac);
+            G.chase_hdg = G.ac.heading;
+            toast(RGB(200, 230, 255), "On the carrier's catapult. Full power (D-pad up), then LAUNCH.");
+        } else {
+            toast(RGB(255, 210, 120), "No open sea near this base: the F/A-18E starts on the runway");
+        }
     } else {
         G.mode = M_TRAIN;
         G.cursor2 = 0;
@@ -555,6 +570,23 @@ void game_recover(void)
 {
     Airport ap;
     if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
+    if (G.practice == PR_CARRIER) {
+        /* a new Super Hornet, back on the catapult */
+        place_at_airport(&ap, PLANE_F18, 0.8f);
+        replay_end();
+        eject_reset();
+        radio_reset();
+        tanker_reset();
+        if (carrier_active()) carrier_spawn(&G.ac);
+        G.ac.canopy_open = 0;
+        G.ac.canopy = 0;
+        G.autostart = 0;
+        G.tc_idx = 0;
+        G.mode = M_FLY;
+        if (carrier_active()) toast(RGB(255, 200, 150), "A new Super Hornet is on the catapult.");
+        else toast(RGB(255, 200, 150), "A new Super Hornet is waiting at %s.", ap.name);
+        return;
+    }
     place_at_airport(&ap, PLANE_A10, 0.8f);
     replay_end();
     eject_reset();
@@ -892,6 +924,16 @@ void game_action(int act, int delta)
     }
     case ACT_CDU: cockpit_mfd_zoom(ZOOM_CDU); break;
     case ACT_CDU_KEY: cdu_press(a, delta, G.set.units); break;
+    case ACT_HOOK:
+        if (a->type != PLANE_F18) break;
+        carrier_hook_toggle();
+        break;
+    case ACT_LAUNCH:
+        if (a->type != PLANE_F18) break;
+        if (carrier_cat() == CAT_HOLD) carrier_launch(a);
+        else toast(RGB(255, 210, 120), "The catapult button works when the jet is hooked to the catapult");
+        break;
+    case ACT_LAD: cockpit_lad_next(delta); break;
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
@@ -946,6 +988,7 @@ void game_action(int act, int delta)
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
     case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_CDU_KEY: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
+    case ACT_LAUNCH: case ACT_LAD:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
     case ACT_PANEL0 + KN_UHF_VOL: case ACT_PANEL0 + KN_DEFOG:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
@@ -1091,6 +1134,8 @@ static int hud_button(int b)
         toast(G.nvg ? RGB(150, 255, 150) : RGB(200, 230, 255), G.nvg ? "Night vision on" : "Night vision off");
         return 1;
     case HB_ARM: weapons_set_armed(!weapons_armed()); return 1;
+    case HB_HOOK: game_action(ACT_HOOK, 0); return 1;
+    case HB_LAUNCH: game_action(ACT_LAUNCH, 0); return 1;
     case HB_MARK: hmcs_mark(); return 1;
     case HB_WING:
         weapons_wing_order(weapons_wing_state() != WG_ATTACK);
@@ -1283,6 +1328,7 @@ static void sim_run(float dt_real)
     }
     for (int i = 0; i < n; i++) {
         ac_step(&G.ac, h, &G.ctl, &G.env);
+        carrier_step(&G.ac, h);   /* the catapult and the wires */
         if (G.ac.touchdown) break;
         if (G.ac.crashed && G.ac.crashed != CRASH_SLIDE) break;
         if (G.tc_idx > 0) { tc_check(); if (G.tc_idx == 0) break; }
@@ -1305,7 +1351,11 @@ static void flight_events(void)
     }
     if (a->touchdown) {
         float vs = -a->touchdown_vs;
-        if (vs < 0.6f) toast(RGB(150, 255, 170), "Butter! Perfect landing (%.1f m/s)", vs);
+        if (carrier_on_deck(a->x, a->z)) {
+            /* a carrier jet is flown onto the deck without a flare: firm is how it's done */
+            if (vs < 6.0f) toast(RGB(150, 255, 170), "On the deck (%.1f m/s)", vs);
+            else toast(RGB(255, 220, 120), "Hard deck landing (%.1f m/s)", vs);
+        } else if (vs < 0.6f) toast(RGB(150, 255, 170), "Butter! Perfect landing (%.1f m/s)", vs);
         else if (vs < 1.6f) toast(RGB(150, 255, 170), "Nice landing (%.1f m/s)", vs);
         else toast(RGB(255, 220, 120), "Firm landing (%.1f m/s)", vs);
         audio_play(SND_TOUCHDOWN, fminf(1.0f, 0.35f + vs * 0.25f), 1.0f);
@@ -2263,6 +2313,14 @@ static void sounds_update(float dt)
                 float r = fminf(1.0f, fmaxf(0.0f, (a->ias - 105.0f) / 110.0f));
                 want[SND_RUSH] = r * r * (outside ? 0.55f : 0.3f) + a->buffet * w * 0.18f + a->canopy * w * 0.4f;
                 pitch[SND_RUSH] = 0.85f + 0.3f * r;
+                /* the Hornet's afterburners: a deep tearing roar on top of the engines */
+                if (ac_ab_lit(a)) {
+                    float ab = fminf(1.0f, (a->throttle - AB_DETENT) / (1 - AB_DETENT) * 0.6f + 0.4f);
+                    float rv = ab * (outside ? 0.6f : 0.32f);
+                    if (rv > want[SND_RUSH]) { want[SND_RUSH] = rv; pitch[SND_RUSH] = 0.5f + 0.12f * ab; }
+                    want[eng] *= 1.15f;
+                    if (outside) want[SND_ENGINE_EXT] *= 1.2f;
+                }
                 /* the wheels hanging out roar in the airflow */
                 if (s->retract) {
                     want[SND_GEAR_AIR] = a->gear * w * (outside ? 0.45f : 0.3f);
@@ -2475,6 +2533,7 @@ void game_enter_title(void)
 {
     if (G.mode != M_TITLE) game_save();
     G.practice = PR_NONE;
+    carrier_reset();
     training_stop();
     radio_reset();
     crew_reset();

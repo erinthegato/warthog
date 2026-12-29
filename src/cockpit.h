@@ -28,6 +28,9 @@ enum {
     /* added in v0.65 */
     ACT_CDU,                           /* tap the CDU (centre pedestal) to bring it up big */
     ACT_CDU_KEY,                       /* a CDU key (delta = which, CDU_KEY_* of cdu.h) */
+    ACT_HOOK,                          /* the F/A-18E's tailhook handle */
+    ACT_LAUNCH,                        /* fire the carrier's catapult (full power first) */
+    ACT_LAD,                           /* the F/A-18E's big centre screen (delta = which half): next page */
     ACT_PANEL0,                        /* ACT_PANEL0 + SW_...: a switch, knob or handle of panels.h */
     ACT_COUNT = ACT_PANEL0 + SW_COUNT
 };
@@ -56,6 +59,7 @@ unsigned cockpit_cautions(const Aircraft *a);
 /* the two side screens (MFCDs): pages, zoom and the 20 buttons round a zoomed screen */
 enum { PG_TAD, PG_WPN, PG_ENG, PG_TGP, PG_CDU, PG_COUNT };
 #define ZOOM_CDU 2                       /* cockpit_mfd_zoom(ZOOM_CDU): the CDU instead of a screen */
+void cockpit_lad_next(int half);         /* the F/A-18E's centre screen: that half's next page */
 void cockpit_mfd_zoom(int side);         /* 0 left, 1 right, ZOOM_CDU the CDU, -1 close */
 int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
 /* the zoomed screen is the pod's, showing its live picture (a Maverick or a GBU-12 picked):

@@ -10,6 +10,7 @@
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
+#include "carrier.h"
 #include "rain.h"
 #include "damage.h"
 #include "scene.h"
@@ -599,6 +600,7 @@ void view_draw(void)
     if (m != M_TITLE) traffic_draw();   /* other jets, trucks and people at the main base */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */
     if (m != M_TITLE && !rp) tanker_draw();    /* Shell 1 and its boom */
+    if (m != M_TITLE) carrier_draw();   /* the supercarrier (Carrier mode) */
     if (m != M_TITLE) fob_draw();       /* the forward strip's tents, fuel and ammo */
     if (m != M_TITLE && G.car_placed && world_dist(c->x, c->z, G.car_x, G.car_z) < 2500) {
         CarPose cp = {G.car_x, G.car_y, G.car_z, G.car_yaw, G.car_pitch, G.car_roll, G.car_steer,

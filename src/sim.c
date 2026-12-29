@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include "sim.h"
 #include "a10_data.h"
+#include "f18_data.h"
+#include "carrier.h"
 #include "world.h"
 #include "scene.h"
 #include "r3d.h"
@@ -89,10 +91,35 @@ static void stores_load(const Aircraft *a, float *drag, float *roll_inertia)
     *roll_inertia = 1.0f + mom / 1500.0f;
 }
 
+const float *ac_station(int type, int i)
+{
+    if (i < 0) i = 0;
+    if (i >= AC_STATIONS) i = AC_STATIONS - 1;
+    return type == PLANE_F18 ? F18_STATIONS[i] : A10_STATIONS[i];
+}
+
+int ac_has_ab(const Aircraft *a) { return PLANES[a->type].thrust_ab > 0; }
+int ac_ab_lit(const Aircraft *a)
+{
+    return ac_has_ab(a) && a->throttle > AB_DETENT && !a->crashed &&
+           (a->eng_state[0] == SYS_RUN || a->eng_state[1] == SYS_RUN) && a->fuel > 0;
+}
+
+/* the runway, or the carrier's deck: somewhere a plane may roll, land and stop */
+static int field_at(double x, double z, Airport *ap)
+{
+    if (carrier_on_deck(x, z)) {
+        memset(ap, 0, sizeof *ap);
+        ap->valid = 1;
+        ap->size = AP_INTERNATIONAL;
+        return 1;
+    }
+    return airport_at(x, z, ap);
+}
+
 int ac_tanks(const Aircraft *a)
 {
     int n = 0;
-    if (a->type != PLANE_A10) return 0;
     for (int i = 0; i < AC_STATIONS; i++) n += a->stores[i] == STORE_FUEL;
     return n;
 }
@@ -181,7 +208,7 @@ void ac_init(Aircraft *a, int type, double x, double z, float hdg)
     a->ap_spd = ac_default_ap_spd(type);
     a->ap_hdg = hdg;
     a->ap_mode = AP_HDG;
-    memcpy(a->stores, A10_DEFAULT_LOADOUT, sizeof a->stores);
+    memcpy(a->stores, type == PLANE_F18 ? F18_DEFAULT_LOADOUT : A10_DEFAULT_LOADOUT, sizeof a->stores);
     ac_systems_defaults(a);
     ac_place(a, x, z, hdg);
 }
@@ -343,7 +370,8 @@ float ac_burn_rate(const Aircraft *a)
     const PlaneSpec *s = &PLANES[a->type];
     if (a->fuel <= 0) return 0;
     int running = (a->eng_state[0] == SYS_RUN) + (a->eng_state[1] == SYS_RUN);
-    float r = s->fuel_burn * (0.12f + 0.88f * a->throttle) * running * 0.5f;
+    float r = s->fuel_burn * (0.12f + 0.88f * fminf(a->throttle, AB_DETENT) / AB_DETENT) * running * 0.5f;
+    if (ac_ab_lit(a)) r *= 3.2f;   /* the afterburners pour fuel into the exhaust */
     if (a->apu_state != SYS_OFF) r += 0.03f;
     if (r <= 0) return 0;
     if (s->power == 0) r *= 0.35f + 0.65f * air_density(a->y) / 1.225f;   /* jets sip fuel up high */
@@ -363,6 +391,11 @@ float ac_range_km(const Aircraft *a)
 void ac_eye(int type, float *eye)
 {
     const PlaneSpec *s = &PLANES[type];
+    if (type == PLANE_F18) {
+        /* the Super Hornet's pilot, from the Blender model's Eye */
+        eye[0] = F18_EYE[0]; eye[1] = F18_EYE[1]; eye[2] = F18_EYE[2];
+        return;
+    }
     if (s->engines == ENG_REAR_PODS) {
         /* the A-10 pilot sits high, in the middle, under the bubble canopy
          * (the seat in bohmerang's model: its back at 5.15 m in front of the middle, the canopy
@@ -496,7 +529,7 @@ static void belly_slide(Aircraft *a, float dt)
 {
     const PlaneSpec *s = &PLANES[a->type];
     Airport ap;
-    int at = airport_at(a->x, a->z, &ap);
+    int at = field_at(a->x, a->z, &ap);
     float spd = ac_speed(a);
     a->engine_rpm = fmaxf(0, a->engine_rpm - dt * 0.15f);
     if (spd < 0.4f) {
@@ -529,7 +562,7 @@ static void belly_slide(Aircraft *a, float dt)
     a->ias = a->gs = nsp;
     a->vs = 0;
     a->agl = -s->gear_h + s->fus_h * 0.5f;
-    if (world_is_water(a->x, a->z) && !airport_at(a->x, a->z, &ap)) { crash(a, "Slid into the water"); return; }
+    if (world_is_water(a->x, a->z) && !field_at(a->x, a->z, &ap)) { crash(a, "Slid into the water"); return; }
     if (!at && nsp > 6) {
         float fx = a->vel[0] / nsp, fz = a->vel[2] / nsp;
         double ga = gnd(a->x + fx * 6, a->z + fz * 6);
@@ -636,7 +669,13 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     if (a->stall) cd += 0.08f;
     cd += 0.05f * a->canopy;
     cd += s->spdbrk_cd * a->spd_brake;
-    if (mach > s->mach_crit) cd += 6.0f * (mach - s->mach_crit) * (mach - s->mach_crit);   /* the air starts to bunch up */
+    if (mach > s->mach_crit) {
+        /* the air starts to bunch up. A thin-winged fighter slips through it far better, and past
+         * Mach 1.2 the drag stops climbing so fast */
+        float dm = mach - s->mach_crit;
+        if (s->thrust_ab > 0) cd += 0.06f * dm / (0.1f + dm) + 0.5f * dm * dm * (dm < 0.3f ? 1.0f : 0.3f / dm);
+        else cd += 6.0f * dm * dm;
+    }
     if (!a->on_ground) for (int e = 0; e < 2; e++) if (a->eng_state[e] != SYS_RUN) cd += 0.002f;   /* a stopped engine windmills */
     float q = 0.5f * rho * V * V;
     float lift = cl * q * s->wing_area * (1.0f + 0.06f * (1.0f - ge));
@@ -649,10 +688,15 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     {
         float dens = rho / 1.225f;
         float lapse = powf(dens, 0.85f) * fmaxf(0.3f, 1.0f - 0.7f * mach + 0.25f * mach * mach);
+        /* a low-bypass fighter engine like the F414 keeps its push as the speed builds (the air
+         * rams into its intake) */
+        if (s->thrust_ab > 0) lapse = powf(dens, 0.8f) * fmaxf(0.6f, 1.0f - 0.2f * mach + 0.35f * mach * mach);
+        int ab = ac_ab_lit(a);
         for (int e = 0; e < 2; e++) {
             if (a->eng_state[e] != SYS_RUN) continue;
             float pw = clampf((a->eng_n[e] - ENG_IDLE_N) / (1 - ENG_IDLE_N), 0, 1);
             thr_e[e] = (0.05f + 0.95f * pw) * s->thrust * 0.5f * lapse;
+            if (ab && pw > 0.9f) thr_e[e] = s->thrust_ab * 0.5f * lapse * (0.85f + 0.15f * (a->throttle - AB_DETENT) / (1 - AB_DETENT));
             thrust += thr_e[e];
         }
         a->thrust_n = thrust;
@@ -722,7 +766,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         float N = m * G_ACC - (Fw[1] + m * G_ACC);   /* weight not carried by the wings */
         if (N < 0) N = 0;
         Airport ap;
-        int on_paved = airport_at(a->x, a->z, &ap) && ap.size != AP_STRIP;
+        int on_paved = field_at(a->x, a->z, &ap) && ap.size != AP_STRIP;
         float rain = env_rain(env, a->x, a->z), wet = clampf(rain * 1.5f, 0, 1);
         float sp = fabsf(spd);
         float steer = clampf(c.yaw + c.roll * 0.7f, -1, 1);
@@ -809,9 +853,22 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         a->vel[0] = fx * spd_new + rx * lat;
         a->vel[2] = fz * spd_new + rz * lat;
         a->vel[1] = 0;
+        int was_deck = carrier_on_deck(a->x, a->z);
         a->x += a->vel[0] * dt;
         a->z += a->vel[2] * dt;
         double g2 = gnd(a->x, a->z);
+        if (was_deck && !carrier_on_deck(a->x, a->z) && g2 < a->y - s->gear_h - 2.0) {
+            /* rolled off the end of the carrier's deck: the ground falls away, and the jet flies or falls */
+            a->on_ground = 0;
+            a->susp_p = 0;
+            a->skid = 0;
+            a->brake_p = 0;
+            a->vel[1] = 0;
+            update_angles(a);
+            a->vs = 0;
+            a->gs = ac_speed(a);
+            return;
+        }
         a->y = g2 + s->gear_h;
         /* enough lift to fly? */
         if (Fw[1] > 0 && V > vr * 0.9f) {
@@ -826,12 +883,12 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         a->vs = a->vel[1];
         a->gs = ac_speed(a);
         Airport ap2;
-        int water = world_is_water(a->x, a->z) && !airport_at(a->x, a->z, &ap2);
+        int water = world_is_water(a->x, a->z) && !field_at(a->x, a->z, &ap2);
         if (water && g2 <= 0.5) crash(a, "Rolled into the water");
         else {
             double gc = gnd(a->x + fx * 6, a->z + fz * 6);
             float slope = fabsf((float)((gc - g2) / 6.0));
-            if (!airport_at(a->x, a->z, &ap2) && slope > 0.3f && fabsf(spd_new) > 5) crash(a, "Ran into rough ground");
+            if (!field_at(a->x, a->z, &ap2) && slope > 0.3f && fabsf(spd_new) > 5) crash(a, "Ran into rough ground");
         }
         return;
     }
@@ -910,7 +967,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     /* hitting things */
     ground = gnd(a->x, a->z);
     Airport ap;
-    int at_airport = airport_at(a->x, a->z, &ap);
+    int at_airport = field_at(a->x, a->z, &ap);
     int water = world_is_water(a->x, a->z) && !at_airport;
     float span = wing_span(s) * 0.5f;
     float wy = s->high_wing ? s->fus_h * 0.5f : -s->fus_h * 0.35f;
@@ -920,7 +977,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         ac_to_world(a, pts[k][0], pts[k][1], pts[k][2], &px, &py, &pz);
         double gk = gnd(px, pz);
         if (py < gk - 0.3) {
-            int wet = world_is_water(px, pz) && !airport_at(px, pz, &ap);
+            int wet = world_is_water(px, pz) && !field_at(px, pz, &ap);
             if (k == 0) crash(a, wet ? "Flew into the sea" : "Flew into the terrain");
             else crash(a, wet ? "A wingtip hit the water" : "A wingtip hit the ground");
             return;

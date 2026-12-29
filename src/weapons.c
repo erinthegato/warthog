@@ -11,6 +11,7 @@
 #include "weapons.h"
 #include "game.h"
 #include "a10_data.h"
+#include "f18_data.h"
 #include "audio.h"
 #include "scene.h"
 #include "mesh.h"
@@ -104,7 +105,8 @@ static float len3(const float *v) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2
 
 /* ------------------------------------------------------------------ small helpers */
 
-static int a10(void) { return G.ac.type == PLANE_A10; }
+/* the jets that carry weapons: the A-10 and the F/A-18E */
+static int a10(void) { return G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18; }
 
 static float cam_dist(double x, double y, double z)
 {
@@ -610,7 +612,8 @@ static int fly_path(int kind, const double *p0, const float *v0, double *hit, fl
 
 static void muzzle(double *p)
 {
-    float m[3] = {A10_HINGES[A10_H_GUN][0], A10_HINGES[A10_H_GUN][1], A10_HINGES[A10_H_GUN][2] + 0.6f};
+    const float *gh = G.ac.type == PLANE_F18 ? F18_HINGES[A10_H_GUN] : A10_HINGES[A10_H_GUN];
+    float m[3] = {gh[0], gh[1], gh[2] + 0.6f};
     jet_point(m, &p[0], &p[1], &p[2]);
 }
 
@@ -630,7 +633,7 @@ static void update_aim(void)
     float bv[3] = {a->vel[0], a->vel[1] - 2, a->vel[2]};
     /* from the hardpoint it will leave (the next one along) */
     int st = pick_station(WPN_STORE[W.sel], W.side);
-    if (st >= 0) { jet_point(A10_STATIONS[st], &q[0], &q[1], &q[2]); q[1] -= 0.4; }
+    if (st >= 0) { jet_point(ac_station(G.ac.type, st), &q[0], &q[1], &q[2]); q[1] -= 0.4; }
     else ac_to_world(a, 0, -0.6f, 1.0f, &q[0], &q[1], &q[2]);
     if (W.sel == WPN_ROCKETS) {
         bv[0] = a->vel[0] + a->rot[6] * 40; bv[1] = a->vel[1] + a->rot[7] * 40; bv[2] = a->vel[2] + a->rot[8] * 40;
@@ -701,7 +704,7 @@ static int proj_add(int wpn, int station, float speed_add)
         p->on = 1;
         p->wpn = wpn;
         p->target = wpn == WPN_MAVERICK || wpn == WPN_GBU12 ? W.lock : -1;
-        const float *st = A10_STATIONS[station];
+        const float *st = ac_station(G.ac.type, station);
         jet_point(st, &p->x, &p->y, &p->z);
         p->y -= 0.4;
         for (int k = 0; k < 3; k++) p->v[k] = a->vel[k] + a->rot[6 + k] * speed_add - a->rot[3 + k] * (wpn <= WPN_GBU12 ? 2.0f : 0.0f);
@@ -735,7 +738,7 @@ static void release(void)
             return;
         }
         double x, y, z;
-        jet_point(A10_STATIONS[st], &x, &y, &z);
+        jet_point(ac_station(G.ac.type, st), &x, &y, &z);
         if (!migs_fire_aim9(x, y - 0.3, z)) return;
         W.side ^= 1;
         W.aim9[st]--;

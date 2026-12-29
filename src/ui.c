@@ -19,6 +19,7 @@
 #include "tanker.h"
 #include "replay.h"
 #include "fob.h"
+#include "carrier.h"
 #include "exchange.h"
 
 /* the day on screen: the day of the war in the campaign, the clock's own day in training and free flight */
@@ -127,7 +128,9 @@ static int hud_items(HudItem *it)
     int n = 0;
 #define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
     if (G.mode == M_FLY) {
-        if (a->type == PLANE_A10) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (a->type == PLANE_A10 || a->type == PLANE_F18) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (a->type == PLANE_F18 && carrier_cat() == CAT_HOLD) ADD(HB_LAUNCH, a->throttle >= 0.9f, "LAUNCH", a->throttle < 0.9f ? "power up" : NULL);
+        if (a->type == PLANE_F18) ADD(HB_HOOK, carrier_hook_down(), "HOOK", carrier_hook_down() ? "down" : "up");
         if (hmcs_power()) ADD(HB_MARK, hmcs_on(), "MARK", hmcs_aim() >= 0 ? "lock" : NULL);
         if (!a->crashed) ADD(HB_RADIO, 1, "RADIO", NULL);
         ADD(HB_CAM, 1, "CAM", NULL);
@@ -261,7 +264,7 @@ static void draw_buttons(void)
         gfx_frame(ex, ey, ew, eh, 2, RGBA(20, 20, 20, 255));
         gfx_text_c(ex + ew / 2, ey + 12, 15, pulse ? RGB(20, 20, 20) : RGB(255, 210, 60), "EJECT");
     }
-    int armed = G.mode == M_FLY && G.ac.type == PLANE_A10 && weapons_armed();
+    int armed = G.mode == M_FLY && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18) && weapons_armed();
     if (ui_ring_open()) {
         HudItem it[12];
         int n = hud_items(it);
@@ -622,6 +625,7 @@ static void hud_fly(void)
     radio_draw(cockpit);
     crew_hud(cockpit);
     tanker_hud(cockpit);
+    carrier_hud(cockpit);
     float blink = fmodf(G.time_real, 0.6f) < 0.35f;
     if (a->stall && blink) gfx_text_c(SCREEN_W / 2, 170, 34, C_BAD, "STALL - NOSE DOWN");
     else if (!a->on_ground && a->vs < -4 && a->agl + a->vs * 6 < 0 && blink && !(a->gear > 0.9f && a->vs > -s->crash_vs && a->ias < s->vr * 1.6f))
@@ -788,11 +792,11 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_SETTINGS, T_HELP };
 
 /* the main menu: rows from TITLE_Y, TITLE_RH apart */
 #define TITLE_Y 156
-#define TITLE_RH 43
+#define TITLE_RH 38
 
 static int title_items(Item *it, const char **about)
 {
@@ -807,6 +811,7 @@ static int title_items(Item *it, const char **about)
     ADD(T_MAP, map, world_map_about(G.set.map));
     ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
     ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
+    ADD(T_CARRIER, "Carrier (F/A-18E)", "The Super Hornet on a supercarrier off Gull Coast: catapult off, land on the wires");
     ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
     ADD(T_HELP, "Controls", "What every button and touch does");
     #undef ADD
@@ -870,6 +875,7 @@ choose:
     case T_MAP: game_title_map(G.set.map + 1); break;
     case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
     case T_FREE: game_practice(PR_FREE); break;
+    case T_CARRIER: game_practice(PR_CARRIER); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }

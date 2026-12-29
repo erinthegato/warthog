@@ -142,6 +142,10 @@ const char *store_full_name(int s);  /* "Mk-82 500 lb bomb" */
 int store_mass(int s);               /* kg, empty tank for the drop tank */
 float store_drag(int s);             /* extra drag the store adds (share of the wing's drag number) */
 int ac_tanks(const Aircraft *a);     /* how many drop tanks hang on the plane */
+/* where hardpoint i is on a plane of this type (plane space, metres) */
+const float *ac_station(int type, int i);
+int ac_has_ab(const Aircraft *a);    /* the plane has afterburners */
+int ac_ab_lit(const Aircraft *a);    /* they are burning now (throttle past AB_DETENT) */
 float ac_burn_rate(const Aircraft *a);     /* kg per second right now */
 float ac_range_km(const Aircraft *a);      /* how far the fuel left would take you at this speed */
 int ac_stopped(const Aircraft *a);

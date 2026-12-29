@@ -105,7 +105,7 @@ static void face_jet(Actor *ac, float dt)
 static void station_pos(int s, double *x, double *y, double *z)
 {
     const Aircraft *a = &G.ac;
-    const float *p = A10_STATIONS[s];
+    const float *p = ac_station(G.ac.type, s);
     *x = a->x + a->rot[0] * p[0] + a->rot[3] * p[1] + a->rot[6] * p[2];
     *y = a->y + a->rot[1] * p[0] + a->rot[4] * p[1] + a->rot[7] * p[2];
     *z = a->z + a->rot[2] * p[0] + a->rot[5] * p[1] + a->rot[8] * p[2];
@@ -297,7 +297,7 @@ void crew_update(float dt)
     Actor *ct = &K.cart, *l1 = &K.p[P_LOAD1], *l2 = &K.p[P_LOAD2];
     float cr = -2.2f, cf = 5.2f;          /* where the cart is headed: the gun's loading door, unless at a wing */
     if (K.ca == CA_DRIVE || K.ca == CA_LOWER || K.ca == CA_RAISE) {
-        if (K.st >= 0) { cr = A10_STATIONS[K.st][0]; cf = A10_STATIONS[K.st][2] + 2.9f; }
+        if (K.st >= 0) { cr = ac_station(G.ac.type, K.st)[0]; cf = ac_station(G.ac.type, K.st)[2] + 2.9f; }
     }
     switch (K.ca) {
     case CA_DRIVE:

@@ -39,6 +39,7 @@
 #include "../src/a10_data.h"
 #include "../src/backswipe.h"
 #include "../src/exchange.h"
+#include "../src/carrier.h"
 #include "../src/traffic.h"
 
 void soft_save_ppm(const char *path);
@@ -107,6 +108,113 @@ static void snap(const char *name)
     CHECK(r3d_stat_tris < 32000, "%s sends too many triangles for 60 fps on the Vita (%d)", name, r3d_stat_tris);
     snprintf(p, sizeof p, "%s/%s.ppm", outdir, name);
     soft_save_ppm(p);
+}
+
+/* the F/A-18E and the supercarrier: the main menu's Carrier row, the catapult, the wires */
+static void carrier_test(void)
+{
+    printf("carrier\n");
+    G.mode = M_TITLE;
+    run(0.2f);
+    int cr = ui_title_row("Carrier (F/A-18E)");
+    CHECK(cr >= 0, "the main menu should have a Carrier row");
+    if (cr < 0) return;
+    tap(SCREEN_W / 2, 156 + cr * 38 + 19);
+    run(0.5f);
+    Aircraft *a = &G.ac;
+    CHECK(G.mode == M_FLY && G.practice == PR_CARRIER, "Carrier should put you in the jet (mode %d)", G.mode);
+    CHECK(a->type == PLANE_F18, "Carrier should fly the F/A-18E (type %d)", a->type);
+    CHECK(carrier_active(), "Carrier should find open sea for the ship");
+    if (!carrier_active() || a->type != PLANE_F18) return;
+    double cx, cz; float ch;
+    carrier_pos(&cx, &cz, &ch);
+    printf("  ship at %.0f, %.0f heading %.0f deg, sea floor %.0f m\n", cx, cz, ch * 57.3f, world_height(cx, cz));
+    CHECK(carrier_cat() == CAT_HOLD && a->on_ground, "the jet starts hooked to the catapult");
+    CHECK(fabs(a->y - (CARRIER_DECK_Y + PLANES[PLANE_F18].gear_h)) < 0.5, "the jet sits on the deck (%.1f m)", a->y);
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN, "the engines are running on the catapult");
+    CHECK(world_is_water(cx + 2000, cz) && !world_is_water(cx, cz), "the deck is not water; the sea around it is");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    run(1);
+    snap("300_carrier_cat_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.5f);
+    snap("301_carrier_orbit");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.5f);
+    snap("302_carrier_cockpit");
+    /* idle: the LAUNCH button says power up, and nothing happens */
+    game_action(ACT_LAUNCH, 0);
+    run(0.5f);
+    CHECK(carrier_cat() == CAT_HOLD, "LAUNCH at idle does not fire the catapult");
+    /* full power: the catapult fires by itself after a moment (or with LAUNCH) */
+    a->throttle = 1.0f;
+    run(0.3f);
+    CHECK(ac_ab_lit(a), "full throttle lights the afterburners");
+    game_action(ACT_LAUNCH, 0);
+    frame();
+    CHECK(carrier_cat() == CAT_STROKE, "LAUNCH at full power fires the catapult (%d)", carrier_cat());
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    run(1.0f);
+    snap("303_carrier_cat_stroke");
+    float top = 0;
+    for (int i = 0; i < 60 * 3; i++) { frame(); if (ac_speed(a) > top) top = ac_speed(a); }
+    CHECK(carrier_cat() == CAT_NONE && !a->on_ground && !a->crashed, "the catapult throws the jet into the air");
+    CHECK(top > 75, "off the catapult at flying speed (%.0f m/s)", top);
+    run(3);
+    float alt = (float)(a->y - world_height(a->x, a->z));
+    printf("  5 s after the shot: %.0f m up at %.0f m/s\n", alt, ac_speed(a));
+    CHECK(!a->crashed && alt > 25, "the jet climbs away from the deck (%.0f m)", alt);
+    snap("304_carrier_climb_out");
+
+    /* the landing: on the glide path, hook down, onto the wires */
+    G.ctl.pitch = G.ctl.roll = G.ctl.yaw = 0;
+    carrier_set_approach(a, 900);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(0.5f);
+    float ball, lu, dist;
+    CHECK(carrier_approach(a, &ball, &lu, &dist) && fabsf(ball) < 1 && fabsf(lu) < 10,
+          "on the glide path the lens shows a centred ball (ball %.2f, lineup %.1f m)", ball, lu);
+    snap("305_carrier_approach");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.1f);
+    snap("306_carrier_approach_cockpit");
+    carrier_set_approach(a, 110);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    int traps0 = carrier_traps();
+    for (int i = 0; i < 60 * 8 && carrier_trap() != TRAP_HELD && !a->crashed; i++) {
+        frame();
+        if (carrier_trap() == TRAP_PULLING && i % 20 == 0 && i < 400) { static int shot; if (!shot++) snap("307_carrier_trap"); }
+    }
+    printf("  trap: wire %d, stopped %s\n", carrier_last_wire(), carrier_trap() == TRAP_HELD ? "yes" : "no");
+    CHECK(!a->crashed, "the landing on the deck should not crash");
+    CHECK(carrier_trap() == TRAP_HELD && carrier_traps() == traps0 + 1 && carrier_last_wire() > 0,
+          "the hook catches a wire and stops the jet (trap %d, wire %d)", carrier_trap(), carrier_last_wire());
+    CHECK(carrier_on_deck(a->x, a->z) && a->on_ground, "the jet stops on the deck");
+    snap("308_carrier_trapped");
+    /* hook up frees it; taxiing about the deck works like ground */
+    game_action(ACT_HOOK, 0);
+    run(0.2f);
+    CHECK(carrier_trap() == TRAP_NONE && !carrier_hook_down(), "raising the hook drops the wire");
+
+    /* no hook: a bolter */
+    carrier_set_approach(a, 110);
+    game_action(ACT_HOOK, 0);   /* hook up */
+    run(0.1f);
+    CHECK(!carrier_hook_down(), "the hook can be raised in flight");
+    int b0 = carrier_bolters();
+    a->throttle = 1.0f;
+    for (int i = 0; i < 60 * 8 && carrier_bolters() == b0 && !a->crashed; i++) frame();
+    CHECK(carrier_bolters() == b0 + 1 || (!a->crashed && carrier_trap() == TRAP_NONE), "hook up: no wire, the jet goes around");
+    CHECK(carrier_trap() == TRAP_NONE, "with the hook up no wire catches");
+
+    /* walking on the deck: the deck is ground to the pilot too */
+    double gh = scene_ground(cx, cz);
+    CHECK(fabs(gh - CARRIER_DECK_Y) < 0.01, "the deck is solid ground at %.1f m", gh);
+    CHECK(carrier_tris() < 9000, "the ship stays small to draw (%d triangles)", carrier_tris());
+
+    G.mode = M_TITLE;
+    G.practice = PR_NONE;
+    run(0.2f);
 }
 
 /* the map fills in a few rows per drawn frame */
@@ -4880,12 +4988,12 @@ int main(int argc, char **argv)
         CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
               "the main menu should list Training, Free flight, Settings and Controls");
         CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
-        tap(SCREEN_W / 2, 156 + tr * 43 + 21);
+        tap(SCREEN_W / 2, 156 + tr * 38 + 19);
         CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
         snap("01b_training_from_menu");
         press(BTN_CIRCLE);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
-        tap(SCREEN_W / 2, 156 + fr * 43 + 21);
+        tap(SCREEN_W / 2, 156 + fr * 38 + 19);
         run(2);
         CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
         CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
@@ -4903,6 +5011,12 @@ int main(int argc, char **argv)
         press(BTN_CROSS);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "Quit should go back to the main menu (mode %d)", G.mode);
         CHECK(G.has_save == had_save, "Free flight should not write a campaign save");
+    }
+
+    if (!getenv("WARTHOG_ONLY") || !strcmp(getenv("WARTHOG_ONLY"), "carrier")) carrier_test();
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "carrier")) {
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
     }
 
     /* a new game: same world every run. The jet starts cold, canopy open */
