@@ -1736,6 +1736,13 @@ static struct {
     Aircraft look;
 } WG;
 
+/* the pilot's skill: how wide the rounds spray, how much the enemy's fire hurts, how far out it fires */
+static int wing_level = 1;
+static const float WING_SPREAD[4] = {0.010f, 0.006f, 0.0045f, 0.0032f};
+static const float WING_DANGER[4] = {1.3f, 1.0f, 0.8f, 0.6f};
+static const float WING_RANGE[4] = {1250, 1500, 1650, 1800};
+void weapons_wing_skill(int level) { wing_level = level < 0 ? 0 : level > 3 ? 3 : level; }
+
 static void wing_say(const char *fmt, ...)
 {
     va_list ap;
@@ -1782,6 +1789,13 @@ void weapons_wing_spawn(double home_x, double home_z)
     loadout_apply(&WG.look, LO_STANDARD);
 }
 
+void weapons_wing_shot_down(void)
+{
+    if (!WG.on || WG.state == WG_DOWN) return;
+    WG.hp = 0;
+    WG.state = WG_DOWN;
+    wing_say("I'm hit bad, I can't hold it! Warthog 2 ejecting!");
+}
 void weapons_wing_clear(void) { memset(&WG, 0, sizeof WG); WG.target = -1; }
 int weapons_wing_state(void) { return WG.state; }
 int weapons_wing_up(void) { return WG.on && (WG.state == WG_FORM || WG.state == WG_ATTACK); }
@@ -1880,7 +1894,8 @@ static void wing_gun(float dt, const Target *t)
         Slug *s = &slugs[i];
         s->on = 1; s->n = n; s->tracer = tracer; s->life = 3.5f; s->wing = 1;
         s->x = WG.x + dir[0] * 9; s->y = WG.y + dir[1] * 9 - 0.6; s->z = WG.z + dir[2] * 9;
-        float sx = srand1() * 0.006f, sy = srand1() * 0.006f;
+        float sp = WING_SPREAD[wing_level];
+        float sx = srand1() * sp, sy = srand1() * sp;
         s->v[0] = WG.v[0] + (dir[0] + sx) * GUN_SPEED;
         s->v[1] = WG.v[1] + (dir[1] + sy) * GUN_SPEED;
         s->v[2] = WG.v[2] + (dir[2] - sx) * GUN_SPEED;
@@ -1898,6 +1913,7 @@ static void wing_danger(float dt)
     WG.danger_t -= 1;
     double agl = WG.y - ground_at(WG.x, WG.z);
     float mul = WG.state == WG_ATTACK && WG.phase == 1 ? 1.0f : 0.45f;   /* diving in at a gun is riskiest */
+    mul *= WING_DANGER[wing_level];
     for (int i = 0; i < ntg; i++) {
         const Target *t = &tg[i];
         if (!t->alive || t->side || t->group != 1) continue;
@@ -1990,7 +2006,7 @@ static void update_wing(float dt)
             float dir[3];
             toward(t->x, t->y + 2, t->z, 1, dir);
             float sp = len3(WG.v), aim = (WG.v[0] * dir[0] + WG.v[1] * dir[1] + WG.v[2] * dir[2]) / sp;
-            if (hd < 1500 && aim > 0.97f && WG.rounds > 0 && WG.fire_t < 2.0f) { wing_gun(dt, t); WG.fire_t += dt; }
+            if (hd < WING_RANGE[wing_level] && aim > 0.97f && WG.rounds > 0 && WG.fire_t < 2.0f) { wing_gun(dt, t); WG.fire_t += dt; }
             if (hd < 650 || WG.fire_t >= 2.0f || WG.t > 25 || WG.y - gy < 90) {
                 WG.phase = 2; WG.t = 0;
                 if (WG.rounds <= 0) { wing_say("Winchester, out of rounds. Rejoining."); WG.state = WG_FORM; WG.target = -1; }

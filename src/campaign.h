@@ -100,7 +100,12 @@ typedef struct {
     int helos_total, helos_lost;
     int hhits[3], hlaunch[3], hdown[3];
     float hcall_t;
-    int pilot, rescued;                 /* the downed pilot's target, and whether he was picked up */
+    int pilot, rescued;                 /* the downed pilot's target, and whether they were picked up */
+    int rescue_who;                     /* a combat rescue for one of your squadron (roster.h), or -1 */
+    int pilot_taken;                    /* the downed pilot was captured or killed on this rescue */
+    /* your wingman on this sortie (roster.h): who, and what the debrief will give them */
+    int wing_pilot, wing_level_up, wing_xp, wing_rest;
+    double wing_x, wing_z;              /* where it came down, if it did */
     double hx, hz;                      /* where the helicopters start */
     /* airborne spotter: you mark targets with rockets, Hawg flight bombs them */
     int runs_left, runs_called, blasts0, found, bad_marks;
@@ -121,6 +126,9 @@ typedef struct {
 extern Campaign CAMP;
 
 void campaign_new(void);       /* a new war (new game) */
+void campaign_next_war(void);  /* the last war ended: a new one, with the same squadron */
+const char *campaign_downed_name(const Mission *m);   /* the downed pilot on a combat rescue */
+int campaign_offer_index(const Mission *m);           /* which offer m is (-1 for none) */
 void campaign_load(void);      /* after a save is loaded (or a fresh one if there is none) */
 void campaign_save(void);
 void campaign_update(float dt);    /* every frame while flying */

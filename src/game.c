@@ -488,7 +488,7 @@ void game_new_war(void)
     G.practice = PR_NONE;
     carrier_reset();
     weapons_reset();
-    campaign_new();
+    campaign_next_war();
     weapons_repair();
     if (G.ac.on_ground && !G.ac.crashed) {   /* a new war: the jet starts cold and dark */
         ac_cold(&G.ac);
