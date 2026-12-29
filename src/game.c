@@ -27,6 +27,7 @@
 #include "tgp.h"
 #include "hmcs.h"
 #include "exchange.h"
+#include "traffic.h"
 
 Game G;
 
@@ -74,6 +75,7 @@ static void settings_default(Settings *s)
     s->music_vol = 6;
     s->gun_vol = 10;
     s->start_in = 0;
+    s->traffic = 1;
     s->look_spring = 1;
     s->assist = 0;
     s->crew = 1;
@@ -199,7 +201,7 @@ static void settings_check(Settings *s)
     FIX(view_dist, 2); FIX(trees, 2); FIX(clouds, 2); FIX(rain_fx, 2);
     FIX(stars, 1); FIX(lights, 1); FIX(wobble, 1); FIX(jitter, 1); FIX(dither, 1); FIX(show_fps, 1);
     FIX(day_len, 3); FIX(weather, WX_COUNT - 1); FIX(units, 1); FIX(invert_pitch, 1); FIX(hud, 2);
-    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10); FIX(start_in, 1);
+    FIX(sound_vol, 10); FIX(music_vol, 10); FIX(look_spring, 1); FIX(assist, 1); FIX(gpu, 1); FIX(crew, 1); FIX(enemy, 2); FIX(voices, 1); FIX(map, WORLD_MAPS - 1); FIX(gun_vol, 10); FIX(start_in, 1); FIX(traffic, 1);
 #undef FIX
 }
 
@@ -448,6 +450,7 @@ void game_new(void)
     training_stop();
     radio_reset();
     crew_reset();
+    traffic_reset();
     tanker_reset();
     ac_cold(&G.ac);              /* everything off: you start the jet yourself */
     panels_cold();               /* cold and dark: every switch off, battery too */
@@ -486,6 +489,7 @@ void game_new_war(void)
         G.autostart = 0;
     }
     crew_reset();
+    traffic_reset();
     tanker_reset();
     G.mode = M_FLY;
     G.cursor = G.cursor2 = 0;
@@ -513,6 +517,7 @@ void game_practice(int kind)
     training_stop();
     radio_reset();
     crew_reset();
+    traffic_reset();
     tanker_reset();
     replay_end();
     G.autostart = 0;
@@ -556,6 +561,7 @@ void game_recover(void)
     training_stop();
     radio_reset();
     crew_reset();
+    traffic_reset();
     tanker_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
@@ -2277,7 +2283,7 @@ static void sounds_update(float dt)
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
         if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
-        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); tanker_sounds(want, pitch); }
+        if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); tanker_sounds(want, pitch); traffic_sounds(want, pitch); }
 
         /* the radio: a quiet hiss while a message is being spoken, then the squelch closes.
          * A message takes about a second for every 16 letters. */
@@ -2472,6 +2478,7 @@ void game_enter_title(void)
     training_stop();
     radio_reset();
     crew_reset();
+    traffic_reset();
     tanker_reset();
     G.mode = M_TITLE;
     G.title_cursor = 0;
@@ -2554,6 +2561,7 @@ void game_frame(const Input *in, float dt)
             training_update(dt * game_tc());
             radio_update(dt);
             crew_update(dt);
+            traffic_update(dt);
             tanker_update(dt * game_tc());
             replay_tick(dt * game_tc());   /* the sortie, written down for the replay */
         }

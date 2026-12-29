@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scene.h"
+#include "traffic.h"
 #include "tex.h"
 #include "noise.h"
 #include "fob.h"
@@ -842,6 +843,18 @@ static void draw_airport(const Airport *a, float dist, const SceneOptions *opt)
     float az0 = -L / 2 + 20, az1 = -L / 2 + alen;
     for (float z = az0; z < az1; z += 64)
         ground_rect(W / 2 + 12, z, far, fminf(z + 64, az1), 0.1f, 0, 0, (far - W / 2 - 12) / 32, fminf(64, az1 - z) / 32, pad);
+    /* the main base's taxiway: a lane beside the runway with turn-offs (traffic.c taxis the other jets along it) */
+    if (airport_has_base(a) && !fob_is(a)) {
+        float t0 = W / 2 + 30, t1 = W / 2 + 50;
+        for (float z = az1; z < L / 2 - 60; z += 64)
+            ground_rect(t0, z, t1, fminf(z + 64, L / 2 - 60), 0.1f, 0, 0, (t1 - t0) / 32, fminf(64, L / 2 - 60 - z) / 32, pad);
+        float ex[6];
+        int n = traffic_exits(L, ex, 6);
+        for (int i = 0; i < n; i++) {
+            float w = i == 0 || i == n - 1 ? 45 : 30;
+            ground_rect(W / 2, ex[i] - w, t0 + 1, ex[i] + w, 0.1f, 0, 0, (t0 + 1 - W / 2) / 32, 2 * w / 32, pad);
+        }
+    }
     /* runway lights at night (seen from far away too) */
     if (opt->lights && SL.night > 0.3f && a->size != AP_STRIP) {
         int k = (int)(200 * SL.night);

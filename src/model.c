@@ -19,7 +19,9 @@ static Mesh g_stores[STORE_ALL];
 static int g_stores_built;
 
 /* beyond this distance from the camera the simple model is drawn (metres) */
-#define FAR_MODEL_DIST 140.0f
+#define FAR_MODEL_DIST g_far_dist
+static float g_far_dist = 140.0f;
+void model_set_far_dist(float d) { g_far_dist = d > 0 ? d : 140.0f; }
 
 #ifdef WARTHOG_PC
 /* the PC's higher-detail A-10 (src/pc/a10_pc_data.c), drawn for planes closer than HI_MODEL_DIST */
