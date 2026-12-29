@@ -429,6 +429,7 @@ static void build_ah64(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P, con
 {
     build_a10_blender(pm, s, P, AH64_HINGES, AH64_LIGHTS);
     /* the turret is the body's dark green-grey, not the A-10 gun's black */
+    mesh_free(&pm->gun);
     mesh_init(&pm->gun, NULL, 0);
     mesh_from_data(&pm->gun, &P[A10_GUN]);
     mesh_from_data(&pm->rotor, rotor);
