@@ -2425,9 +2425,18 @@ static void brief_draw(void)
     {
         /* the goal, and how close each end is */
         float to_go = campaign_hq_to_go(), margin = campaign_base_margin();
-        if (margin < 6) snprintf(buf, sizeof buf, "The Pact is only %.0f km from taking this base. Push them back!", margin < 1 ? 1 : margin);
-        else snprintf(buf, sizeof buf, "Push the front %.0f km more to take the Pact HQ (the star) and win the war.", to_go < 1 ? 1 : to_go);
-        gfx_text(50, 62, 15, margin < 6 ? C_WARN : C_TEXT, buf);
+        int soon = campaign_attack_soon(), cas_there = soon && campaign_sector_of(&CAMP.offer[0]) == CAMP.atk_sector;
+        u32 col = C_TEXT;
+        if (margin < 6) { snprintf(buf, sizeof buf, "The Pact is only %.0f km from taking this base. Push them back!", margin < 1 ? 1 : margin); col = C_WARN; }
+        else if (soon == 2) {
+            snprintf(buf, sizeof buf, "The Pact attacks in sector %s today!%s", campaign_sector_name(CAMP.atk_sector), cas_there ? " Fly mission 1 to stop them." : "");
+            col = C_BAD;
+        } else if (CAMP.atk_sector >= 0 && !CAMP.over) {
+            snprintf(buf, sizeof buf, "Pact armour is gathering in sector %s to attack on day %d.%s", campaign_sector_name(CAMP.atk_sector), CAMP.atk_day,
+                     cas_there ? " Mission 1 is there." : "");
+            col = C_WARN;
+        } else snprintf(buf, sizeof buf, "Push the front %.0f km more to take the Pact HQ (the star) and win the war.", to_go < 1 ? 1 : to_go);
+        text_fit(50, 62, 15, SCREEN_W - 100, col, buf);
     }
     /* the three missions on the left */
     for (int i = 0; i < CAMP_OFFERS; i++) {
@@ -2450,6 +2459,9 @@ static void brief_draw(void)
     text_fit(76, 285, 13, 186, C_TEXT, buf);
     gfx_text_r(346, 285, 13, C_ACC, "Record");
     campaign_war_map(48, 306, 300, 118, 0, G.cursor2);
+    if (CAMP.focus >= 0) snprintf(buf, sizeof buf, "Sector %s  L/R", campaign_sector_name(CAMP.focus));
+    else snprintf(buf, sizeof buf, "All sectors  L/R");
+    gfx_text_r(344, 310, 10, CAMP.focus >= 0 ? C_ACC : C_DIM, buf);
     wing_row(52, 431);
     gfx_text_r(346, 431, 13, C_ACC, "Squadron >");
     /* what the chosen one is about */
@@ -2467,7 +2479,12 @@ static void brief_draw(void)
     }
     gfx_rect(366, 410, SCREEN_W - 416, 42, RGBA(80, 160, 230, 90));
     gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission");
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "X: take it   square: next wingman   select: squadron   triangle: record   O: back");
+    {
+        const char *foot = "X: take it   L/R: sector   square: wingman   select: squadron   triangle: record   O: back";
+        float sz = 14, w = gfx_text_width(sz, foot);
+        if (w > SCREEN_W - 80) sz *= (SCREEN_W - 80) / w;
+        gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, sz, C_DIM, foot);
+    }
 }
 
 static void brief_take(void)
@@ -2488,9 +2505,27 @@ static void brief_input(const Input *in)
     if (in->pressed & BTN_TRIANGLE) { g_pilot_page = 1; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
     if (in->pressed & BTN_SQUARE) { roster_cycle(); CAMP.wing_off = roster_pick() < 0; campaign_save(); audio_play(SND_CLICK_BUTTON, 0.5f, 1.2f); return; }
     if (in->pressed & BTN_SELECT) { g_squad_page = 1; g_squad_cur = roster_pick() >= 0 ? roster_pick() : 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
+    if (in->pressed & (BTN_L | BTN_R)) {   /* ask ops for missions in another sector of the front */
+        int k = CAMP.focus + ((in->pressed & BTN_R) ? 1 : -1);
+        if (k < -1) k = CAMP_SECTORS - 1;
+        if (k >= CAMP_SECTORS) k = -1;
+        campaign_set_focus(k);
+        audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f);
+        return;
+    }
     G.cursor2 = move_cursor(in, G.cursor2, CAMP_OFFERS);
     if (in->tapped) {
         if (in->tx > 48 && in->tx < 348 && in->ty > 280 && in->ty < 302) { g_pilot_page = 1; return; }
+        if (in->tx > 48 && in->tx < 348 && in->ty > 306 && in->ty < 424) {   /* a tap on the map picks that sector; again for all of them */
+            float span = (CAMP_SECTORS - 1) * CAMP_SECTOR_KM + 10, kx = (300 - 16) / span;
+            float ac = (in->tx - (48 + 150)) / kx;
+            int k = (int)floorf(ac / CAMP_SECTOR_KM + CAMP_SECTORS * 0.5f);
+            if (k < 0) k = 0;
+            if (k >= CAMP_SECTORS) k = CAMP_SECTORS - 1;
+            campaign_set_focus(k == CAMP.focus ? -1 : k);
+            audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f);
+            return;
+        }
         if (in->tx > 48 && in->tx < 348 && in->ty > 426 && in->ty < 452) { g_squad_page = 1; g_squad_cur = roster_pick() >= 0 ? roster_pick() : 0; return; }
         for (int i = 0; i < CAMP_OFFERS; i++)
             if (in->tx > 48 && in->tx < 348 && in->ty >= 96 + i * 62 && in->ty < 152 + i * 62) {
@@ -2554,6 +2589,12 @@ static void debrief_draw(void)
     if (fabsf(CAMP.war_change) > 0.3f) {
         snprintf(buf, sizeof buf, CAMP.war_change > 0 ? "Elsewhere we gained %.1f km" : "Elsewhere the Pact gained %.1f km", fabsf(CAMP.war_change));
         gfx_text(mx, ty, 13, C_DIM, buf); ty += 20;
+    }
+    if (CAMP.atk_result) {
+        if (CAMP.atk_result == 1) snprintf(buf, sizeof buf, "You stopped the Pact attack in sector %s (+300)", campaign_sector_name(CAMP.atk_sector));
+        else if (CAMP.atk_result == 2) snprintf(buf, sizeof buf, "You slowed the attack in sector %s: line back %.1f km", campaign_sector_name(CAMP.atk_sector), CAMP.atk_km);
+        else snprintf(buf, sizeof buf, "The Pact broke through in sector %s: line back %.1f km", campaign_sector_name(CAMP.atk_sector), CAMP.atk_km);
+        text_fit(mx, ty, 14, bx + bw - mx - 14, CAMP.atk_result == 1 ? C_GOOD : CAMP.atk_result == 2 ? C_WARN : C_BAD, buf); ty += 20;
     }
     if (CAMP.rank_up >= 0) {
         snprintf(buf, sizeof buf, "Promoted to %s!", campaign_rank_name(CAMP.rank_up));
