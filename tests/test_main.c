@@ -5959,7 +5959,6 @@ int main(int argc, char **argv)
     }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "career")) {
         career_test();
-    warmap_test();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -6509,6 +6508,7 @@ int main(int argc, char **argv)
     tower_test(&ap);
     roster_test(&ap);
     career_test();
+    warmap_test();
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);
