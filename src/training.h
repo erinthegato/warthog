@@ -6,7 +6,7 @@
 #ifndef TRAINING_H
 #define TRAINING_H
 
-#define TRAIN_LESSONS 8
+#define TRAIN_LESSONS 9
 
 const char *training_name(int i);       /* "Take-off" */
 const char *training_about(int i);      /* one or two lines on what the lesson teaches */

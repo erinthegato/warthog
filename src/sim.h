@@ -16,6 +16,9 @@ typedef struct {
     int brakes;      /* wheel brakes held */
     int sas_off;     /* the cockpit's stability switches: 1 yaw SAS off, 2 pitch SAS off (0: both on) */
     int no_antiskid; /* the anti-skid switch is off: the wheels lock and skid when braked hard and fast */
+    int hyd_out;     /* hydraulics gone (emerg.h): 1 the left system, 2 the right one */
+    int man_rev;     /* manual reversion: the controls move slowly and only part of the way */
+    int gear_emer;   /* the emergency gear handle is pulled: the gear falls down and stays down */
 } Controls;
 
 /* outside lights, switched in the cockpit */

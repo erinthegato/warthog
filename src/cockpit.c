@@ -8,6 +8,7 @@
 #include "scene.h"
 #include "world.h"
 #include "weapons.h"
+#include "emerg.h"
 #include "tgp.h"
 #include "game.h"
 #include "platform.h"
@@ -1019,6 +1020,8 @@ static void draw_gearp(R3DTex *t, const Aircraft *a)
         cv_circle(t, lp[i][0], lp[i][1], 3.2f, lc);
     }
     cv_text(t, 40, 41, 1, C(170, 170, 170), a->gear_down ? "DN" : "UP");
+    /* the emergency gear handle, above that */
+    cv_text_c(t, 50, 6, 1, panels_get(SW_GEAR_EMER) ? C(250, 80, 60) : C(200, 60, 50), "EMER");
     cv_rect(t, 64, 2, 1, 60, C(70, 74, 78));
     cv_text_c(t, 106, 6, 1, w, "PARK");
     cv_text_c(t, 106, 15, 1, w, "BRAKE");
@@ -1165,8 +1168,9 @@ unsigned cockpit_cautions(const Aircraft *a)
     if (a->bingo > 0 && a->fuel <= a->bingo) c |= 1u << CAU_BINGO;
     if (!a->ext_feed && ac_fuel_ext(a) > 1) c |= 1u << CAU_EXT_OFF;
     float d = weapons_damage();
-    if (d >= 50) c |= 1u << CAU_L_HYD;
-    if (d >= 80) c |= 1u << CAU_R_HYD;
+    int hyd = a->type == PLANE_A10 ? emerg_hyd_out() : (d >= 50 ? 1 : 0) | (d >= 80 ? 2 : 0);
+    if (hyd & 1) c |= 1u << CAU_L_HYD;
+    if (hyd & 2) c |= 1u << CAU_R_HYD;
     if (d > 0.5f) c |= 1u << CAU_DAMAGE;
     if (s->retract && !a->on_ground && a->gear < 0.99f && a->agl < 150 && a->ias < 80 && a->vs < -1) c |= 1u << CAU_GEAR;
     if (a->spd_brake > 0.05f) c |= 1u << CAU_SPD_BRK;
@@ -1391,10 +1395,14 @@ static void draw_ahcp(R3DTex *t, const Aircraft *a)
 
 /* left console, in front of the throttles (128 x 64): stability (SAS), attitude control,
  * anti-skid and the take-off trim button */
-static const PanelSw FCTL_SW[5] = {
+static const PanelSw FCTL_SW[6] = {
     {SW_YAW_SAS, "YAW", 24, 24}, {SW_PITCH_SAS, "PTCH", 64, 24}, {SW_EAC, "EAC", 104, 24},
-    {SW_ANTISKID, "SKID", 34, 56}, {-1, "TRIM", 94, 56}};
-static void draw_fctl(R3DTex *t, const Aircraft *a) { (void)a; panel_paint(t, NULL, 0, FCTL_SW, 5, 128, 64); }
+    {SW_ANTISKID, "SKID", 24, 56}, {SW_MRFCS, "MREV", 64, 56}, {-1, "TRIM", 104, 56}};
+static void draw_fctl(R3DTex *t, const Aircraft *a)
+{
+    panel_paint(t, NULL, 0, FCTL_SW, 6, 128, 64);   /* (MREV turns amber when it is on) */
+    (void)a;
+}
 
 /* right console, in front of the lights (128 x 64): countermeasures and the flare button */
 static const PanelSw CMSP_SW[4] = {{SW_CMS, "CMS", 24, 24}, {SW_MWS, "MWS", 64, 24}, {SW_JMR, "JMR", 104, 24}, {-1, "FLARE", 64, 56}};
@@ -1921,6 +1929,7 @@ static void build(Cockpit *ck, int type)
     face(ck, FR_PANEL, I_GEARP, -0.2525f, -0.065f, 0.205f, 0.075f);
     add_ctl(ck, K_GEAR, ACT_GEAR, FR_PANEL, -0.32f, -0.079f, 0, 0);
     add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, -0.185f, -0.074f, 0, 0);
+    add_ctl(ck, K_PULL, ACT_PANEL0 + SW_GEAR_EMER, FR_PANEL, -0.272f, -0.05f, 0, 0);
     /* right of the heading dial: the engine gauges, then the autopilot */
     face(ck, FR_PANEL, I_EGAUGE, 0.1225f, -0.067f, 0.125f, 0.074f);
     face(ck, FR_PANEL, I_RPLATE, 0.275f, -0.065f, 0.17f, 0.075f);
@@ -1958,7 +1967,7 @@ static void build(Cockpit *ck, int type)
      * pitot heat, and the radios down the right console */
     if (!f18) {
     small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
-    small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 5);
+    small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 6);
     small_panel(ck, FR_ROVER, I_CMSP, 0, 0.17f, 0.13f, 0.09f, 128, 64, CMSP_SW, 4);
     small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
     small_panel(ck, FR_ROVER, I_ENV, 0, -0.32f, 0.13f, 0.12f, 64, 64, ENV_SW, 3);
@@ -2569,3 +2578,4 @@ void cockpit_pressed(int action)
     for (int i = 0; i < ck->nctl; i++)
         if (ck->ctl[i].action == action) ck->ctl[i].press = 1;
 }
+

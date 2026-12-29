@@ -13,6 +13,8 @@
 #include "world.h"
 #include "r3d.h"
 #include "tanker.h"
+#include "emerg.h"
+#include "panels.h"
 
 #define TRAIN_MAGIC 0x4E525457u   /* "WTRN" */
 #define KT 1.94384f               /* knots per m/s */
@@ -122,6 +124,20 @@ static void setup_approach(void)
     G.ac.y = ap.elev + out * tanf(slope) + 3;
     G.ac.throttle = 0.45f;
 }
+/* further out on the approach and faster, with time for things to go wrong */
+static void setup_emergency(void)
+{
+    game_place_at_base(0);
+    Airport ap;
+    if (!home(&ap)) return;
+    double out = 16000, x, z;
+    airport_point(&ap, -ap.len / 2 + 300 - out, 0, &x, &z);
+    float slope = 3.0f * 3.14159f / 180.0f;
+    put_in_air(x, z, 0, ap.hdg, -slope * 0.5f, 115);
+    G.ac.y = ap.elev + out * tanf(slope) + 3;
+    G.ac.throttle = 0.6f;
+    emerg_reset();
+}
 static void setup_guns(void) { near_range(LO_ROCKETS, 700); }
 static void setup_mav(void) { near_range(LO_TANK, 1500); }
 static void setup_gbu(void) { near_range(LO_LASER, 2200); }
@@ -215,6 +231,14 @@ static int c_tk_contact(void) { return tanker_contacts() > 0; }
 static int c_tk_fuel(void) { return tanker_given() >= 500 || (tanker_contacts() > 0 && tanker_state() != TK_CONTACT && tanker_given() > 0); }
 static int c_tk_off(void) { return tanker_disconnects() > 0 && tanker_state() != TK_CONTACT; }
 
+static void e_fire_l(void) { if (!weapons_engine_fire(0)) weapons_engine_fire_start(0); }
+static int c_handle_l(void) { return panels_get(SW_FIRE_L); }
+static int c_lhyd_out(void) { return emerg_hyd_out() & 1; }
+static void e_leak_r(void) { if (!emerg_leaking(1)) emerg_fail(EM_HYD_R); }
+static int c_man_rev(void) { return panels_get(SW_MRFCS); }
+static int c_slow200(void) { return ac()->ias * KT < 200; }
+static int c_emer_gear(void) { return panels_get(SW_GEAR_EMER) && ac()->gear_down && ac()->gear > 0.99f; }
+
 /* ---- the lessons ---- */
 
 static const Step S_START[] = {
@@ -276,6 +300,16 @@ static const Step S_TANKER[] = {
     {"Ease the throttle back a little to come off the boom", c_tk_off, NULL},
 };
 
+static const Step S_EMERG[] = {
+    {"FIRE in the left engine! Pull the left fire handle\n(glareshield, top left)", c_handle_l, e_fire_l},
+    {"The fire is out, but the left engine is off. Watch the\ncaution panel: L HYD lights as its pressure runs down", c_lhyd_out, NULL},
+    {"Now the right hydraulics are leaking too. When the\ncontrols stick, flip MAN REV (left console)", c_man_rev, e_leak_r},
+    {"The controls are slow now: small, gentle moves.\nLess power and slow below 200 knots", c_slow200, NULL},
+    {"No hydraulics for the gear: pull EMER by the gear\nhandle and let it fall down", c_emer_gear, NULL},
+    {"Fly it down gently and touch down on the runway", c_touch, NULL},
+    {"Power to idle and hold X: the brakes are weak\n(only the spare tank), so it takes longer", c_stop, NULL},
+};
+
 #define N(a) (int)(sizeof a / sizeof a[0])
 static const Lesson LESSONS[TRAIN_LESSONS] = {
     {"Starting the jet", "Bring the cold A-10 to life: fuel, the APU, both engines and the canopy.", setup_cold, S_START, N(S_START)},
@@ -286,6 +320,7 @@ static const Lesson LESSONS[TRAIN_LESSONS] = {
     {"GBU-12 laser bombs", "Lock a target with the pod, drop the bomb and keep the laser on it.", setup_gbu, S_GBU, N(S_GBU)},
     {"MiGs and AIM-9s", "Two practice MiGs come at you. Get a tone, fire, and finish the job.", setup_air, S_AIR, N(S_AIR)},
     {"Air refueling", "Join on Shell 1, the tanker: fly into the box under the boom, hold still and take on fuel.", setup_tanker, S_TANKER, N(S_TANKER)},
+    {"Emergencies", "An engine fire, then both hydraulics: fire handle, manual reversion, emergency gear, and land.", setup_emergency, S_EMERG, N(S_EMERG)},
 };
 
 const char *training_name(int i) { return i >= 0 && i < TRAIN_LESSONS ? LESSONS[i].name : ""; }

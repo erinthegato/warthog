@@ -6,11 +6,11 @@ Work in progress. The first flyable version is being built on a branch.
 
 ## Training lessons
 
-Pause and pick **Training lessons**. Eight short lessons put the jet where it needs to be, show one
+Pause and pick **Training lessons**. Nine short lessons put the jet where it needs to be, show one
 step at a time at the top of the screen and move on by themselves when you have done it:
 
 1. Starting the jet  2. Take-off  3. Landing  4. Gun and rockets  5. Mavericks and the pod
-6. GBU-12 laser bombs  7. MiGs and AIM-9s  8. Air refueling
+6. GBU-12 laser bombs  7. MiGs and AIM-9s  8. Air refueling  9. Emergencies
 
 Passed lessons get a tick. "Stop this lesson" in the pause menu leaves one early.
 
@@ -187,6 +187,26 @@ helicopters, your wingman, the tanker, the gun firing, the blasts, and a line of
 - **Marks on the time bar:** green for a kill, orange for a hit on you, red for a friendly hit.
 - **Only the last one:** the replay is kept until the next sortie starts and isn't saved when you quit. Long
   sorties still fit: past 30 minutes it keeps fewer samples a second.
+
+## Emergencies
+
+Things can go wrong in the air: hits can start an engine fire or hole a hydraulic pipe, and
+**Settings > Gameplay > Failures in flight** (Off, Rare, Often; Rare to start with) lets one thing
+break by itself now and then. The ground crew fixes it all when they repair the jet.
+
+- **Engine fire:** a warning tone and FIRE on the handle. Pull that engine's fire handle (glareshield):
+  it shuts the engine's fuel off and fires the bottle. A fire left burning holes the hydraulics after
+  a while and then spreads into the jet.
+- **Hydraulics:** two systems, one pump on each engine. L HYD and R HYD light on the caution panel.
+  With the left one gone: no speed brakes or nose wheel steering, weak brakes, and the gear handle
+  does nothing. With the right one gone the wing stalls a little sooner.
+- **Both gone:** the controls stick and the autopilot lets go. Flip **MAN REV** (flight controls panel,
+  left console): cables and trim tabs move the controls again, slowly and only part of the way.
+  On Easy flying it switches itself on.
+- **Emergency gear:** pull **EMER** next to the gear handle and the gear falls down by its own weight.
+  It can't come up again.
+
+Training lesson 9 walks through all of it, from a fire to a landing on manual reversion.
 
 ## In trouble
 

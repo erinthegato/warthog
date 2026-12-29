@@ -132,6 +132,7 @@ int weapons_threat(void);            /* 0 quiet, 1 a SAM radar sees you, 2 a mis
 int weapons_hits_taken(void);
 int weapons_engine_fire(int e);
 void weapons_extinguish(int e);      /* the fire handle's bottle puts that engine's fire out */
+void weapons_engine_fire_start(int e);   /* that engine catches fire (it burns until its handle is pulled) */
 void weapons_flare_button(void);     /* the FLARE button: a pair of flares now */
 void weapons_test_jet_hit(float d, const double *at, int burst);  /* the robot test: hit the jet */     /* 1 while engine e (0 left, 1 right) burns after a hit */
 int weapons_launches(void);          /* missiles fired at you since the last repair */

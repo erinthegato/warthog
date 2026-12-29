@@ -40,6 +40,8 @@ static const SwInfo INFO[SW_COUNT] = {
     [SW_FIRE_L] = {"Left engine fire handle", "FIRE L", "IN", "PULLED", 2, 0},
     [SW_FIRE_APU] = {"APU fire handle", "FIRE APU", "IN", "PULLED", 2, 0},
     [SW_FIRE_R] = {"Right engine fire handle", "FIRE R", "IN", "PULLED", 2, 0},
+    [SW_MRFCS] = {"Manual reversion", "MAN REV", "NORM", "MAN REV", 2, 0},
+    [SW_GEAR_EMER] = {"Emergency gear handle", "GEAR EMER", "IN", "PULLED", 2, 0},
     [KN_UHF_VOL] = {"Radio volume", "VOL", NULL, NULL, 5, 3},
     [KN_DEFOG] = {"Windscreen defog", "DEFOG", NULL, NULL, 4, 1},
 };
