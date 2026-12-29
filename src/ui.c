@@ -9,6 +9,7 @@
 #include "migs.h"
 #include "campaign.h"
 #include "roster.h"
+#include "career.h"
 #include "training.h"
 #include "radio.h"
 #include "tower.h"
@@ -2099,31 +2100,55 @@ static void loadout_close(void)
 static int g_pilot_page;   /* the briefing is showing the pilot record */
 static int g_squad_page, g_squad_cur;   /* the briefing is showing the squadron, and the row picked */
 
-static void pilot_draw(void)
+/* text that shrinks to fit maxw */
+static void text_fit(float x, float y, float size, float maxw, u32 c, const char *t)
 {
-    char buf[160];
-    const Pilot *p = &CAMP.rec;
-    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Pilot record");
-    int r = campaign_rank(CAMP.score);
-    snprintf(buf, sizeof buf, "%s \"Warthog\"", campaign_rank_name(r));
-    gfx_text(56, 60, 22, C_TEXT, buf);
+    float w = gfx_text_width(size, t);
+    if (w > maxw) size *= maxw / w;
+    gfx_text(x, y, size, c, t);
+}
+
+static int g_pilot_tab, g_log_top;   /* the record's page (this war, career, logbook) and the logbook's top row */
+#define LOG_ROWS 15
+static const char *PILOT_TAB[3] = {"This war", "Career", "Logbook"};
+
+/* the rank: its insignia, its name, and how far there is to the next one */
+static void pilot_rank_head(char *buf, size_t n)
+{
+    int cs = campaign_career_score(), r = campaign_rank(cs);
+    campaign_insignia(64, 62, 28, r);
+    snprintf(buf, n, "%s \"Warthog\"", campaign_rank_name(r));
+    gfx_text(118, 60, 22, C_TEXT, buf);
     if (r + 1 < CAMP_RANKS) {
         int a = campaign_rank_score(r), b = campaign_rank_score(r + 1);
-        float f = (float)(CAMP.score - a) / (float)(b - a);
+        float f = (float)(cs - a) / (float)(b - a);
         if (f < 0) f = 0;
         if (f > 1) f = 1;
-        gfx_rect(56, 92, 360, 10, RGBA(255, 255, 255, 30));
-        gfx_rect(56, 92, 360 * f, 10, C_ACC);
-        snprintf(buf, sizeof buf, "Score %d   %s at %d", CAMP.score, campaign_rank_short(r + 1), b);
-        gfx_text(430, 89, 14, C_DIM, buf);
+        gfx_rect(56, 98, 360, 10, RGBA(255, 255, 255, 30));
+        gfx_rect(56, 98, 360 * f, 10, C_ACC);
+        snprintf(buf, n, "Career score %d   %s at %d", cs, campaign_rank_short(r + 1), b);
+        gfx_text(430, 95, 14, C_DIM, buf);
     } else {
-        snprintf(buf, sizeof buf, "Score %d   the top rank", CAMP.score);
-        gfx_text(56, 89, 14, C_DIM, buf);
+        snprintf(buf, n, "Career score %d   the top rank", cs);
+        gfx_text(56, 95, 14, C_DIM, buf);
     }
-    float y = 122;
+}
+
+static void medal_ribbon(float x, float y, float w, float h, int i, int won)
+{
+    gfx_rect(x, y, w, h, won ? campaign_medal_colour(i) : RGBA(110, 110, 110, 120));
+    gfx_rect(x + w * 0.4f, y, w * 0.2f, h, won ? RGB(240, 240, 240) : RGBA(150, 150, 150, 120));
+    gfx_frame(x, y, w, h, 1, RGBA(0, 0, 0, 150));
+}
+
+static void pilot_war(char *buf, size_t n)
+{
+    const Pilot *p = &CAMP.rec;
+    pilot_rank_head(buf, n);
+    float y = 128;
     int mins = (int)(p->flight_secs / 60);
-    #define LROW(...) do { snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(60, y, 15, C_TEXT, buf); y += 24; } while (0)
-    LROW("Day %d of the war", CAMP.day);
+    #define LROW(...) do { snprintf(buf, n, __VA_ARGS__); gfx_text(60, y, 15, C_TEXT, buf); y += 24; } while (0)
+    LROW("Day %d of war %d   Score this war: %d", CAMP.day, career_war(), CAMP.score);
     LROW("Sorties: %d   done %d   failed %d", CAMP.sorties, CAMP.wins, CAMP.losses);
     LROW("Combat flying: %d h %02d min", mins / 60, mins % 60);
     LROW("Landings at base: %d   Jets lost: %d", p->landings, p->crashes);
@@ -2132,35 +2157,152 @@ static void pilot_draw(void)
     LROW("Pilots rescued: %d   Helos home: %d", p->rescues, p->helos_home);
     if (p->fr_hits) LROW("Friendlies hit: %d", p->fr_hits);
     #undef LROW
-    y = 122;
-    int total = 0;
-    for (int k = 0; k < 8 && k < TGT_COUNT; k++) total += p->kills[k];
-    total += p->kills[CAMP_MIG_KILLS];
-    snprintf(buf, sizeof buf, "Destroyed yourself: %d", total);
+    y = 128;
+    snprintf(buf, n, "Destroyed yourself: %d", campaign_kills());
     gfx_text(580, y, 15, C_TEXT, buf); y += 26;
     static const int order[] = {TGT_TANK, TGT_TRUCK, TGT_AAA, TGT_SAM, TGT_MANPADS, TGT_BUNKER};
     for (int i = 0; i < 6; i++) {
-        snprintf(buf, sizeof buf, "%s: %d", weapons_target_name(order[i]), p->kills[order[i]]);
+        snprintf(buf, n, "%s: %d", weapons_target_name(order[i]), p->kills[order[i]]);
         gfx_text(596, y, 14, C_DIM, buf); y += 22;
     }
-    snprintf(buf, sizeof buf, "MiGs: %d", p->kills[CAMP_MIG_KILLS]);
+    snprintf(buf, n, "MiGs: %d", p->kills[CAMP_MIG_KILLS]);
     gfx_text(596, y, 14, C_DIM, buf); y += 22;
-    snprintf(buf, sizeof buf, "Wingmen: %d destroyed, %d lost", p->wing_kills, p->wing_lost);
+    snprintf(buf, n, "Wingmen: %d destroyed, %d lost", p->wing_kills, p->wing_lost);
     gfx_text(580, y + 4, 14, C_DIM, buf);
-    /* the medals: a ribbon each, grey until won */
-    float mw = (SCREEN_W - 120) / 3.0f;
+    /* the medals won in this war */
+    gfx_text(56, 352, 16, C_ACC, "Medals this war");
+    int k = 0;
     for (int i = 0; i < CAMP_MEDALS; i++) {
-        float mx = 56 + (i % 3) * mw, my = 330 + (i / 3) * 70;
-        int won = (p->medals >> i) & 1;
-        u32 c = campaign_medal_colour(i);
-        if (!won) c = RGBA(110, 110, 110, 120);
-        gfx_rect(mx, my, 44, 16, c);
-        gfx_rect(mx + 18, my, 8, 16, won ? RGB(240, 240, 240) : RGBA(150, 150, 150, 120));
-        gfx_frame(mx, my, 44, 16, 1, RGBA(0, 0, 0, 150));
-        gfx_text(mx + 54, my - 2, 16, won ? C_TEXT : C_DIM, campaign_medal_name(i));
-        gfx_text(mx + 54, my + 20, 12, C_DIM, campaign_medal_why(i));
+        if (!((p->medals >> i) & 1)) continue;
+        float mx = 56 + (k % 4) * 214, my = 382 + (k / 4) * 30;
+        medal_ribbon(mx, my + 2, 34, 13, i, 1);
+        gfx_text(mx + 42, my, 14, C_TEXT, campaign_medal_name(i));
+        k++;
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "triangle or O: back to the missions");
+    if (!k) gfx_text(56, 384, 14, C_DIM, "None yet. The Career page says how each one is won.");
+}
+
+static void pilot_career(char *buf, size_t n)
+{
+    pilot_rank_head(buf, n);
+    float y = 128;
+    int mins = (int)((CAREER.flight_secs + CAMP.rec.flight_secs) / 60);
+    #define LROW(...) do { snprintf(buf, n, __VA_ARGS__); gfx_text(60, y, 15, C_TEXT, buf); y += 24; } while (0)
+    if (CAREER.wars) LROW("War %d. Before it: %d won, %d lost", career_war(), CAREER.won, CAREER.lost);
+    else LROW("Your first war");
+    LROW("Sorties in every war: %d", CAREER.sorties + CAMP.sorties);
+    LROW("Combat flying: %d h %02d min", mins / 60, mins % 60);
+    LROW("Enemy destroyed: %d", CAREER.kills + campaign_kills());
+    #undef LROW
+    /* the ladder of ranks, yours lit */
+    int r = campaign_rank(campaign_career_score());
+    for (int i = 0; i < CAMP_RANKS; i++) {
+        float ry = 230 + i * 25;
+        if (i == r) gfx_rect(52, ry - 3, 380, 24, RGBA(80, 160, 230, 90));
+        campaign_insignia(66, ry, 17, i);
+        gfx_text(106, ry - 1, 15, i <= r ? C_TEXT : C_DIM, campaign_rank_name(i));
+        snprintf(buf, n, "%d", campaign_rank_score(i));
+        gfx_text_r(424, ry - 1, 14, C_DIM, buf);
+    }
+    /* every medal: grey until won, then how many times and when the first was */
+    for (int i = 0; i < CAMP_MEDALS && i < CAREER_MEDALS; i++) {
+        float mx = 448 + (i % 2) * 236, my = 128 + (i / 2) * 62;
+        int won = (CAREER.medals >> i) & 1;
+        medal_ribbon(mx, my + 3, 34, 14, i, won);
+        text_fit(mx + 42, my, 15, 186, won ? C_TEXT : C_DIM, campaign_medal_name(i));
+        text_fit(mx + 42, my + 19, 11, 186, C_DIM, campaign_medal_why(i));
+        if (won) {
+            if (CAREER.medal_count[i] > 1) snprintf(buf, n, "%d times, first in war %d day %d", CAREER.medal_count[i], CAREER.medal_war[i], CAREER.medal_day[i]);
+            else snprintf(buf, n, "Won in war %d, day %d", CAREER.medal_war[i], CAREER.medal_day[i]);
+            text_fit(mx + 42, my + 34, 11, 186, C_GOOD, buf);
+        }
+    }
+}
+
+static void pilot_log(char *buf, size_t n)
+{
+    int cnt = career_log_count();
+    if (!cnt) {
+        gfx_text_c(SCREEN_W / 2, 200, 17, C_TEXT, "No sorties in the logbook yet.");
+        gfx_text_c(SCREEN_W / 2, 230, 15, C_DIM, "Every sortie you fly from now on is written in here.");
+        return;
+    }
+    static const float cx[8] = {52, 130, 292, 424, 552, 610, 680, SCREEN_W - 52};
+    static const char *head[7] = {"When", "Mission", "Conditions", "Result", "Kills", "Score", "Wingman"};
+    for (int c = 0; c < 7; c++) gfx_text(cx[c], 66, 13, C_ACC, head[c]);
+    gfx_rect(52, 86, SCREEN_W - 104, 1, RGBA(120, 200, 255, 90));
+    if (g_log_top > cnt - LOG_ROWS) g_log_top = cnt - LOG_ROWS;
+    if (g_log_top < 0) g_log_top = 0;
+    for (int i = 0; i < LOG_ROWS && g_log_top + i < cnt; i++) {
+        const LogEntry *e = career_log_get(g_log_top + i);
+        float y = 92 + i * 25;
+        if (i & 1) gfx_rect(52, y - 2, SCREEN_W - 104, 24, RGBA(255, 255, 255, 12));
+        #define CELL(c, col, t) text_fit(cx[c], y, 14, cx[(c) + 1] - cx[c] - 8, col, t)
+        snprintf(buf, n, "W%d day %d", e->war, e->day);
+        CELL(0, C_DIM, buf);
+        CELL(1, C_TEXT, campaign_type_name(e->type));
+        char sky[24];
+        snprintf(sky, sizeof sky, "%s", campaign_sky_name(e->sky));
+        if (sky[0] >= 'A' && sky[0] <= 'Z') sky[0] = (char)(sky[0] - 'A' + 'a');
+        snprintf(buf, n, "%s, %s", campaign_when_name(e->when), sky);
+        CELL(2, e->when == WHEN_DAY && e->sky == SKY_CLEAR ? C_DIM : C_ACC, buf);
+        static const char *res[3] = {"Failed", "Part done", "Done"};
+        snprintf(buf, n, "%s%s", res[e->result], e->crashed ? ", jet lost" : "");
+        CELL(3, e->crashed || e->result == 0 ? C_BAD : e->result == 2 ? C_GOOD : C_WARN, buf);
+        if (e->migs) snprintf(buf, n, "%d+%dM", e->kills - e->migs, e->migs);
+        else snprintf(buf, n, "%d", e->kills);
+        CELL(4, C_TEXT, buf);
+        snprintf(buf, n, "%+d", e->score);
+        CELL(5, e->score >= 0 ? C_TEXT : C_BAD, buf);
+        if (e->wing[0]) {
+            static const char *ws[4] = {"", "", " (hurt)", " (lost)"};
+            snprintf(buf, n, "%s%s", e->wing, ws[e->wing_state & 3]);
+            CELL(6, e->wing_state == LW_LOST ? C_BAD : e->wing_state == LW_HURT ? C_WARN : C_TEXT, buf);
+        } else CELL(6, C_DIM, "alone");
+        #undef CELL
+    }
+    snprintf(buf, n, "Sorties %d-%d of %d, newest first", g_log_top + 1, g_log_top + LOG_ROWS < cnt ? g_log_top + LOG_ROWS : cnt, cnt);
+    gfx_text_r(SCREEN_W - 56, 472, 13, C_DIM, buf);
+}
+
+static void pilot_draw(void)
+{
+    char buf[160];
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Pilot record");
+    for (int i = 0; i < 3; i++) {   /* the three pages, as tabs in the title bar */
+        float tx = 480 + i * 146;
+        gfx_rect(tx, 18, 138, 32, i == g_pilot_tab ? RGBA(80, 160, 230, 200) : RGBA(255, 255, 255, 22));
+        gfx_text_c(tx + 69, 24, 16, i == g_pilot_tab ? C_TEXT : C_DIM, PILOT_TAB[i]);
+    }
+    if (g_pilot_tab == 0) pilot_war(buf, sizeof buf);
+    else if (g_pilot_tab == 1) pilot_career(buf, sizeof buf);
+    else pilot_log(buf, sizeof buf);
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM,
+               g_pilot_tab == 2 ? "L/R: page   up/down: scroll   O: back to the missions" : "L/R or left/right: page   O: back to the missions");
+}
+
+/* returns 1 when the record is closed */
+static int pilot_input(const Input *in)
+{
+    int t = g_pilot_tab;
+    if (in->pressed & (BTN_R | (g_pilot_tab == 2 ? 0 : BTN_RIGHT))) t = (t + 1) % 3;
+    if (in->pressed & (BTN_L | (g_pilot_tab == 2 ? 0 : BTN_LEFT))) t = (t + 2) % 3;
+    if (g_pilot_tab == 2) {
+        if (in->pressed & BTN_DOWN) g_log_top++;
+        if (in->pressed & BTN_UP) g_log_top--;
+        if (in->pressed & BTN_RIGHT) g_log_top += LOG_ROWS;
+        if (in->pressed & BTN_LEFT) g_log_top -= LOG_ROWS;
+        if (g_log_top > career_log_count() - LOG_ROWS) g_log_top = career_log_count() - LOG_ROWS;
+        if (g_log_top < 0) g_log_top = 0;
+    }
+    if (in->tapped) {
+        if (in->ty < 54 && in->tx >= 480 && in->tx < 480 + 3 * 146) t = (int)((in->tx - 480) / 146);
+        else if (g_pilot_tab == 2 && in->ty > 86 && in->ty < 470 && career_log_count() > LOG_ROWS)
+            g_log_top += in->ty < 278 ? -LOG_ROWS : LOG_ROWS;   /* the top half pages up, the bottom half down */
+        else return 1;
+    }
+    if (t != g_pilot_tab) { g_pilot_tab = t; audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f); }
+    return (in->pressed & (BTN_TRIANGLE | BTN_CIRCLE | BTN_START)) != 0;
 }
 
 /* "Resting, back on day 5" */
@@ -2302,9 +2444,10 @@ static void brief_draw(void)
         brief_conditions(i, buf, sizeof buf);
         gfx_text_r(340, y + 33, 13, CAMP.offer_when[i] == WHEN_DAY && CAMP.offer_sky[i] == SKY_CLEAR ? C_DIM : C_ACC, buf);
     }
-    int rk = campaign_rank(CAMP.score);
+    int rk = campaign_rank(campaign_career_score());
+    campaign_insignia(54, 285, 13, rk);
     snprintf(buf, sizeof buf, "%s Warthog  %d", campaign_rank_short(rk), CAMP.score);
-    gfx_text(52, 285, 13, C_TEXT, buf);
+    text_fit(76, 285, 13, 186, C_TEXT, buf);
     gfx_text_r(346, 285, 13, C_ACC, "Record");
     campaign_war_map(48, 306, 300, 118, 0, G.cursor2);
     wing_row(52, 431);
@@ -2338,7 +2481,7 @@ static void brief_take(void)
 static void brief_input(const Input *in)
 {
     if (g_pilot_page) {
-        if ((in->pressed & (BTN_TRIANGLE | BTN_CIRCLE | BTN_START)) || in->tapped) { g_pilot_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); }
+        if (pilot_input(in)) { g_pilot_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); }
         return;
     }
     if (g_squad_page) { squad_input(in); return; }
@@ -2414,12 +2557,12 @@ static void debrief_draw(void)
     }
     if (CAMP.rank_up >= 0) {
         snprintf(buf, sizeof buf, "Promoted to %s!", campaign_rank_name(CAMP.rank_up));
-        gfx_text(mx, ty + 4, 16, C_ACC, buf); ty += 26;
+        text_fit(mx, ty + 4, 16, bx + bw - mx - 14, C_ACC, buf); ty += 26;
     }
     if (CAMP.wing_level_up >= 0 && roster_get(CAMP.wing_pilot)) {
         snprintf(buf, sizeof buf, "%s is now a%s %s!", roster_get(CAMP.wing_pilot)->call, CAMP.wing_level_up == RL_ACE ? "n" : "",
                  roster_level_name(CAMP.wing_level_up));
-        gfx_text(mx, ty + 4, 16, C_ACC, buf); ty += 26;
+        text_fit(mx, ty + 4, 16, bx + bw - mx - 14, C_ACC, buf); ty += 26;
     }
     for (int i = 0; i < CAMP_MEDALS; i++) {
         if (!((CAMP.medal_new >> i) & 1)) continue;
@@ -2474,7 +2617,7 @@ static void warend_draw(void)
     /* the record on the left */
     const Pilot *p = &CAMP.rec;
     float lx = bx + 34, y = by + 162;
-    int rk = campaign_rank(CAMP.score);
+    int rk = campaign_rank(campaign_career_score());
     #define ROW(label, ...) do { gfx_text(lx, y, 16, C_DIM, label); snprintf(buf, sizeof buf, __VA_ARGS__); gfx_text(lx + 190, y, 16, C_TEXT, buf); y += 27; } while (0)
     ROW("Days of war", "%d", CAMP.day - 1);
     ROW("Sorties flown", "%d (%d won, %d lost)", CAMP.sorties, CAMP.wins, CAMP.losses);
@@ -2488,8 +2631,7 @@ static void warend_draw(void)
     int medals = 0;
     for (int i = 0; i < CAMP_MEDALS; i++) {
         if (!((p->medals >> i) & 1)) continue;
-        gfx_rect(lx + 190 + medals * 38, y + 4, 30, 12, campaign_medal_colour(i));
-        gfx_rect(lx + 202 + medals * 38, y + 4, 6, 12, RGB(240, 240, 240));
+        medal_ribbon(lx + 190 + medals * 30, y + 4, 24, 12, i, 1);
         medals++;
     }
     gfx_text(lx, y, 16, C_DIM, "Medals");

@@ -38,8 +38,8 @@ typedef struct {
 /* the front is kept in sectors 10 km wide, across the way to the enemy: each one moves on its own */
 #define CAMP_SECTORS 9
 #define CAMP_SECTOR_KM 10.0f
-#define CAMP_RANKS 6
-#define CAMP_MEDALS 6
+#define CAMP_RANKS 8
+#define CAMP_MEDALS 10
 #define CAMP_MIG_KILLS 7     /* Pilot.kills[7]: enemy fighters (0..6 are the ground TGT_* kinds) */
 /* your pilot record, kept across the war */
 typedef struct {
@@ -176,6 +176,8 @@ int campaign_rank(int score);
 const char *campaign_rank_name(int rank);
 const char *campaign_rank_short(int rank);
 int campaign_rank_score(int rank);          /* the score that rank needs */
+int campaign_career_score(void);            /* the score of every war so far: what your rank goes by */
+void campaign_insignia(float x, float y, float h, int rank);   /* the rank's insignia, h high, (x, y) its top left */
 const char *campaign_medal_name(int i);
 const char *campaign_medal_why(int i);
 u32 campaign_medal_colour(int i);

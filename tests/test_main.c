@@ -44,6 +44,7 @@
 #include "../src/flyers.h"
 #include "../src/tower.h"
 #include "../src/roster.h"
+#include "../src/career.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -5097,6 +5098,141 @@ static void roster_test(const Airport *ap)
     G.mode = M_FLY;
 }
 
+
+/* ---- the pilot's career: rank, medals and logbook carried from war to war ---- */
+static void career_sortie(int offer, int state, int when, int sky, int crashed)
+{
+    CAMP.offer_when[offer] = (unsigned char)when;
+    CAMP.offer_sky[offer] = (unsigned char)sky;
+    campaign_pick(offer);
+    campaign_start();
+    run(0.2f);
+    CAMP.state = state;
+    CAMP.crashed = crashed;
+    campaign_debrief_begin();
+    campaign_finish();
+    G.mode = M_FLY;
+}
+
+static void career_test(void)
+{
+    printf("career\n");
+    G.practice = PR_NONE;
+    file_gone("career.bin");
+    career_clear();
+    campaign_new();
+    weapons_repair();
+    weapons_wing_clear();
+    CHECK(CAREER.wars == 0 && career_log_count() == 0 && career_war() == 1, "a new career should be empty (%d wars, %d logged)", CAREER.wars, career_log_count());
+    CHECK(!strcmp(campaign_rank_name(7), "Major General") && campaign_rank_score(6) > campaign_rank_score(5), "two general ranks above Colonel");
+
+    /* a night mission in the fog, done: logged, with the two medals for it */
+    int day = CAMP.day;
+    career_sortie(0, CS_DONE, WHEN_NIGHT, SKY_FOG, 0);
+    CHECK(career_log_count() == 1, "the sortie should be in the logbook (%d)", career_log_count());
+    const LogEntry *e = career_log_get(0);
+    CHECK(e && e->war == 1 && e->day == day && e->result == 2 && e->when == WHEN_NIGHT && e->sky == SKY_FOG && e->type == CAMP.offer[0].type,
+          "the logbook line should say what was flown (war %d day %d result %d)", e ? e->war : -1, e ? e->day : -1, e ? e->result : -1);
+    CHECK(((CAMP.rec.medals >> 7) & 1) && ((CAMP.rec.medals >> 8) & 1), "night and fog should win the Night Hawk and All Weather medals (%x)", CAMP.rec.medals);
+    CHECK(((CAREER.medals >> 7) & 1) && CAREER.medal_war[7] == 1 && CAREER.medal_day[7] == day && CAREER.medal_count[7] == 1,
+          "the career should keep when the medal was won (war %d day %d x%d)", CAREER.medal_war[7], CAREER.medal_day[7], CAREER.medal_count[7]);
+    /* a failed one with the jet lost */
+    career_sortie(1, CS_FAILED, WHEN_DAY, SKY_CLEAR, 1);
+    e = career_log_get(0);
+    CHECK(career_log_count() == 2 && e && e->result == 0 && e->crashed, "a failed sortie should be logged as failed with the jet lost");
+    CHECK(career_log_get(1) && career_log_get(1)->when == WHEN_NIGHT, "the newest sortie should come first");
+
+    /* the logbook and medals are saved apart from the war, and a damaged file starts a new career */
+    career_clear();
+    career_load();
+    CHECK(career_log_count() == 2 && ((CAREER.medals >> 7) & 1), "the career should load again (%d logged)", career_log_count());
+    {
+        static unsigned char good[sizeof(Career) + 64], bad[sizeof(Career) + 64];
+        long n = file_get("career.bin", good, sizeof good);
+        CHECK(n > 8, "career.bin should be written (%ld)", n);
+        memcpy(bad, good, n > 0 ? n : 0);
+        for (long i = 8; i < n; i += 7) bad[i] ^= 0xA5;
+        file_put("career.bin", bad, n);
+        career_load();
+        CHECK(career_log_count() == 0 || career_log_count() == 2, "a damaged career.bin should not load as nonsense (%d)", career_log_count());
+        file_put("career.bin", bad, n / 3);
+        career_load();
+        CHECK(career_log_count() == 0, "a cut-short career.bin should start a new career");
+        file_put("career.bin", good, n);
+        career_load();
+        CHECK(career_log_count() == 2, "the good career.bin should load again");
+    }
+
+    /* the next war: the score goes into the career, and the rank goes on */
+    int score = CAMP.score, sorties = CAMP.sorties;
+    campaign_next_war();
+    CHECK(CAREER.wars == 1 && CAREER.score == score && CAREER.sorties == sorties && career_war() == 2,
+          "the war should be banked into the career (%d wars, score %d of %d, %d sorties)", CAREER.wars, CAREER.score, score, CAREER.sorties);
+    CHECK(CAMP.score == 0 && campaign_career_score() == score, "the new war starts at 0 but the rank keeps the old score");
+    CHECK(career_log_count() == 2, "the logbook should go on into the next war");
+    /* promotions count the whole career */
+    CAREER.score = campaign_rank_score(6) - 100;
+    CAMP.offer_when[0] = WHEN_DAY; CAMP.offer_sky[0] = SKY_CLEAR;
+    campaign_pick(0);
+    campaign_start();
+    run(0.2f);
+    CAMP.state = CS_DONE;
+    campaign_debrief_begin();
+    CHECK(CAMP.rank_up == 6, "a done mission over the line should make a Brigadier General (%d)", CAMP.rank_up);
+    G.mode = M_DEBRIEF; run(0.1f);
+    clear_toasts(); frame();
+    snap("179_debrief_general");
+    campaign_finish();
+    G.mode = M_FLY;
+    CHECK(career_log_get(0) && career_log_get(0)->war == 2, "a sortie in the second war should say war 2");
+    /* more lines for the logbook picture */
+    static const char *wing[6] = {"Hawk", "Bones", "", "Viper", "Rook", "Hawk"};
+    for (int i = 0; i < 14; i++) {
+        LogEntry l;
+        memset(&l, 0, sizeof l);
+        l.war = (short)(i < 8 ? 1 : 2); l.day = (short)(2 + i % 8);
+        l.type = (unsigned char)(i % MIS_TYPES); l.result = (unsigned char)((i * 5 + 2) % 3); l.when = (unsigned char)(i % WHEN_COUNT); l.sky = (unsigned char)((i / 2) % SKY_COUNT);
+        l.kills = (short)(i % 5); l.migs = (short)(i == 4); l.score = (short)(l.result == 2 ? 700 + i * 30 : l.result ? 200 : -300); l.mins = (short)(18 + i);
+        snprintf(l.wing, sizeof l.wing, "%s", wing[i % 6]);
+        l.wing_state = (unsigned char)(l.wing[0] ? (i == 3 ? LW_LOST : i == 7 ? LW_HURT : LW_HOME) : LW_NONE);
+        career_log(&l);
+    }
+    career_medals(1u << 0 | 1u << 1 | 1u << 7, 4);
+    CHECK(CAREER.medal_count[7] == 2 && CAREER.medal_war[7] == 1, "a medal won again should count twice and keep the first date");
+
+    /* the three pages of the pilot record */
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0; run(0.1f);
+    clear_toasts(); frame();
+    snap("180_briefing_rank");
+    press(BTN_TRIANGLE); run(0.1f);
+    clear_toasts(); frame();
+    snap("181_record_this_war");
+    press(BTN_R); run(0.05f);
+    clear_toasts(); frame();
+    snap("182_record_career");
+    press(BTN_R); run(0.05f);
+    clear_toasts(); frame();
+    snap("183_logbook");
+    press(BTN_DOWN); run(0.05f);
+    press(BTN_DOWN); run(0.05f);
+    press(BTN_TRIANGLE); run(0.05f);
+    CHECK(G.mode == M_BRIEF, "triangle should close the record (%d)", G.mode);
+    press(BTN_TRIANGLE); run(0.05f);
+    press(BTN_L); run(0.05f);
+    press(BTN_CIRCLE); run(0.05f);
+    G.mode = M_FLY;
+    /* every rank's insignia draws */
+    soft_draw = 1;
+    for (int r = 0; r < CAMP_RANKS; r++) campaign_insignia(100, 100, 30, r);
+    soft_draw = 0;
+
+    career_clear();
+    file_gone("career.bin");
+    campaign_new();
+    weapons_repair();
+    weapons_wing_clear();
+}
+
 static void tower_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -5587,6 +5723,8 @@ int main(int argc, char **argv)
 #endif
     game_init();
     btn_reset();   /* a run that stopped half way may have saved swapped buttons */
+    file_gone("career.bin");   /* a career from an earlier run would change the ranks */
+    career_clear();
     G.set.start_in = 1;   /* the tests start in the cockpit; the barracks test turns the barracks on */
     run(3);
     snap("01_title");
@@ -5707,6 +5845,11 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         tower_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "career")) {
+        career_test();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -6255,6 +6398,7 @@ int main(int argc, char **argv)
     flyers_test(&ap);
     tower_test(&ap);
     roster_test(&ap);
+    career_test();
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);

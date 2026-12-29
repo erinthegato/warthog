@@ -57,6 +57,20 @@ Parked at a base, the ground crew do the work in front of you instead of it happ
 
 A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
 
+## Your pilot career
+
+Your rank now goes on from war to war. When a war ends (won, lost or given up), its score goes into your career, and the next war starts you at the rank you reached. There are two new ranks above Colonel: Brigadier General and Major General. Each rank has its insignia, from the gold bar of a Second Lieutenant to the two stars of a Major General.
+
+There are four new medals: MiG Killer (shoot down a MiG), Night Hawk (finish a mission at night), All Weather (finish a mission in rain or fog) and the Victory Medal (fly the sortie that wins the war). A medal can be won once in each war, and your career counts how many times you have won it.
+
+In the briefing, press triangle (or tap your rank) for the pilot record. It has three pages; switch with L and R:
+
+- **This war:** the record of the war you are fighting.
+- **Career:** every war added up, the ladder of ranks, and every medal with when you first won it.
+- **Logbook:** a line for each sortie you fly: the war and day, the mission, the time and weather, how it went, your kills, the score and your wingman. Up and down scroll it. It keeps your last 150 sorties.
+
+The career is kept in its own file (career.bin), so starting a new war never clears it.
+
 ## Your squadron
 
 Your wingman, Warthog 2, is now one of six named pilots in your squadron. Each has a callsign and a level:
