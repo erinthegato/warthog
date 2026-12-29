@@ -12,6 +12,8 @@
 #include "game.h"
 #include "a10_data.h"
 #include "f18_data.h"
+#include "ah64_data.h"
+#include "gunner.h"
 #include "audio.h"
 #include "scene.h"
 #include "mesh.h"
@@ -77,6 +79,8 @@ static struct {
     float spin, fire_acc, barrel;
     unsigned char rockets[AC_STATIONS];
     unsigned char aim9[AC_STATIONS];   /* AIM-9s left on each wing-tip rail */
+    unsigned char hf[AC_STATIONS];     /* Hellfires left on each of the Apache's racks */
+    float tur_az, tur_el;              /* where the Apache's turret points (radians, right and up) */
     int side;                  /* which wing drops next */
     double range_x, range_z;
     int range_ok;
@@ -106,8 +110,27 @@ static float len3(const float *v) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2
 
 /* ------------------------------------------------------------------ small helpers */
 
-/* the jets that carry weapons: the A-10 and the F/A-18E */
-static int a10(void) { return G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18; }
+/* what carries weapons: the A-10, the F/A-18E and the Apache (the name is older than the others) */
+static int a10(void) { return G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64; }
+static int apache(void) { return G.ac.type == PLANE_AH64; }
+/* the Apache's 30 mm chain gun: slower, and it needs no spin-up */
+#define AH_GUN_RATE 10.4f       /* rounds a second (625 a minute) */
+#define AH_GUN_SPEED 805.0f
+#define AH_GUN_ROUNDS 1200
+/* the weapon's name: the Apache's guided missile is the Hellfire, in the Maverick's place */
+static const char *wname(int w)
+{
+    if (w < 0 || w >= WPN_COUNT) return "";
+    if (apache() && w == WPN_MAVERICK) return "HELLFIRE";
+    return WPN_NAME[w];
+}
+/* what a weapon hangs on: the Apache's rockets are in M261 pods and its Hellfires on M299 racks */
+static int wstore(int w)
+{
+    if (apache() && w == WPN_ROCKETS) return STORE_M261;
+    if (apache() && w == WPN_MAVERICK) return STORE_HF4;
+    return WPN_STORE[w];
+}
 
 static float cam_dist(double x, double y, double z)
 {
@@ -441,16 +464,44 @@ static const int ST_INNER[] = {STORE_NONE, STORE_MK82, STORE_GBU12, -1};
 static const int ST_ROOT[] = {STORE_NONE, STORE_AGM65, STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_FUEL, -1};
 static const int ST_CENTER[] = {STORE_NONE, STORE_MK82, STORE_GBU12, STORE_FUEL, -1};
 
-const char *loadout_name(int i) { return i >= 0 && i < NUM_LOADOUTS ? LOADOUT_NAME[i] : ""; }
+/* the Apache's four pylons are stations 2, 4, 8 and 10 (outer and inner on each stub wing); each
+ * takes a rack of four Hellfires or a pod of 19 Hydra rockets. Its ready-made loadouts take the same
+ * places as the A-10's, so the briefing's suggestion still means something. */
+#define H_ STORE_HF4
+#define R_ STORE_M261
+#define N_ STORE_NONE
+static const char *AH_LOADOUT_NAME[NUM_LOADOUTS] = {"Standard: 8 Hellfires, 38 rockets", "Tank hunter: 16 Hellfires",
+    "Rockets: 76 Hydras", "Hellfires inside, rockets out", "Rockets: 76 Hydras", "Gun only", "Standard: 8 Hellfires, 38 rockets"};
+static const unsigned char AH_LOADOUTS[NUM_LOADOUTS][AC_STATIONS] = {
+    {N_, H_, N_, R_, N_, N_, N_, R_, N_, H_, N_},
+    {N_, H_, N_, H_, N_, N_, N_, H_, N_, H_, N_},
+    {N_, R_, N_, R_, N_, N_, N_, R_, N_, R_, N_},
+    {N_, R_, N_, H_, N_, N_, N_, H_, N_, R_, N_},
+    {N_, R_, N_, R_, N_, N_, N_, R_, N_, R_, N_},
+    {N_, N_, N_, N_, N_, N_, N_, N_, N_, N_, N_},
+    {N_, H_, N_, R_, N_, N_, N_, R_, N_, H_, N_},
+};
+#undef H_
+#undef R_
+#undef N_
+static const int AH_PYLON[] = {STORE_NONE, STORE_HF4, STORE_M261, -1};
+static const int AH_NONE[] = {STORE_NONE, -1};
+
+const char *loadout_name(int i)
+{
+    if (i < 0 || i >= NUM_LOADOUTS) return "";
+    return apache() ? AH_LOADOUT_NAME[i] : LOADOUT_NAME[i];
+}
 
 void loadout_apply(Aircraft *a, int i)
 {
     if (i < 0 || i >= NUM_LOADOUTS) return;
-    memcpy(a->stores, LOADOUTS[i], sizeof a->stores);
+    memcpy(a->stores, a->type == PLANE_AH64 ? AH_LOADOUTS[i] : LOADOUTS[i], sizeof a->stores);
 }
 
 const int *loadout_station_stores(int s)
 {
+    if (apache()) return s == 1 || s == 3 || s == 7 || s == 9 ? AH_PYLON : AH_NONE;
     switch (s) {
     case 0: case 10: return ST_TIP;
     case 1: case 9: return ST_OUTER;
@@ -473,10 +524,11 @@ void weapons_rearm(void)
 
 void weapons_reload(void)
 {
-    W.gun_rounds = GUN_ROUNDS;
+    W.gun_rounds = apache() ? AH_GUN_ROUNDS : GUN_ROUNDS;
     for (int i = 0; i < AC_STATIONS; i++) {
-        W.rockets[i] = G.ac.stores[i] == STORE_LAU68 ? 7 : 0;
+        W.rockets[i] = G.ac.stores[i] == STORE_LAU68 ? 7 : G.ac.stores[i] == STORE_M261 ? 19 : 0;
         W.aim9[i] = G.ac.stores[i] == STORE_AIM9X2 ? 2 : 0;
+        W.hf[i] = G.ac.stores[i] == STORE_HF4 ? 4 : 0;
     }
     W.lock = -1;
     if (weapons_count(W.sel) == 0)
@@ -493,6 +545,7 @@ void weapons_reset(void)
     threats_clear();
     migs_reset();
     weapons_clear_smoke();
+    gunner_reset();
     W.armed = 0;
     W.spin = 0;
     W.firing = 0;
@@ -510,7 +563,7 @@ void weapons_set_armed(int on)
     if (!a10() || W.armed == (on ? 1 : 0)) return;
     W.armed = on ? 1 : 0;
     audio_play(SND_CLICK, 0.6f, 1.0f);
-    if (W.armed) toast(RGB(255, 120, 100), "Master arm ON: X gun, O %s, triangle weapon, square lock", WPN_NAME[W.sel]);
+    if (W.armed) toast(RGB(255, 120, 100), "Master arm ON: X gun, O %s, triangle weapon, square lock", wname(W.sel));
     else { toast(RGB(200, 230, 255), "Master arm SAFE: buttons back to normal"); W.firing = 0; }
 }
 int weapons_firing(void) { return W.firing; }
@@ -524,15 +577,15 @@ void weapons_next(void)
         int w = (W.sel + k) % WPN_COUNT;
         if (weapons_count(w) > 0 || k == WPN_COUNT) { W.sel = w; break; }
     }
-    toast(RGB(200, 230, 255), "%s  (%d left)", WPN_NAME[W.sel], weapons_count(W.sel));
+    toast(RGB(200, 230, 255), "%s  (%d left)", wname(W.sel), weapons_count(W.sel));
 }
 
 int weapons_select(int wpn)
 {
     if (wpn < 0 || wpn >= WPN_COUNT) return 0;
-    if (weapons_count(wpn) <= 0) { toast(RGB(255, 200, 90), "No %s loaded", WPN_NAME[wpn]); return 0; }
+    if (weapons_count(wpn) <= 0) { toast(RGB(255, 200, 90), "No %s loaded", wname(wpn)); return 0; }
     W.sel = wpn;
-    toast(RGB(200, 230, 255), "%s  (%d left)", WPN_NAME[W.sel], weapons_count(W.sel));
+    toast(RGB(200, 230, 255), "%s  (%d left)", wname(W.sel), weapons_count(W.sel));
     return 1;
 }
 int weapons_lock(void) { return W.lock; }
@@ -549,7 +602,7 @@ int weapons_gbu_falling(void)
     for (int i = 0; i < MAX_PROJ; i++) if (proj[i].on && proj[i].wpn == WPN_GBU12 && !proj[i].strike) n++;
     return n;
 }
-const char *weapons_name(int w) { return w >= 0 && w < WPN_COUNT ? WPN_NAME[w] : ""; }
+const char *weapons_name(int w) { return w >= 0 && w < WPN_COUNT ? wname(w) : ""; }
 
 int weapons_count(int wpn)
 {
@@ -557,6 +610,7 @@ int weapons_count(int wpn)
     int n = 0;
     for (int i = 0; i < AC_STATIONS; i++) {
         if (wpn == WPN_ROCKETS) n += W.rockets[i];
+        else if (wpn == WPN_MAVERICK && apache()) n += G.ac.stores[i] == STORE_HF4 ? W.hf[i] : 0;
         else if (wpn == WPN_AIM9) n += G.ac.stores[i] == STORE_AIM9X2 ? W.aim9[i] : 0;
         else if (G.ac.stores[i] == WPN_STORE[wpn]) n++;
     }
@@ -611,8 +665,25 @@ static int fly_path(int kind, const double *p0, const float *v0, double *hit, fl
     return 0;
 }
 
+/* which way the Apache's gun points, in the world */
+static void turret_dir(float *d)
+{
+    const Aircraft *a = &G.ac;
+    float ca = cosf(W.tur_az), sa = sinf(W.tur_az), ce = cosf(W.tur_el), se = sinf(W.tur_el);
+    float r = sa * ce, u = se, f = ca * ce;   /* in the helicopter's own right, up, forward */
+    for (int k = 0; k < 3; k++) d[k] = a->rot[k] * r + a->rot[3 + k] * u + a->rot[6 + k] * f;
+}
+
 static void muzzle(double *p)
 {
+    if (apache()) {
+        float d[3], loc[3];
+        float ca = cosf(W.tur_az), sa = sinf(W.tur_az), ce = cosf(W.tur_el), se = sinf(W.tur_el);
+        d[0] = sa * ce; d[1] = se; d[2] = ca * ce;
+        for (int k = 0; k < 3; k++) loc[k] = AH64_GUN_PIVOT[k] + d[k] * 1.6f;
+        jet_point(loc, &p[0], &p[1], &p[2]);
+        return;
+    }
     const float *gh = G.ac.type == PLANE_F18 ? F18_HINGES[A10_H_GUN] : A10_HINGES[A10_H_GUN];
     float m[3] = {gh[0], gh[1], gh[2] + 0.6f};
     jet_point(m, &p[0], &p[1], &p[2]);
@@ -628,12 +699,17 @@ static void update_aim(void)
     double p[3];
     muzzle(p);
     float v[3] = {a->vel[0] + a->rot[6] * GUN_SPEED, a->vel[1] + a->rot[7] * GUN_SPEED, a->vel[2] + a->rot[8] * GUN_SPEED};
+    if (apache()) {
+        float d[3];
+        turret_dir(d);
+        for (int k = 0; k < 3; k++) v[k] = a->vel[k] + d[k] * AH_GUN_SPEED;
+    }
     W.gun_ok = fly_path(0, p, v, W.gun_p, NULL);
     if (weapons_count(W.sel) == 0 || W.sel == WPN_MAVERICK || W.sel == WPN_AIM9) return;
     double q[3];
     float bv[3] = {a->vel[0], a->vel[1] - 2, a->vel[2]};
     /* from the hardpoint it will leave (the next one along) */
-    int st = pick_station(WPN_STORE[W.sel], W.side);
+    int st = pick_station(wstore(W.sel), W.side);
     if (st >= 0) { jet_point(ac_station(G.ac.type, st), &q[0], &q[1], &q[2]); q[1] -= 0.4; }
     else ac_to_world(a, 0, -0.6f, 1.0f, &q[0], &q[1], &q[2]);
     if (W.sel == WPN_ROCKETS) {
@@ -659,9 +735,9 @@ static int next_lock(int from)
         if (!tg[i].alive || i == from || tg[i].side || !tg[i].marked) continue;
         double dx = tg[i].x - a->x, dy = tg[i].y + 1 - a->y, dz = tg[i].z - a->z;
         float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
-        if (d > LOCK_RANGE || d < 300) continue;
+        if (d > LOCK_RANGE || d < (apache() ? 150 : 300)) continue;
         float ang = acosf(fminf(1, (float)((dx * a->rot[6] + dy * a->rot[7] + dz * a->rot[8]) / d)));
-        if (ang > LOCK_CONE) continue;
+        if (ang > (apache() ? 1.9f : LOCK_CONE)) continue;   /* the Apache's sight turns 110 degrees each way */
         ang += i * 1e-5f;   /* no two the same */
         if (ang < first_ang) { first_ang = ang; first = i; }
         if (ang > cur_ang && ang < best_ang) { best_ang = ang; best = i; }
@@ -685,7 +761,8 @@ static int pick_station(int store, int want_side)
 {
     int lo = -1, hi = -1;
     for (int i = 0; i < AC_STATIONS; i++) {
-        int ok = store == STORE_LAU68 ? (G.ac.stores[i] == STORE_LAU68 && W.rockets[i] > 0)
+        int ok = store == STORE_LAU68 || store == STORE_M261 ? (G.ac.stores[i] == store && W.rockets[i] > 0)
+               : store == STORE_HF4 ? (G.ac.stores[i] == STORE_HF4 && W.hf[i] > 0)
                : store == STORE_AIM9X2 ? (G.ac.stores[i] == STORE_AIM9X2 && W.aim9[i] > 0) : G.ac.stores[i] == store;
         if (!ok) continue;
         if (lo < 0) lo = i;
@@ -720,13 +797,13 @@ static void release(void)
     Aircraft *a = &G.ac;
     int wpn = W.sel;
     if (weapons_count(wpn) == 0) {
-        toast(RGB(255, 200, 90), "No %s left. Triangle: next weapon", WPN_NAME[wpn]);
+        toast(RGB(255, 200, 90), "No %s left. Triangle: next weapon", wname(wpn));
         return;
     }
     if (wpn == WPN_MAVERICK) {
         if (W.lock < 0) {
             W.lock = next_lock(-1);
-            if (W.lock < 0) toast(RGB(255, 200, 90), "Maverick: point the nose at a target to lock it");
+            if (W.lock < 0) toast(RGB(255, 200, 90), apache() ? "Hellfire: no target in the sight. Look at one, or ask the gunner" : "Maverick: point the nose at a target to lock it");
             else { toast(RGB(140, 240, 160), "Locked %s. Press O again to fire", TK[tg[W.lock].kind].name); audio_play(SND_CLICK_BUTTON, 0.6f, 1.4f); }
             return;
         }
@@ -747,13 +824,13 @@ static void release(void)
         if (weapons_count(WPN_AIM9) == 0) toast(RGB(255, 200, 90), "No AIM-9s left: the gun is all you have against fighters");
         return;   /* stays on the AIM-9 for the next shot, or for the gun's sake */
     }
-    int st = pick_station(WPN_STORE[wpn], W.side);
+    int st = pick_station(wstore(wpn), W.side);
     if (st < 0) return;
     W.side ^= 1;
     if (wpn == WPN_ROCKETS) {
         /* a pair: one from each side when we can */
         for (int k = 0; k < 2; k++) {
-            int s = k == 0 ? st : pick_station(STORE_LAU68, W.side);
+            int s = k == 0 ? st : pick_station(wstore(WPN_ROCKETS), W.side);
             if (s < 0) break;
             if (k == 1) W.side ^= 1;
             if (proj_add(WPN_ROCKETS, s, 40) >= 0) W.rockets[s]--;
@@ -761,8 +838,9 @@ static void release(void)
         play_at(SND_ROCKET, a->x, a->y, a->z, 0.9f, 3000);
     } else {
         if (proj_add(wpn, st, wpn == WPN_MAVERICK ? 25 : 0) < 0) return;
-        a->stores[st] = STORE_NONE;
-        if (wpn == WPN_MAVERICK) play_at(SND_MISSILE, a->x, a->y, a->z, 0.9f, 3000);
+        if (G.ac.stores[st] == STORE_HF4) { if (--W.hf[st] == 0) {} }   /* the rack stays on, emptier */
+        else a->stores[st] = STORE_NONE;
+        if (wpn == WPN_MAVERICK) play_at(apache() ? SND_HELLFIRE : SND_MISSILE, a->x, a->y, a->z, 0.9f, 3000);
         else audio_play(SND_RELEASE, 0.8f, 1.0f);
         if (wpn == WPN_GBU12 && !tgp_have()) toast(RGB(255, 200, 90), "No targeting pod: the GBU-12 falls like a plain bomb");
         else if (wpn == WPN_GBU12 && !tgp_laser_armed()) toast(RGB(255, 200, 90), "Laser is SAFE (pod page): the GBU-12 falls like a plain bomb");
@@ -834,26 +912,28 @@ static void update_gun(float dt)
     /* GUN ARM on the armament panel too */
     static float safe_said;
     safe_said -= dt;
-    if (W.firing && !panels_get(SW_GUN)) {
+    if (W.firing && !apache() && !panels_get(SW_GUN)) {
         if (safe_said <= 0) { toast(RGB(255, 200, 90), "Gun is SAFE: GUN switch on the armament panel (under the left screen)"); safe_said = 4; }
         W.firing = 0;
     }
     int want = W.firing && W.armed && !a->on_ground;
-    W.spin += (want ? 1 : -0.6f) * dt / GUN_SPINUP;
+    W.spin += (want ? 1 : -0.6f) * dt / (apache() ? 0.05f : GUN_SPINUP);   /* a chain gun fires at once */
     W.spin = W.spin < 0 ? 0 : W.spin > 1 ? 1 : W.spin;
     W.barrel += W.spin * dt * 40.0f;
     if (W.barrel > 6.2832f) W.barrel -= 6.2832f;
     model_set_gun_spin(W.barrel);
     if (!want || W.spin < 0.99f) { W.fire_acc = 0; if (!want) W.firing = 0; return; }
-    W.fire_acc += GUN_RATE * dt;
+    W.fire_acc += (apache() ? AH_GUN_RATE : GUN_RATE) * dt;
     int n = (int)W.fire_acc;
     if (n > W.gun_rounds) n = W.gun_rounds;
     if (n <= 0) return;
     W.fire_acc -= n;
     W.gun_rounds -= n;
     if (W.gun_rounds <= 0) W.firing = 0;
-    /* recoil: about 40 kN against the jet */
-    for (int k = 0; k < 3; k++) a->vel[k] -= a->rot[6 + k] * 2.8f * dt;
+    /* recoil: about 40 kN against the jet (the Apache's gun kicks much less) */
+    float gd[3] = {a->rot[6], a->rot[7], a->rot[8]};
+    if (apache()) turret_dir(gd);
+    for (int k = 0; k < 3; k++) a->vel[k] -= gd[k] * (apache() ? 0.25f : 2.8f) * dt;
     /* one batch for this frame's rounds; a tracer if one of them is a 5th round */
     double p[3];
     muzzle(p);
@@ -866,6 +946,10 @@ static void update_gun(float dt)
         s->x = p[0]; s->y = p[1]; s->z = p[2];
         /* a spread of about 5 milliradians */
         float sx = srand1() * 0.004f, sy = srand1() * 0.004f;
+        if (apache()) {   /* the turret's 30 mm: a wider spread, slower rounds */
+            sx *= 2; sy *= 2;
+            for (int k = 0; k < 3; k++) s->v[k] = a->vel[k] + (gd[k] + a->rot[k] * sx + a->rot[3 + k] * sy) * AH_GUN_SPEED;
+        } else
         for (int k = 0; k < 3; k++) s->v[k] = a->vel[k] + (a->rot[6 + k] + a->rot[k] * sx + a->rot[3 + k] * sy) * GUN_SPEED;
         /* step it once so it starts ahead of the nose */
         s->x += s->v[0] * dt * 0.5f; s->y += s->v[1] * dt * 0.5f; s->z += s->v[2] * dt * 0.5f;
@@ -2915,7 +2999,7 @@ void weapons_hud(int cockpit, int level)
     }
     snprintf(buf, sizeof buf, "GUN %d", W.gun_rounds);
     gfx_text(px + 12, py + 28, 15, W.gun_rounds ? RGB(235, 242, 250) : RGB(255, 100, 90), buf);
-    snprintf(buf, sizeof buf, "%s x%d", WPN_NAME[W.sel], weapons_count(W.sel));
+    snprintf(buf, sizeof buf, "%s x%d", wname(W.sel), weapons_count(W.sel));
     gfx_text_r(px + w - 12, py + 28, 15, weapons_count(W.sel) ? RGB(120, 210, 255) : RGB(150, 170, 190), buf);
     char line[64];
     unsigned col = RGB(150, 170, 190);
@@ -2942,4 +3026,34 @@ void weapons_hud(int cockpit, int level)
                      : W.armed ? "Weapons work once you're in the air"
                      : "Pause menu: Load weapons (when parked)";
     fit_text(px + 12, py + 69, 12, w - 24, RGB(150, 170, 190), hint);
+}
+
+/* ---- the Apache's turret and its gunner (gunner.c) ---- */
+void weapons_set_turret(float az, float el)
+{
+    W.tur_az = az; W.tur_el = el;
+    model_set_turret(az, el);
+}
+void weapons_turret(float *az, float *el) { *az = W.tur_az; *el = W.tur_el; }
+void weapons_gunner_trigger(int on)
+{
+    if (!apache()) return;
+    if (on && W.armed && W.gun_rounds > 0 && !G.ac.on_ground && !G.ac.crashed) W.firing = 1;
+    else if (!on) W.firing = 0;
+}
+int weapons_fire_hellfire(int target)
+{
+    if (!apache() || !W.armed || G.ac.crashed || weapons_count(WPN_MAVERICK) == 0) return 0;
+    if (target < 0 || target >= ntg || !tg[target].alive || tg[target].side) return 0;
+    int st = pick_station(STORE_HF4, W.side);
+    if (st < 0) return 0;
+    int keep = W.lock;
+    W.lock = target;
+    int i = proj_add(WPN_MAVERICK, st, 25);
+    W.lock = keep < 0 ? target : keep;
+    if (i < 0) return 0;
+    W.side ^= 1;
+    W.hf[st]--;
+    play_at(SND_HELLFIRE, G.ac.x, G.ac.y, G.ac.z, 0.9f, 3000);
+    return 1;
 }

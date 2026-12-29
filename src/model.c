@@ -7,11 +7,16 @@
 #include "scene.h"
 #include "a10_data.h"
 #include "f18_data.h"
+#include "ah64_data.h"
+#include "heli.h"
+/* where the back cockpit ends and the front one starts (the body is cut there for the back seat) */
+#define AH64_BACK_PIT_Z 2.76f   /* just past the clear blast shield between the seats */
 #include "carrier.h"
 #include "exchange.h"
 #ifdef WARTHOG_PC
 #include "a10_pc_data.h"
 #include "f18_pc_data.h"
+#include "ah64_pc_data.h"
 #endif
 
 static int g_canopy_gone;   /* the canopy was blown off (an ejection) */
@@ -413,6 +418,50 @@ static void init_meshes(PlaneModel *pm)
     mesh_init(&pm->gun, NULL, 0);
     mesh_init(&pm->pylons, NULL, 0);
     mesh_init(&pm->hook, NULL, 0);
+    mesh_init(&pm->rotor, NULL, R3D_TWO_SIDED);
+    mesh_init(&pm->trotor, NULL, R3D_TWO_SIDED);
+    mesh_init(&pm->rotor_disc, NULL, R3D_HALF | R3D_TWO_SIDED | R3D_NO_ZWRITE);
+    mesh_init(&pm->fus_in, NULL, 0);
+}
+
+/* the Apache: the Blender model, its rotors, and a faint disc where the blades blur */
+static void build_ah64(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P, const A10Mesh *rotor, const A10Mesh *trotor)
+{
+    build_a10_blender(pm, s, P, AH64_HINGES, AH64_LIGHTS);
+    /* the turret is the body's dark green-grey, not the A-10 gun's black */
+    mesh_free(&pm->gun);
+    mesh_init(&pm->gun, NULL, 0);
+    mesh_from_data(&pm->gun, &P[A10_GUN]);
+    mesh_from_data(&pm->rotor, rotor);
+    mesh_from_data(&pm->trotor, trotor);
+    copy3(pm->rotor_hub, AH64_ROTOR_HUB);
+    copy3(pm->trotor_hub, AH64_TROTOR_HUB);
+    copy3(pm->gun_pivot, AH64_GUN_PIVOT);
+    /* the blur: a thin disc, darker towards the tips where the blades sweep the most air */
+    const float R = 7.3f, y = AH64_ROTOR_HUB[1] + 0.05f;
+    int c0 = mesh_vert(&pm->rotor_disc, 0, y, 0, 0, 0, 0, RGB(40, 42, 40));
+    for (int k = 0; k < 24; k++) {
+        float a = k * 6.2831853f / 24;
+        mesh_vert(&pm->rotor_disc, R * sinf(a), y, R * cosf(a), 0, 0, 0, RGB(70, 72, 68));
+    }
+    for (int k = 0; k < 24; k++) mesh_tri(&pm->rotor_disc, c0, c0 + 1 + k, c0 + 1 + (k + 1) % 24);
+    pm->span = 5.2f;   /* the stub wings */
+    /* the body seen from the back seat: all but the back cockpit (its own panel, seat, pilot and
+     * frames), which the cockpit draws itself, so the front cockpit, the gunner, the nose and the
+     * turret are seen past the panel */
+    const Mesh *f = &pm->fus;
+    Mesh *fi = &pm->fus_in;
+    for (int i = 0; i < f->nv; i++) {
+        const MVert *v = &f->v[i];
+        int k = mesh_vert(fi, v->p[0], v->p[1], v->p[2], v->n, v->u, v->v, RGB(v->c[0], v->c[1], v->c[2]));
+        fi->v[k].glow = v->glow;
+    }
+    for (int i = 0; i + 2 < f->ni; i += 3) {
+        const float *a = f->v[f->idx[i]].p, *b = f->v[f->idx[i + 1]].p, *c = f->v[f->idx[i + 2]].p;
+        float mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, mz = (a[2] + b[2] + c[2]) / 3;
+        if (fabsf(mx) < 0.62f && my > -0.35f && my < 1.5f && mz > 0.8f && mz < AH64_BACK_PIT_Z) continue;
+        mesh_tri(fi, f->idx[i], f->idx[i + 1], f->idx[i + 2]);
+    }
 }
 
 static void build(PlaneModel *pm, int type)
@@ -438,6 +487,19 @@ static void build(PlaneModel *pm, int type)
         build_cabin(fm, s);
         fm->built = 1;
         return;
+    }
+    if (type == PLANE_AH64) {
+        build_ah64(pm, s, AH64_PARTS, &AH64_ROTOR, &AH64_TROTOR);
+        build_cabin(pm, s);
+        pm->built = 1;
+#ifdef WARTHOG_PC
+        PlaneModel *hm = &g_hi[type];
+        init_meshes(hm);
+        build_ah64(hm, s, AH64_PARTS_HI, &AH64_ROTOR_HI, &AH64_TROTOR_HI);
+        build_cabin(hm, s);
+        hm->built = 1;
+#endif
+        return;   /* far away it is drawn as it is: only the player flies one */
     }
     if (type == PLANE_F18) {
         build_a10_blender(pm, s, F18_PARTS, F18_HINGES, F18_LIGHTS);
@@ -907,6 +969,10 @@ const Mesh *model_store(int store)
         mesh_init(&g_stores[STORE_FUEL], NULL, 0);
         mesh_tube(&g_stores[STORE_FUEL], 7, z, y, r, r, 8, 0, RGB(150, 154, 156), NULL, 1);
         mesh_box(&g_stores[STORE_FUEL], 0, -0.06f, 0.2f, 0.06f, 0.06f, 0.9f, RGB(120, 124, 126));   /* sway brace */
+        mesh_init(&g_stores[STORE_HF4], NULL, 0);
+        mesh_from_data(&g_stores[STORE_HF4], &AH64_HF4);
+        mesh_init(&g_stores[STORE_M261], NULL, 0);
+        mesh_from_data(&g_stores[STORE_M261], &AH64_M261);
         g_stores_built = 1;
     }
     return &g_stores[store];
@@ -917,12 +983,16 @@ const Mesh *model_store(int store)
 static const Mesh *model_store_hi(int store)
 {
     if (store <= STORE_NONE || store >= STORE_ALL) return NULL;
-    if (store >= NUM_STORES) return model_store(store);
+    if (store == STORE_FUEL) return model_store(store);
     if (!g_stores_hi_built) {
         for (int i = 1; i < NUM_STORES; i++) {
             mesh_init(&g_stores_hi[i], NULL, 0);
             mesh_from_data(&g_stores_hi[i], &A10_STORES_HI[i].mesh);
         }
+        mesh_init(&g_stores_hi[STORE_HF4], NULL, 0);
+        mesh_from_data(&g_stores_hi[STORE_HF4], &AH64_HF4_HI);
+        mesh_init(&g_stores_hi[STORE_M261], NULL, 0);
+        mesh_from_data(&g_stores_hi[STORE_M261], &AH64_M261_HI);
         g_stores_hi_built = 1;
     }
     return &g_stores_hi[store];
@@ -971,6 +1041,8 @@ void model_glow(double x, double y, double z, float size, int r, int g, int b)
 static void draw_ladder(const Xform *xf);
 static float g_gun_spin;
 void model_set_gun_spin(float a) { g_gun_spin = a; }
+static float g_turret_az, g_turret_el;
+void model_set_turret(float az, float el) { g_turret_az = az; g_turret_el = el; }
 
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time)
 {
@@ -990,11 +1062,18 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
 #ifdef WARTHOG_PC
     else if (g_hi[a->type].built && pc_plane_hi()) { pm = &g_hi[a->type]; hi = 1; }   /* the wings and weapons seen from the cockpit */
 #endif
-    if (!inside) {
-        mesh_draw(&pm->fus, xf);
-        mesh_draw(&pm->glass, xf);
+    /* (from the Apache's back seat the front cockpit, the nose and the turret are in view) */
+    if (!inside || a->type == PLANE_AH64) {
+        mesh_draw(inside && pm->fus_in.ni ? &pm->fus_in : &pm->fus, xf);
+        if (!inside) mesh_draw(&pm->glass, xf);
         Xform t;
-        if (pm->gun.nv) {
+        if (pm->gun.nv && a->type == PLANE_AH64) {
+            /* the Apache's turret turns where the gunner (or the pilot's helmet) looks */
+            Xform t1;
+            xf_local(&t1, xf, pm->gun_pivot[0], pm->gun_pivot[1], pm->gun_pivot[2], 1, g_turret_az);
+            xf_local(&t, &t1, pm->gun_pivot[0], pm->gun_pivot[1], pm->gun_pivot[2], 0, g_turret_el);
+            mesh_draw(&pm->gun, &t);
+        } else if (pm->gun.nv) {
             /* the barrels turn while the gun fires */
             xf_local(&t, xf, pm->gun_hinge[0], pm->gun_hinge[1], pm->gun_hinge[2], 2, g_gun_spin);
             mesh_draw(&pm->gun, &t);
@@ -1008,7 +1087,9 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             mesh_draw(&pm->rud2, &t);
         }
         if (pm->canopy.nv && !g_canopy_gone) {
-            xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 0, a->canopy * 0.5f);
+            /* (the Apache's door is hinged along its top, on the right side, and swings up and out) */
+            if (a->type == PLANE_AH64) xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 2, a->canopy * 1.1f);
+            else xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 0, a->canopy * 0.5f);
             mesh_draw(&pm->canopy, &t);
         }
         if (s->retract && a->gear > 0.02f) {
@@ -1042,6 +1123,21 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
         mesh_draw(&pm->ail[side], &t);
         xf_local(&t, xf, pm->flap_hinge[side][0], pm->flap_hinge[side][1], pm->flap_hinge[side][2], 0, -a->flaps * 0.26f);
         mesh_draw(&pm->flap[side], &t);
+    }
+    /* the Apache's rotors: blades turning; once up to speed they blur into a faint disc */
+    if (pm->rotor.nv) {
+        float nr = a->type == PLANE_AH64 ? heli_nr() : 0;
+        Xform r;
+        xf_local(&r, xf, pm->rotor_hub[0], pm->rotor_hub[1], pm->rotor_hub[2], 1, a->prop_spin);
+        if (nr > 0.55f) {
+            mesh_draw_ex(&pm->rotor, &r, NULL, pm->rotor.flags | R3D_HALF | R3D_NO_ZWRITE, 0.7f);
+            mesh_draw_ex(&pm->rotor_disc, xf, NULL, pm->rotor_disc.flags, inside ? 0.25f : 0.5f * nr);
+        } else mesh_draw(&pm->rotor, &r);
+        if (!inside) {
+            xf_local(&r, xf, pm->trotor_hub[0], pm->trotor_hub[1], pm->trotor_hub[2], 0, a->prop_spin * 4.6f);
+            if (nr > 0.55f) mesh_draw_ex(&pm->trotor, &r, NULL, pm->trotor.flags | R3D_HALF | R3D_NO_ZWRITE, 0.6f);
+            else mesh_draw(&pm->trotor, &r);
+        }
     }
     /* propellers: blades when slow, a see-through blur when fast */
     for (int i = 0; i < pm->nprops; i++) {
@@ -1371,6 +1467,14 @@ void model_seated_pose(PilotPose *p)
     p->lean = 0.08f;
     p->arm[0] = p->arm[1] = 0.75f;
     p->leg[0] = p->leg[1] = 1.45f;
+}
+
+void model_seated_pose_at(PilotPose *p, const float *eye)
+{
+    model_seated_pose(p);
+    float e[3];
+    model_pilot_eye(p, PILOT_EYE_FWD, e);
+    for (int i = 0; i < 3; i++) p->pos[i] += eye[i] - e[i];
 }
 
 void model_draw_pilot(const Xform *plane, const PilotPose *p)

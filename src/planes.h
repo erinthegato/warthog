@@ -1,4 +1,5 @@
-/* planes.h - the planes in the game (the A-10 and the F/A-18E): how they fly and how they look */
+/* planes.h - the planes in the game (the A-10, the F/A-18E and the AH-64D Apache helicopter):
+ * how they fly and how they look */
 #ifndef PLANES_H
 #define PLANES_H
 
@@ -54,11 +55,13 @@ typedef struct {
     int unlock_points;
     float range_km;            /* rough range with full tanks, used to pick jobs */
     float value;               /* repair costs are a share of this ($) */
+    int heli;                  /* 1 = a helicopter: heli.c flies it (rotor, collective, hover) */
 } PlaneSpec;
 
-#define NUM_PLANES 2
+#define NUM_PLANES 3
 #define PLANE_A10 0
 #define PLANE_F18 1
+#define PLANE_AH64 2
 /* the throttle past this lights the afterburners (planes that have them) */
 #define AB_DETENT 0.95f
 extern const PlaneSpec PLANES[NUM_PLANES];

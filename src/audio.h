@@ -29,6 +29,8 @@ enum {
     SND_VOICE_CALM,     /* radio chatter under a message: a steady voice (made-up syllables, not words) */
     SND_VOICE_URGENT,   /* a quick voice with battle noise behind it */
     SND_VOICE_DEEP,     /* a low, smooth voice */
+    SND_AH_ROTOR,       /* inside the Apache: blade slap, turbines and gearbox */
+    SND_CHAINGUN,       /* the Apache's M230 30 mm chain gun firing */
     SND_NUM_LOOPS,
     /* sounds that play once */
     SND_THUNDER = SND_NUM_LOOPS, SND_GEAR, SND_TOUCHDOWN, SND_CRASH, SND_FOOTSTEP,
@@ -45,6 +47,7 @@ enum {
     SND_RADIO_ON, SND_RADIO_OFF,   /* the radio squelch opening and closing */
     SND_EJECT,          /* the canopy blowing off and the seat's rocket */
     SND_CHUTE,          /* the parachute snapping open */
+    SND_HELLFIRE,       /* a Hellfire leaving the Apache's rail */
     SND_COUNT
 };
 

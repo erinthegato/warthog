@@ -13,6 +13,8 @@
 #include <time.h>
 #include "../src/testlog.h"
 #include "../src/game.h"
+#include "../src/heli.h"
+#include "../src/gunner.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
 #include "../src/cdu.h"
@@ -67,6 +69,7 @@ static void frame(void)
 
 static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame(); }
 static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held &= ~b; frame(); }
+static void hold(unsigned b, float secs) { in.pressed |= b; in.held |= b; run(secs); in.held &= ~b; }
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
 
 /* a button of the round menu in the bottom right corner: open its rings, then tap the button
@@ -115,6 +118,221 @@ static void snap(const char *name)
     soft_save_ppm(p);
 }
 
+
+/* the AH-64D's flight model on its own (no pictures): lift-off, hover, forward flight, landing */
+static float heli_fly(Aircraft *a, Controls *c, float secs, float *max_tq)
+{
+    for (int i = 0; i < (int)(secs * 60); i++) {
+        ac_step(a, 1 / 60.0f, c, &G.env);
+        if (max_tq && heli_torque() > *max_tq) *max_tq = heli_torque();
+        if (a->crashed) break;
+    }
+    return (float)(a->y - PLANES[a->type].gear_h - world_height(a->x, a->z));
+}
+
+static void heli_physics_test(const Airport *ap)
+{
+    printf("apache flight model\n");
+    static Aircraft h;
+    Aircraft *a = &h;
+    Controls c = {0};
+    ac_init(a, PLANE_AH64, ap->x, ap->z, ap->hdg);
+    a->assist = 1;
+    a->throttle = 0.5f;
+    float agl = heli_fly(a, &c, 3, NULL);
+    printf("  on the pad: %.2f m, Nr %.0f%%, torque %.0f%%, pitch %.1f deg\n", agl, heli_nr() * 100, heli_torque() * 100, a->pitch * 57.3f);
+    CHECK(a->on_ground && !a->crashed && fabsf(heli_nr() - 1) < 0.02f, "the Apache sits on the pad with the rotor turning");
+    /* collective up: off it goes */
+    a->throttle = 1.0f;
+    float tq = 0;
+    agl = heli_fly(a, &c, 4, &tq);
+    printf("  lever up 4 s: %.1f m up, climbing %.1f m/s, max torque %.0f%%\n", agl, a->vs, tq * 100);
+    CHECK(!a->on_ground && agl > 10 && !a->crashed, "collective up lifts it off (%.1f m)", agl);
+    CHECK(tq < 1.02f, "easy flying keeps the torque under 100%% (%.0f%%)", tq * 100);
+    /* lever in the middle: it holds the height, stick let go: it hovers */
+    a->throttle = 0.5f;
+    heli_fly(a, &c, 6, NULL);
+    double y0 = a->y;
+    agl = heli_fly(a, &c, 6, NULL);
+    printf("  hover: %.1f m up, height moved %.2f m in 6 s, ground speed %.2f m/s, torque %.0f%%\n", agl, a->y - y0, ac_speed(a), heli_torque() * 100);
+    CHECK(fabs(a->y - y0) < 1.5 && ac_speed(a) < 1.0f, "lever and stick in the middle: it hovers in place");
+    CHECK(heli_torque() > 0.5f && heli_torque() < 0.9f, "hovering takes about two thirds torque (%.0f%%)", heli_torque() * 100);
+    CHECK(heli_hovering(), "the hover hold says it's holding");
+    /* stick forward: it speeds up to cruise */
+    c.pitch = -0.6f;
+    heli_fly(a, &c, 10, NULL);
+    c.pitch = 0;
+    float top = 0;
+    tq = 0;
+    for (int k = 0; k < 20; k++) { heli_fly(a, &c, 1, &tq); if (ac_speed(a) > top) top = ac_speed(a); }
+    agl = heli_fly(a, &c, 0, NULL);
+    printf("  stick forward: %.0f m/s (%.0f knots), %.0f m up, pitch %.1f deg, torque %.0f%%\n", top, top * 1.944f, agl, a->pitch * 57.3f, heli_torque() * 100);
+    CHECK(top > 35 && top < 95 && !a->crashed && agl > 3, "stick forward flies it along at speed (%.0f m/s)", top);
+    /* a turn: stick right, it banks and turns */
+    float h0 = a->heading;
+    c.roll = 0.6f;
+    heli_fly(a, &c, 4, NULL);
+    c.roll = 0;
+    heli_fly(a, &c, 2, NULL);
+    float dh = a->heading - h0;
+    while (dh > 3.14159f) dh -= 6.28318f;
+    while (dh < -3.14159f) dh += 6.28318f;
+    printf("  turn: heading moved %.0f deg, bank now %.1f deg\n", dh * 57.3f, a->bank * 57.3f);
+    CHECK(dh > 0.3f && fabsf(a->bank) < 0.1f && !a->crashed, "stick right turns it right, and it levels off");
+    /* stick back to slow down, then let go: it stops and hovers */
+    c.pitch = 0.5f;
+    heli_fly(a, &c, 6, NULL);
+    c.pitch = 0;
+    for (int k = 0; k < 40 && ac_speed(a) > 0.5f; k++) heli_fly(a, &c, 1, NULL);
+    printf("  slowed and let go: %.2f m/s, %.1f m up\n", ac_speed(a), heli_fly(a, &c, 0, NULL));
+    CHECK(ac_speed(a) < 1.0f && !a->crashed, "let go at low speed, it stops and hovers (%.1f m/s)", ac_speed(a));
+    /* collective down: it settles onto the ground gently */
+    a->throttle = 0.0f;
+    float min_vs = 0;
+    for (int i = 0; i < 60 * 60 && !a->on_ground && !a->crashed; i++) {
+        ac_step(a, 1 / 60.0f, &c, &G.env);
+        if (a->vs < min_vs) min_vs = a->vs;
+    }
+    printf("  lever down: landed %s, touchdown %.2f m/s, fastest descent %.1f m/s\n", a->on_ground ? "yes" : "no", a->touchdown_vs, min_vs);
+    CHECK(a->on_ground && !a->crashed && a->touchdown_vs > -1.5f, "lever down sets it down gently (%.2f m/s)", a->touchdown_vs);
+    heli_fly(a, &c, 3, NULL);
+    CHECK(a->on_ground && !a->crashed, "it stays down on the ground");
+
+    /* easy flying off: the lever is the collective itself, the stick turns it */
+    ac_init(a, PLANE_AH64, ap->x, ap->z, ap->hdg);
+    a->assist = 0;
+    a->throttle = 0.75f;
+    heli_fly(a, &c, 3, NULL);
+    agl = heli_fly(a, &c, 0, NULL);
+    printf("  realistic, lever 75%%: %.1f m up, torque %.0f%%, Nr %.0f%%, yaw rate %.2f\n", agl, heli_torque() * 100, heli_nr() * 100, a->rate[2]);
+    CHECK(!a->on_ground && !a->crashed, "realistic: raising the lever lifts it off");
+    /* more pull than the engines can give: the rotor slows */
+    a->throttle = 1.0f;
+    heli_fly(a, &c, 3, NULL);
+    printf("  realistic, lever full: climbing %.1f m/s, ", a->vs);
+    printf("torque %.0f%%, Nr %.0f%%, warnings %d\n", heli_torque() * 100, heli_nr() * 100, heli_warn());
+    CHECK(heli_warn() & (HW_TORQUE | HW_LOW_RPM), "pulling the lever all the way overtorques the engines");
+    /* engines out: lever down, the rotor keeps turning in the descent (autorotation) */
+    a->eng_state[0] = a->eng_state[1] = SYS_OFF;
+    a->engine_on = 0;
+    a->throttle = 0.1f;
+    heli_fly(a, &c, 2, NULL);
+    printf("  engines out, lever down: Nr %.0f%%, falling %.1f m/s\n", heli_nr() * 100, a->vs);
+}
+
+
+/* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
+static void apache_cockpit_test(void);
+static void apache_gunner_test(void);
+static void apache_test(void)
+{
+    printf("apache\n");
+    int assist0 = G.set.assist;
+    G.set.assist = 0;   /* easy flying */
+    G.mode = M_TITLE;
+    run(0.2f);
+    int r = ui_title_row("Apache (AH-64D)");
+    CHECK(r >= 0, "the main menu should have an Apache row");
+    if (r < 0) return;
+    tap(SCREEN_W / 2, 156 + r * 34 + 17);
+    run(0.5f);
+    Aircraft *a = &G.ac;
+    CHECK(G.mode == M_FLY && G.practice == PR_APACHE && a->type == PLANE_AH64, "Apache should put you in the AH-64D (mode %d type %d)", G.mode, a->type);
+    if (a->type != PLANE_AH64) return;
+    printf("  start: eng %d %d n %.2f %.2f, Nr %.2f, assist %d, lever %.2f\n", a->eng_state[0], a->eng_state[1], a->eng_n[0], a->eng_n[1], heli_nr(), a->assist, a->throttle);
+    CHECK(a->on_ground && heli_nr() > 0.98f, "the Apache starts on the ground, rotor turning");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(1);
+    snap("320_apache_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.5f);
+    snap("321_apache_orbit");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.5f);
+    snap("322_apache_cockpit");
+    apache_cockpit_test();
+    /* D-pad up lifts it off; let go and it holds a hover */
+    hold(BTN_UP, 2.5f);
+    run(6);
+    float agl = (float)(a->y - PLANES[PLANE_AH64].gear_h - world_height(a->x, a->z));
+    printf("  after D-pad up and let go: %.1f m up, %.1f m/s, collective lever %.2f\n", agl, ac_speed(a), a->throttle);
+    CHECK(!a->on_ground && !a->crashed && agl > 3, "D-pad up lifts the Apache off (%.1f m)", agl);
+    CHECK(fabsf(a->throttle - 0.5f) < 0.02f, "let go, the collective springs back to the middle");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(0.5f);
+    snap("323_apache_hover_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.5f);
+    snap("324_apache_hover_orbit");
+    apache_gunner_test();
+    G.set.assist = assist0;
+}
+
+/* the Apache's gunner: he calls a contact, shoots the gun when weapons free, and fires a Hellfire on
+ * your word; the rockets and the turret's gun work from the pilot's buttons too */
+static void apache_gunner_test(void)
+{
+    Aircraft *a = &G.ac;
+    float fx = a->rot[6], fz = a->rot[8], fl = sqrtf(fx * fx + fz * fz);
+    fx /= fl; fz /= fl;
+    float hdg = atan2f(fx, fz);
+    printf("  gunner: rounds %d, rockets %d, Hellfires %d\n", weapons_gun_rounds(), weapons_count(WPN_ROCKETS), weapons_count(WPN_MAVERICK));
+    CHECK(weapons_gun_rounds() == 1200, "the Apache carries 1,200 rounds of 30 mm (%d)", weapons_gun_rounds());
+    CHECK(weapons_count(WPN_MAVERICK) == 8 && weapons_count(WPN_ROCKETS) == 38, "two Hellfire racks and two Hydra pods (%d, %d)",
+          weapons_count(WPN_MAVERICK), weapons_count(WPN_ROCKETS));
+    CHECK(!strcmp(weapons_name(WPN_MAVERICK), "HELLFIRE"), "the Apache's missile is called the Hellfire");
+    {
+        /* the loadout screen: Apache racks only on its four pylons, and its own ready-made loadouts */
+        unsigned char keep[AC_STATIONS];
+        memcpy(keep, a->stores, sizeof keep);
+        const int *l0 = loadout_station_stores(0), *l1 = loadout_station_stores(1);
+        CHECK(l0[0] == STORE_NONE && l0[1] == -1, "no pylon at the Apache's station 1");
+        CHECK(l1[1] == STORE_HF4 && l1[2] == STORE_M261 && l1[3] == -1, "an Apache pylon takes Hellfires or a Hydra pod");
+        loadout_apply(a, LO_TANK);
+        weapons_reload();
+        CHECK(weapons_count(WPN_MAVERICK) == 16 && weapons_count(WPN_ROCKETS) == 0, "tank hunter: 16 Hellfires (%d)", weapons_count(WPN_MAVERICK));
+        CHECK(strstr(loadout_name(LO_TANK), "Hellfire") != NULL, "the Apache's loadouts have their own names (%s)", loadout_name(LO_TANK));
+        memcpy(a->stores, keep, sizeof keep);
+        weapons_reload();
+    }
+    int truck = weapons_add_target(TGT_TRUCK, a->x + fx * 900, a->z + fz * 900, hdg);
+    int tank = weapons_add_target(TGT_TANK, a->x + fx * 3200 + fz * 300, a->z + fz * 3200 - fx * 300, hdg);
+    run(3.5f);
+    CHECK(gunner_target() == truck, "the gunner watches the nearest enemy (%d, truck %d)", gunner_target(), truck);
+    CHECK(gunner_mode() == GN_HOLD, "the gunner starts holding fire");
+    int r0 = weapons_gun_rounds();
+    run(2);
+    CHECK(weapons_gun_rounds() == r0, "holding fire, he doesn't shoot");
+    CHECK(radio_station_ok(RS_WING) && !strcmp(radio_station_name(RS_WING), "Front seat (gunner)"), "the radio has a Front seat page in the Apache");
+    weapons_set_armed(1);
+    CHECK(weapons_armed(), "master arm works in the Apache");
+    CHECK(gunner_order(GO_FREE) && gunner_mode() == GN_FREE, "weapons free");
+    const Target *tl;
+    weapons_targets(&tl);
+    for (int i = 0; i < 40 && tl[truck].alive; i++) run(0.5f);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    printf("  weapons free: %d rounds fired, truck %s, gunner kills %d\n", r0 - weapons_gun_rounds(), tl[truck].alive ? "alive" : "dead", gunner_kills());
+    CHECK(weapons_gun_rounds() < r0, "weapons free, he shoots the gun");
+    CHECK(!tl[truck].alive, "his 30 mm gets the truck at 900 m");
+    CHECK(gunner_kills() >= 1, "and he counts it");
+    int hf = weapons_count(WPN_MAVERICK);
+    weapons_set_lock(tank);
+    CHECK(gunner_order(GO_HELLFIRE), "Hellfire on the locked tank");
+    CHECK(weapons_count(WPN_MAVERICK) == hf - 1, "one Hellfire gone (%d)", weapons_count(WPN_MAVERICK));
+    run(0.4f);
+    snap("330_apache_hellfire");
+    for (int i = 0; i < 30 && tl[tank].alive; i++) run(0.5f);
+    CHECK(!tl[tank].alive, "the Hellfire kills the tank at 3.2 km");
+    /* the pilot's rockets: O fires a pair */
+    weapons_select(WPN_ROCKETS);
+    int rk = weapons_count(WPN_ROCKETS);
+    press(BTN_CIRCLE);
+    run(0.3f);
+    CHECK(weapons_count(WPN_ROCKETS) == rk - 2, "O fires a pair of Hydras (%d)", weapons_count(WPN_ROCKETS));
+    gunner_order(GO_HOLD);
+    weapons_set_armed(0);
+}
+
 /* the F/A-18E and the supercarrier: the main menu's Carrier row, the catapult, the wires */
 static void carrier_test(void)
 {
@@ -124,7 +342,7 @@ static void carrier_test(void)
     int cr = ui_title_row("Carrier (F/A-18E)");
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
-    tap(SCREEN_W / 2, 156 + cr * 38 + 19);
+    tap(SCREEN_W / 2, 156 + cr * 34 + 17);
     run(0.5f);
     Aircraft *a = &G.ac;
     CHECK(G.mode == M_FLY && G.practice == PR_CARRIER, "Carrier should put you in the jet (mode %d)", G.mode);
@@ -357,6 +575,48 @@ static int look_tap(int act)
         }
     look(by, bp);
     return tap_action(act);
+}
+
+/* the Apache's back seat: the panel, the collective and consoles, the master arm, the screens */
+static void apache_cockpit_test(void)
+{
+    Aircraft *a = &G.ac;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, -0.2f);
+    run(0.5f);
+    snap("325_apache_panel");
+    look(-0.8f, -0.65f);
+    run(0.3f);
+    snap("326_apache_left");
+    look(0.8f, -0.65f);
+    run(0.3f);
+    snap("327_apache_right");
+    look(0, 0.1f);
+    run(0.3f);
+    snap("328_apache_ahead");
+    look(0, -0.2f);
+    run(0.2f);
+    int arm = weapons_armed();
+    CHECK(tap_action(ACT_MASTER_ARM), "the Apache's master arm switch is on view");
+    run(0.2f);
+    CHECK(weapons_armed() != arm, "tapping master arm turns it (%d)", weapons_armed());
+    if (weapons_armed() != arm) game_action(ACT_MASTER_ARM, 0);
+    CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "the APU fire button is on view");
+    CHECK(panels_get(SW_FIRE_APU), "pressing the APU fire button sets it");
+    game_action(ACT_PANEL0 + SW_FIRE_APU, 0);
+    CHECK(tap_action(ACT_MFD_R), "the right screen is on view");
+    run(0.3f);
+    snap("329_apache_eng_page");
+    tap(60, 300);
+    CockpitTag t[96];
+    soft_draw = 1; frame(); soft_draw = 0;
+    int n = cockpit_tags(a, t, 96), coll = 0;
+    look(-0.5f, -0.7f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    n = cockpit_tags(a, t, 96);
+    for (int i = 0; i < n; i++) if (!strcmp(t[i].text, "COLLECTIVE")) coll = 1;
+    CHECK(coll, "the collective is seen looking down to the left");
+    look(0, 0);
 }
 
 /* the switch panels: armament, flight controls, countermeasures, electrics, oxygen, radio, fire handles */
@@ -5998,12 +6258,12 @@ int main(int argc, char **argv)
         CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
               "the main menu should list Training, Free flight, Settings and Controls");
         CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
-        tap(SCREEN_W / 2, 156 + tr * 38 + 19);
+        tap(SCREEN_W / 2, 156 + tr * 34 + 17);
         CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
         snap("01b_training_from_menu");
         press(BTN_CIRCLE);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
-        tap(SCREEN_W / 2, 156 + fr * 38 + 19);
+        tap(SCREEN_W / 2, 156 + fr * 34 + 17);
         run(2);
         CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
         CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
@@ -6024,6 +6284,12 @@ int main(int argc, char **argv)
     }
 
     if (!getenv("WARTHOG_ONLY") || !strcmp(getenv("WARTHOG_ONLY"), "carrier")) carrier_test();
+    if (!getenv("WARTHOG_ONLY")) {
+        apache_test();
+        Airport hap;
+        world_start_airport(&hap);
+        heli_physics_test(&hap);
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "carrier")) {
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
@@ -6034,6 +6300,18 @@ int main(int argc, char **argv)
     game_new();
     run(1);
     G.set.crew = 0;   /* the older checks want the loadout and fuel done at once; crew_test turns the crew on */
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "apache")) {
+        apache_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "heli")) {
+        Airport sap;
+        world_start_airport(&sap);
+        heli_physics_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
         /* a quick run of just the ejection and crash landing checks */
         Airport sap;

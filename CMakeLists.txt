@@ -43,6 +43,9 @@ add_executable(${PROJECT_NAME}
   src/audio.c
   src/a10_data.c
   src/f18_data.c
+  src/ah64_data.c
+  src/heli.c
+  src/gunner.c
   src/carrier.c
   src/weapons.c
   src/eject.c
@@ -162,4 +165,7 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/voice_deep.ogg snd/voice_deep.ogg
   FILE snd/eject.ogg snd/eject.ogg
   FILE snd/chute.ogg snd/chute.ogg
+  FILE snd/ah_rotor.ogg snd/ah_rotor.ogg
+  FILE snd/chaingun.ogg snd/chaingun.ogg
+  FILE snd/hellfire.ogg snd/hellfire.ogg
 )

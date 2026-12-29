@@ -8,6 +8,8 @@
 #include "game.h"
 #include "career.h"
 #include "weapons.h"
+#include "heli.h"
+#include "gunner.h"
 #include "eject.h"
 #include "migs.h"
 #include "campaign.h"
@@ -274,7 +276,7 @@ static int save_ok(const SaveData *d)
     if (!isfinite(a->fuel) || !isfinite(a->throttle) || a->flaps < 0 || a->flaps > 2) return 0;
     if (a->apu_state < SYS_OFF || a->apu_state > SYS_RUN || a->ap_mode < AP_HDG || a->ap_mode > AP_NAV) return 0;
     for (int e = 0; e < 2; e++) if (a->eng_state[e] < SYS_OFF || a->eng_state[e] > SYS_RUN) return 0;
-    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] > STORE_FUEL) return 0;
+    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] >= STORE_ALL) return 0;
     if (a->cockpit_lt < 0 || a->cockpit_lt > 3) return 0;
     /* the jet's moving parts and settings: anything far outside what the game ever writes is a damaged file */
     if (!in_range(a->throttle, 0, 1.5f) || !in_range(a->gear, 0, 1) || !in_range(a->canopy, 0, 1) || !in_range(a->spd_brake, 0, 1)
@@ -350,7 +352,7 @@ int game_load(void)
     env_init(&G.env, d.env_time);
     G.env.mode = G.set.weather;
     G.money = d.money; G.points = d.points; G.deliveries = d.deliveries;
-    G.unlocked = d.unlocked | 1u; G.job = d.job; G.home_cell = d.home_cell;
+    G.unlocked = d.unlocked | 1u | (1u << PLANE_AH64);   /* the Apache is in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
     G.tc_idx = 0;
     G.mode = M_FLY;
     G.board_n = 0;
@@ -434,7 +436,7 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
     ac_init(&G.ac, type, x, z, ap->hdg);
     G.ac.fuel = s->fuel_max * fuel_frac;
     G.ac.payload = 0;
-    G.ac.throttle = 0;
+    G.ac.throttle = s->heli && G.set.assist == 0 ? 0.5f : 0;   /* the Apache's collective: easy flying rests it in the middle (hold), else down */
     G.ac.park_brake = 1;
     G.home_cell = ap->cell;
     weapons_set_armed(0);
@@ -471,7 +473,7 @@ void game_new(void)
     G.money = 600;
     G.points = 0;
     G.deliveries = 0;
-    G.unlocked = 1;
+    G.unlocked = 1 | (1u << PLANE_AH64);
     memset(&G.job, 0, sizeof G.job);
     G.tc_idx = 0;
     G.board_n = 0;
@@ -524,7 +526,7 @@ void game_practice(int kind)
     Airport ap;
     world_start_airport(&ap);
     carrier_reset();
-    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : PLANE_A10, 0.8f);
+    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
     weapons_reset();
     eject_reset();
     campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
@@ -560,6 +562,11 @@ void game_practice(int kind)
         a->throttle = 0.75f;
         G.chase_hdg = ap.hdg;
         toast(RGB(200, 230, 255), "Free flight from %s. Fly anywhere: nothing is saved.", ap.name);
+    } else if (kind == PR_APACHE) {
+        /* the Apache on the runway's end with the rotor turning; the war's front is quiet */
+        G.chase_hdg = G.ac.heading;
+        toast(RGB(200, 230, 255), G.set.assist == 0 ? "Apache, rotor turning. Hold D-pad up to lift off; let go to hover."
+                                                     : "Apache, rotor turning. D-pad up raises the collective: lift off gently.");
     } else if (kind == PR_CARRIER) {
         /* the Super Hornet on the carrier's catapult, out at sea off the main base */
         if (carrier_place(ap.x, ap.z)) {
@@ -596,7 +603,7 @@ void game_recover(void)
         else toast(RGB(255, 200, 150), "A new Super Hornet is waiting at %s.", ap.name);
         return;
     }
-    place_at_airport(&ap, PLANE_A10, 0.8f);
+    place_at_airport(&ap, G.practice == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
     replay_end();
     eject_reset();
     training_stop();
@@ -608,7 +615,7 @@ void game_recover(void)
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
-    toast(RGB(255, 200, 150), "A new jet is waiting at %s, engines running.", ap.name);
+    toast(RGB(255, 200, 150), G.practice == PR_APACHE ? "A new Apache is waiting at %s, rotor turning." : "A new jet is waiting at %s, engines running.", ap.name);
     G.tc_idx = 0;
     G.mode = M_FLY;
     game_save();
@@ -951,6 +958,7 @@ void game_action(int act, int delta)
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
+        if (s->heli) { toast(RGB(200, 230, 255), G.set.assist == 0 ? "No autopilot: let go of the stick and collective and it hovers and holds height" : "No autopilot: Easy flying (Settings) holds the hover and height for you"); break; }
         if (a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off"); }
         else if (a->on_ground) toast(RGB(255, 210, 120), "Take off first, then switch on the autopilot");
         else if (a->type == PLANE_A10 && !panels_get(SW_EAC)) toast(RGB(255, 210, 120), "The autopilot needs EAC on (left console, in front of the throttles)");
@@ -1152,6 +1160,7 @@ static int hud_button(int b)
     case HB_LAUNCH: game_action(ACT_LAUNCH, 0); return 1;
     case HB_MARK: hmcs_mark(); return 1;
     case HB_WING:
+        if (G.ac.type == PLANE_AH64) { gunner_order(gunner_mode() == GN_HOLD ? GO_FREE : GO_HOLD); return 1; }
         weapons_wing_order(weapons_wing_state() != WG_ATTACK);
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.2f);
         return 1;
@@ -1204,6 +1213,7 @@ static void ext_flight(const Input *in, float dt, unsigned used)
     static int thr_follow;
     static float thr_ref = -1;
     int cut = a->thr_cut[0] || a->thr_cut[1];
+    if (PLANES[a->type].heli) h &= ~(unsigned)(EXT_THR_UP | EXT_THR_DOWN);   /* (the collective's own code takes them) */
     if (h & (EXT_THR_UP | EXT_THR_DOWN)) {
         thr_follow = 0;
         if ((p & EXT_THR_UP) && cut && a->throttle <= 0.001f) {
@@ -1289,6 +1299,24 @@ static void fly_input(const Input *in, float dt)
         if (in->pressed & BTN_DOWN) pad_action(ACT_ALT, -1);
         if (in->pressed & BTN_RIGHT) pad_action(ACT_HDG, 1);
         if (in->pressed & BTN_LEFT) pad_action(ACT_HDG, -1);
+    } else if (s->heli) {
+        /* the Apache: D-pad up/down is the collective, L/R the pedals. With easy flying on, the
+           collective springs back to the middle (hold height) when you let go, unless a throttle
+           lever is plugged in and holds it */
+        int lever = (in->ext_axes & EXT_AX_THROTTLE) != 0;
+        /* on the PC the throttle keys (W/S) and a stick's throttle buttons work like the D-pad */
+        int up = (in->held & BTN_UP) || (in->ext_held & EXT_THR_UP), down = (in->held & BTN_DOWN) || (in->ext_held & EXT_THR_DOWN);
+        if (a->assist && !lever) {
+            if (up) a->throttle = fminf(1, fmaxf(a->throttle, 0.5f) + dt * 1.2f);
+            else if (down) a->throttle = fmaxf(0, fminf(a->throttle, 0.5f) - dt * 1.2f);
+            else a->throttle += (0.5f - a->throttle) * fminf(1, dt * 6);
+        } else {
+            if (up) a->throttle = fminf(1, a->throttle + dt * 0.35f);
+            if (down) a->throttle = fmaxf(0, a->throttle - dt * 0.35f);
+        }
+        if ((in->held & BTN_L) && !(used & BTN_L)) G.ctl.yaw = -1;
+        if ((in->held & BTN_R) && !(used & BTN_R)) G.ctl.yaw = 1;
+        if (up && a->park_brake && a->on_ground) a->park_brake = 0;
     } else {
         /* D-pad up/down: both throttles. From OFF, the first push up moves them to IDLE */
         int cut = a->thr_cut[0] || a->thr_cut[1];
@@ -2361,6 +2389,26 @@ static void sounds_update(float dt)
             /* the stall warning tone starts in the buffet, a little before the stall itself */
             if (!a->on_ground && !a->crashed && (a->stall || a->buffet > 0.3f)) want[SND_STALL] = a->stall ? 0.55f : 0.35f;
         }
+        /* the Apache: the rotor's slap, the turbines and the gearbox instead of jet engines. The blade
+         * rate and the whine follow the rotor's speed; pulling more collective (more torque) makes the
+         * blades bite harder and louder. Outside, the rescue helicopter's deeper thump carries further. */
+        if (a->type == PLANE_AH64 && (m == M_FLY || on_foot) && !a->crashed) {
+            float nr = heli_nr(), tq = fminf(1.2f, heli_torque());
+            float rv = fminf(1.0f, nr * 1.1f) * (0.55f + 0.4f * tq);
+            want[SND_ENGINE] = 0;
+            want[SND_ENGINE_EXT] *= 0.25f;            /* only a little turbine whine from outside */
+            float d = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 30.0f) : 1.0f;
+            if (on_foot || outside) {
+                float o = rv * (on_foot ? 0.9f : 0.75f) * d;
+                if (o > want[SND_ROTOR]) { want[SND_ROTOR] = o; pitch[SND_ROTOR] = 0.75f + 0.25f * nr * 1.8f; }
+                want[SND_AH_ROTOR] = rv * 0.35f * d;
+            } else {
+                float shut = 1.0f - fminf(1.0f, fmaxf(0.0f, a->canopy));
+                want[SND_AH_ROTOR] = rv * (1.0f - 0.25f * shut);
+                tone[SND_AH_ROTOR] = 1.0f - 0.45f * shut;
+            }
+            pitch[SND_AH_ROTOR] = 0.35f + 0.65f * nr;
+        }
         if (m == M_CRASH || m == M_EJECT || eject_active()) { want[SND_WIND] = 0; want[SND_STALL] = 0; want[SND_RUSH] = 0; want[SND_GEAR_AIR] = 0; }
         if (world) { eject_sounds(want, pitch); migs_sounds(want, pitch); crew_sounds(want, pitch); tanker_sounds(want, pitch); traffic_sounds(want, pitch); flyers_sounds(want, pitch); }
 
@@ -2476,9 +2524,16 @@ static void sounds_update(float dt)
         if (weapons_firing() && weapons_gun_spin() > 0.9f && m == M_FLY && G.set.gun_vol > 0) {
             /* the gun drowns out everything else: the engines, wind and cabin drop to a fifth while it
              * fires. Its sound is already loud, so more than about 1.2 would only squash it in the limiter. */
+            if (a->type == PLANE_AH64) {
+                /* the Apache's chain gun is slower and lets the rotor through between its rounds */
+                for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_CHAINGUN && i != SND_STALL) want[i] *= 0.5f;
+                want[SND_CHAINGUN] = (view_in_cockpit() ? 1.0f : 1.15f) * gun_volume();
+                pitch[SND_CHAINGUN] = 1.0f;
+            } else {
             for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_GUN && i != SND_STALL) want[i] *= 0.2f;
             want[SND_GUN] = (view_in_cockpit() ? 1.1f : 1.2f) * gun_volume();
             pitch[SND_GUN] = 1.0f;
+            }
         }
         /* standing still by the jet's path (the flyby and tower cameras): its sounds rise in pitch as
          * it comes and drop as it goes past (the Doppler effect), get quieter with distance and lose
@@ -2493,8 +2548,8 @@ static void sounds_update(float dt)
             /* the camera stands in still air: only a breeze, not the jet's own wind */
             want[SND_WIND] = fminf(want[SND_WIND], 0.05f);
             pitch[SND_WIND] = 0.8f;
-            static const int JET[] = {SND_ENGINE_EXT, SND_GUN, SND_RUSH, SND_GEAR_AIR};
-            for (int k = 0; k < 4; k++) {
+            static const int JET[] = {SND_ENGINE_EXT, SND_GUN, SND_RUSH, SND_GEAR_AIR, SND_AH_ROTOR, SND_CHAINGUN};
+            for (int k = 0; k < 6; k++) {
                 int i = JET[k];
                 pitch[i] *= dop;
                 want[i] *= near;
@@ -2638,6 +2693,7 @@ void game_frame(const Input *in, float dt)
             eject_update(m == M_EJECT ? &pin : NULL, dt);
         m = G.mode;
         if (m == M_FLY || m == M_CABIN || m == M_WALK || m == M_BOARD || m == M_CRASH || m == M_DRIVE || m == M_EJECT) {
+            gunner_update(dt * game_tc());
             weapons_update(dt * game_tc());
             campaign_update(dt * game_tc());
             training_update(dt * game_tc());

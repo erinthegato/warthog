@@ -5,6 +5,8 @@
 #include "testlog.h"
 #include "game.h"
 #include "weapons.h"
+#include "gunner.h"
+#include "heli.h"
 #include "eject.h"
 #include "migs.h"
 #include "campaign.h"
@@ -131,7 +133,7 @@ static int hud_items(HudItem *it)
     int n = 0;
 #define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
     if (G.mode == M_FLY) {
-        if (a->type == PLANE_A10 || a->type == PLANE_F18) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (a->type == PLANE_A10 || a->type == PLANE_F18 || a->type == PLANE_AH64) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
         if (a->type == PLANE_F18 && carrier_cat() == CAT_HOLD) ADD(HB_LAUNCH, a->throttle >= 0.9f, "LAUNCH", a->throttle < 0.9f ? "power up" : NULL);
         if (a->type == PLANE_F18) ADD(HB_HOOK, carrier_hook_down(), "HOOK", carrier_hook_down() ? "down" : "up");
         if (hmcs_power()) ADD(HB_MARK, hmcs_on(), "MARK", hmcs_aim() >= 0 ? "lock" : NULL);
@@ -142,7 +144,8 @@ static int hud_items(HudItem *it)
         ADD(HB_TIME, a->ap_on && !a->on_ground, "TIME", NULL);
         ADD(HB_WALK, game_can_walk(), "WALK", NULL);
         ADD(HB_MENU, 1, "PAUSE", NULL);
-        if (weapons_wing_up()) ADD(HB_WING, 1, "WING", weapons_wing_state() == WG_ATTACK ? "rejoin" : "attack");
+        if (a->type == PLANE_AH64 && !a->crashed) ADD(HB_WING, 1, "CPG", gunner_mode() == GN_HOLD ? "hold fire" : gunner_mode() == GN_FREE ? "free" : "engage");
+        else if (weapons_wing_up()) ADD(HB_WING, 1, "WING", weapons_wing_state() == WG_ATTACK ? "rejoin" : "attack");
     } else if (G.mode == M_WALK) {
         int t = G.walk_target;
         ADD(HB_WALK, t == WT_PLANE || t == WT_CAR || t == WT_HQ || t == WT_HELO || t >= WT_MAPTABLE,
@@ -369,8 +372,117 @@ static void hud_seg(const Box *b, float x0, float y0, float x1, float y1, float 
     if (clip_line(b, &x0, &y0, &x1, &y1)) gfx_line(x0, y0, x1, y1, w, HUD_GREEN);
 }
 
+/* ---- the Apache's helmet display (IHADSS): fixed in front of the pilot's right eye, so it stays in
+ * the middle of the view wherever the head turns. Heading tape with a caret for where the head looks,
+ * torque top left, speed left, radar height right with its bar, a horizon line, and the hover's
+ * velocity line from the middle that shows which way and how fast the helicopter drifts ---- */
+static void draw_ihadss(const Aircraft *a)
+{
+    const u32 C = RGBA(110, 255, 140, 230);
+    char buf[40];
+    float cx = SCREEN_W * 0.5f, cy = 212;   /* in the windscreen, over the panel's top */
+    int metric = G.set.units;
+    /* the line of sight cross in the middle */
+    gfx_line(cx - 14, cy, cx - 5, cy, 1.5f, C);
+    gfx_line(cx + 5, cy, cx + 14, cy, 1.5f, C);
+    gfx_line(cx, cy - 14, cx, cy - 5, 1.5f, C);
+    gfx_line(cx, cy + 5, cx, cy + 14, 1.5f, C);
+    /* heading tape across the top, the helicopter's heading under the middle mark */
+    float hd = a->heading * 57.29578f, top = cy - 72, ppd = 3.4f;
+    for (int d = (int)floorf(hd / 10) * 10 - 60; d <= (int)hd + 60; d += 10) {
+        float x = cx + (d - hd) * ppd;
+        if (x < cx - 170 || x > cx + 170) continue;
+        gfx_line(x, top, x, top + (d % 30 == 0 ? 8 : 4), 1.3f, C);
+        if (d % 30 == 0) {
+            int dd = ((d % 360) + 360) % 360;
+            if (dd % 90 == 0) snprintf(buf, sizeof buf, "%s", dd == 0 ? "N" : dd == 90 ? "E" : dd == 180 ? "S" : "W");
+            else snprintf(buf, sizeof buf, "%d", dd / 10);
+            gfx_text_c(x, top - 16, 13, C, buf);
+        }
+    }
+    gfx_line(cx, top + 10, cx, top + 20, 2.0f, C);
+    /* where the head looks, on the same tape */
+    float lx = cx + G.look_yaw * 57.29578f * ppd;
+    if (lx > cx - 170 && lx < cx + 170) {
+        gfx_line(lx - 5, top + 26, lx, top + 20, 1.5f, C);
+        gfx_line(lx + 5, top + 26, lx, top + 20, 1.5f, C);
+    }
+    /* torque top left, rotor speed under it when it is off 100% */
+    float tq = heli_torque() * 100, nr = heli_nr() * 100;
+    snprintf(buf, sizeof buf, "%d%%", (int)lroundf(tq));
+    gfx_text(cx - 200, top + 28, 17, tq > 100 ? RGBA(255, 120, 90, 240) : C, buf);
+    if (nr < 97 || nr > 104) {
+        snprintf(buf, sizeof buf, "NR %d%%", (int)lroundf(nr));
+        gfx_text(cx - 200, top + 48, 14, RGBA(255, 120, 90, 240), buf);
+    }
+    /* speed on the left */
+    snprintf(buf, sizeof buf, "%d", (int)lroundf(panels_ias(a) * (metric ? 3.6f : 1.944f)));
+    gfx_text_r(cx - 150, cy - 9, 17, C, buf);
+    /* height: the radar's over the ground, with a bar that fills up to 200 ft (60 m) */
+    float agl = a->agl > 0 ? a->agl : 0, h = agl * (metric ? 1.0f : 3.281f);
+    snprintf(buf, sizeof buf, "%d", h < 50 ? (int)lroundf(h) : (int)lroundf(h / 10) * 10);
+    gfx_text(cx + 150, cy - 9, 17, C, buf);
+    {
+        float bx = cx + 136, b0 = cy + 45, b1 = cy - 45, f = fminf(agl / 60.0f, 1.0f);
+        gfx_line(bx, b0, bx, b1, 1.0f, RGBA(110, 255, 140, 120));
+        gfx_line(bx - 4, b0, bx + 4, b0, 1.0f, C);
+        gfx_rect(bx - 3, b0 - (b0 - b1) * f, 6, (b0 - b1) * f, C);
+    }
+    snprintf(buf, sizeof buf, "%d", (int)lroundf((float)a->y * (metric ? 1.0f : 3.281f) / 10) * 10);
+    gfx_text(cx + 150, cy - 40, 12, C, buf);
+    /* vertical speed, a short arrow by the height */
+    float vs = a->vs;
+    if (fabsf(vs) > 0.3f) {
+        float L = fminf(fabsf(vs) * 6, 50) * (vs > 0 ? -1 : 1);
+        gfx_line(cx + 128, cy, cx + 128, cy + L, 2.0f, C);
+    }
+    /* the horizon: two bars that tilt and move with the helicopter */
+    {
+        float pitch = asinf(fmaxf(-1, fminf(1, a->rot[7]))), roll = atan2f(-a->rot[1], a->rot[4]);
+        float ppx = (SCREEN_H * 0.5f) / tanf(G.view.fov_y * 0.5f) * 0.01745f;
+        float hy = cy + pitch * 57.29578f * ppx, ca = cosf(roll), sa = sinf(roll);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            float x0 = sd * 40, x1 = sd * 110;
+            gfx_line(cx + x0 * ca, hy + x0 * sa, cx + x1 * ca, hy + x1 * sa, 1.6f, C);
+        }
+    }
+    /* the velocity line: the drift over the ground, as seen from above (up = forward) */
+    {
+        float vr = a->vel[0] * a->rot[0] + a->vel[2] * a->rot[2];
+        float fl = sqrtf(a->rot[6] * a->rot[6] + a->rot[8] * a->rot[8]);
+        float vf = fl > 0 ? (a->vel[0] * a->rot[6] + a->vel[2] * a->rot[8]) / fl : 0;
+        float gs = sqrtf(vr * vr + vf * vf);
+        if (gs > 0.3f && gs < 30) {
+            float k = 60.0f / 10.0f;   /* the line's full length (60 px) is 10 m/s (about 20 knots) */
+            gfx_line(cx, cy, cx + vr * k, cy - vf * k, 2.0f, C);
+            gfx_ring(cx + vr * k, cy - vf * k, 3, 1.2f, C);
+        }
+    }
+    /* where the gun turret points, when it is in the view */
+    if (weapons_armed()) {
+        float az, el, sx, sy;
+        weapons_turret(&az, &el);
+        float r = sinf(az) * cosf(el), u = sinf(el), f = cosf(az) * cosf(el), d[3];
+        for (int k = 0; k < 3; k++) d[k] = a->rot[k] * r + a->rot[3 + k] * u + a->rot[6 + k] * f;
+        if (hud_dir(d[0], d[1], d[2], &sx, &sy)) {
+            gfx_line(sx - 7, sy - 7, sx - 3, sy - 3, 1.4f, C); gfx_line(sx + 7, sy - 7, sx + 3, sy - 3, 1.4f, C);
+            gfx_line(sx - 7, sy + 7, sx - 3, sy + 3, 1.4f, C); gfx_line(sx + 7, sy + 7, sx + 3, sy + 3, 1.4f, C);
+        }
+    }
+    /* the bottom line: hover or height hold, warnings, and what the gunner is doing */
+    int w = heli_warn();
+    const char *mode = (w & HW_HOVER) ? "HOVER HOLD" : (w & HW_ALT_HOLD) ? "ALT HOLD" : NULL;
+    if (mode) gfx_text_c(cx, cy + 52, 13, C, mode);
+    const char *warn = (w & HW_LOW_RPM) ? "LOW ROTOR RPM" : (w & HW_TORQUE) ? "TORQUE LIMIT" : (w & HW_VRS) ? "SETTLING: MOVE FORWARD" :
+                       (w & HW_HIGH_RPM) ? "ROTOR OVERSPEED" : NULL;
+    if (warn && (int)(G.time_real * 3) % 2 == 0) gfx_text_c(cx, cy - 34, 16, RGBA(255, 120, 90, 240), warn);
+    snprintf(buf, sizeof buf, "CPG %s", gunner_mode_name());
+    gfx_text(cx - 200, cy + 52, 13, gunner_mode() == GN_HOLD ? RGBA(110, 255, 140, 150) : C, buf);
+}
+
 static void draw_hud(const Aircraft *a)
 {
+    if (a->type == PLANE_AH64) { if (panels_hud_on(a)) draw_ihadss(a); return; }
     if (!panels_hud_on(a)) return;   /* no AC power (a generator and an engine or the APU), no HUD */
     float bx, by;
     if (!hud_dir(a->rot[6], a->rot[7], a->rot[8], &bx, &by)) return;
@@ -518,6 +630,10 @@ static void hud_fly(void)
             if (a->ap_mode == AP_NAV && a->ap_nav_valid) snprintf(buf, sizeof buf, "AUTOPILOT  NAV  %s  %s", b2, b1);
             else snprintf(buf, sizeof buf, "AUTOPILOT  HDG %03d  %s  %s", ((int)lroundf(a->ap_hdg * 57.29578f) + 360) % 360, b2, b1);
             gfx_text(22, 14, 16, C_GOOD, buf);
+        } else if (s->heli) {
+            int hw = heli_warn();
+            if (!G.set.assist) gfx_text(22, 14, 16, hw & HW_HOVER ? C_GOOD : C_DIM, hw & HW_HOVER ? "EASY FLYING  hover hold" : hw & HW_ALT_HOLD ? "EASY FLYING  height hold" : "EASY FLYING");
+            else gfx_text(22, 14, 16, C_DIM, "FULL CONTROLS  (Settings > Gameplay)");
         } else {
             gfx_text(22, 14, 16, C_DIM, "AUTOPILOT off  (triangle)");
         }
@@ -538,7 +654,7 @@ static void hud_fly(void)
         gfx_panel(10, 66, 256, level == 0 ? 104 : 58);
         fmt_speed(b1, sizeof b1, a->ias);
         snprintf(buf, sizeof buf, "SPEED  %s", b1);
-        gfx_text(22, 72, 20, a->ias < a->vs_stall * 1.1f && !a->on_ground ? C_BAD : C_TEXT, buf);
+        gfx_text(22, 72, 20, a->ias < a->vs_stall * 1.1f && !a->on_ground && !s->heli ? C_BAD : C_TEXT, buf);
         fmt_alt(b2, sizeof b2, (float)a->y);
         snprintf(buf, sizeof buf, "HEIGHT %s", b2);
         gfx_text(22, 96, 20, C_TEXT, buf);
@@ -552,6 +668,22 @@ static void hud_fly(void)
         }
         float rx = SCREEN_W - 200;
         gfx_panel(rx, 52, 190, 104);
+        if (s->heli) {   /* the Apache: torque, fuel, rotor speed */
+            float ff = a->fuel / ac_fuel_max(a), tq = heli_torque();
+            bar(rx + 12, 62, 16, 84, fminf(tq, 1.2f) / 1.2f, tq > 1.0f ? C_BAD : C_ACC);
+            bar(rx + 36, 62, 16, 84, ff, ff < 0.1f ? C_BAD : ff < 0.25f ? C_WARN : C_GOOD);
+            snprintf(buf, sizeof buf, "TORQUE %d%%", (int)lroundf(tq * 100));
+            gfx_text(rx + 62, 60, 15, tq > 1.0f ? C_BAD : C_TEXT, buf);
+            snprintf(buf, sizeof buf, "FUEL %d%%", (int)(ff * 100));
+            gfx_text(rx + 62, 78, 15, ff < 0.1f ? C_BAD : C_TEXT, buf);
+            snprintf(buf, sizeof buf, "ROTOR %d%%", (int)lroundf(heli_nr() * 100));
+            gfx_text(rx + 62, 96, 15, heli_warn() & (HW_LOW_RPM | HW_HIGH_RPM) ? C_BAD : C_DIM, buf);
+            snprintf(buf, sizeof buf, "COLL %d%%", (int)lroundf(heli_coll() * 100));
+            gfx_text(rx + 62, 114, 15, C_DIM, buf);
+            snprintf(buf, sizeof buf, "CPG %s", gunner_mode_name());
+            gfx_text(rx + 62, 132, 15, gunner_mode() == GN_HOLD ? C_DIM : C_WARN, buf);
+            if (a->park_brake) gfx_text_r(rx - 10, 62, 16, C_WARN, "PARK BRAKE");
+        } else {
         bar(rx + 12, 62, 16, 84, a->throttle, C_ACC);
         float ff = a->fuel / ac_fuel_max(a);
         bar(rx + 36, 62, 16, 84, ff, ff < 0.1f ? C_BAD : ff < 0.25f ? C_WARN : C_GOOD);
@@ -572,6 +704,7 @@ static void hud_fly(void)
         if (a->park_brake) gfx_text_r(rx - 10, 62, 16, C_WARN, "PARK BRAKE");
         else if (a->brake_p > 0.1f && a->on_ground) gfx_text_r(rx - 10, 62, 16, C_WARN, "BRAKES");
         else if (a->spd_brake > 0.05f) gfx_text_r(rx - 10, 62, 16, C_WARN, "SPEED BRAKES");
+        }
     } else if (cockpit && level < 2 && a->park_brake) {
         gfx_text_r(SCREEN_W - 12, 122, 16, C_WARN, "PARK BRAKE");   /* under the weapons panel */
     }
@@ -796,11 +929,11 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_APACHE, T_SETTINGS, T_HELP };
 
 /* the main menu: rows from TITLE_Y, TITLE_RH apart */
 #define TITLE_Y 156
-#define TITLE_RH 38
+#define TITLE_RH 34
 
 static int title_items(Item *it, const char **about)
 {
@@ -816,6 +949,7 @@ static int title_items(Item *it, const char **about)
     ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
     ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
     ADD(T_CARRIER, "Carrier (F/A-18E)", "The Super Hornet on a supercarrier off Gull Coast: catapult off, land on the wires");
+    ADD(T_APACHE, "Apache (AH-64D)", "The attack helicopter, with an AI gunner up front, at the main base");
     ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
     ADD(T_HELP, "Controls", "What every button and touch does");
     #undef ADD
@@ -831,8 +965,8 @@ static void title_draw(void)
 #else
     gfx_text_c(SCREEN_W / 2, 98, 22, RGB(200, 230, 255), "an A-10 flight sim for PS Vita");
 #endif
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     gfx_panel(SCREEN_W / 2 - 200, TITLE_Y - 10, 400, n * TITLE_RH + 20);
     draw_items(it, n, G.title_cursor, SCREEN_W / 2 - 190, TITLE_Y, 380, TITLE_RH);
@@ -853,8 +987,8 @@ static int train_from_title;   /* the lesson list was opened from the main menu:
 
 static void title_input(const Input *in)
 {
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     G.title_cursor = move_cursor(in, G.title_cursor, n);
     /* the Map row: left/right (or a tap on its left or right half) picks the map */
@@ -880,6 +1014,7 @@ choose:
     case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
     case T_FREE: game_practice(PR_FREE); break;
     case T_CARRIER: game_practice(PR_CARRIER); break;
+    case T_APACHE: game_practice(PR_APACHE); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }
@@ -888,8 +1023,8 @@ choose:
 /* the main menu row with this label (-1 if it isn't there), for the tests */
 int ui_title_row(const char *label)
 {
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     for (int i = 0; i < n; i++) if (strcmp(it[i].label, label) == 0) return i;
     return -1;
@@ -919,7 +1054,7 @@ static int pause_items(Item *it)
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
-    if (at && G.back_mode == M_FLY && G.ac.on_ground && G.ac.type == PLANE_A10) ADD(P_LOADOUT, "Load weapons", 1);
+    if (at && G.back_mode == M_FLY && G.ac.on_ground && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_AH64)) ADD(P_LOADOUT, "Load weapons", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && crew_jet_hurt() && !(crew_jobs() & CREW_FIX)) ADD(P_FIX, "Fix the jet", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
     if ((G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) && !G.ac.crashed && !eject_active()) ADD(P_WALK, "Back to the cockpit", 1);
@@ -2006,6 +2141,11 @@ static const char *station_where(int i)
 {
     static const char *w[AC_STATIONS] = {"left wing tip", "left wing", "left wing", "left wing root", "left of body", "under the body",
                                          "right of body", "right wing root", "right wing", "right wing", "right wing tip"};
+    if (G.ac.type == PLANE_AH64) {
+        static const char *h[AC_STATIONS] = {"-", "left outer pylon", "-", "left inner pylon", "-", "-",
+                                             "-", "right inner pylon", "-", "right outer pylon", "-"};
+        return h[i];
+    }
     return w[i];
 }
 
@@ -2033,7 +2173,8 @@ static void loadout_draw(void)
     }
     int kg = 0;
     for (int i = 0; i < AC_STATIONS; i++) kg += store_mass(a->stores[i]);
-    snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier jet needs more runway and turns slower).  Gun: %d rounds", kg, GUN_ROUNDS);
+    if (a->type == PLANE_AH64) snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier Apache needs more power to hover).  Gun: 1200 rounds", kg);
+    else snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier jet needs more runway and turns slower).  Gun: %d rounds", kg, GUN_ROUNDS);
     float sz = 14, tw = gfx_text_width(sz, buf);
     if (tw > w - 20) sz *= (w - 20) / tw;
     gfx_text(x + 10, LO_Y + LO_ROWS * LO_ROW + 18, sz, C_DIM, buf);

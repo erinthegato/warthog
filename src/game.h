@@ -240,7 +240,7 @@ Input input_remap(const Input *in);
 void game_new(void);
 void game_new_war(void);   /* the war is over: a new one from the same base, same world */
 /* Training, Free flight or Carrier from the main menu: the same world as the campaign, no war and nothing saved */
-enum { PR_NONE, PR_TRAIN, PR_FREE, PR_CARRIER };   /* PR_CARRIER: the F/A-18E on the carrier */
+enum { PR_NONE, PR_TRAIN, PR_FREE, PR_CARRIER, PR_APACHE };   /* PR_CARRIER: the F/A-18E on the carrier; PR_APACHE: the AH-64D */
 void game_practice(int kind);
 void game_recover(void);
 /* a fresh jet at the start of the home runway, engines running (cold = 1: everything off) */
