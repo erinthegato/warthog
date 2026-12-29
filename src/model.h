@@ -21,6 +21,8 @@ typedef struct {
     float gun_hinge[3];
     Mesh hook;         /* the F/A-18E's tailhook (empty on other planes) */
     float hook_hinge[3];
+    Mesh rotor, trotor, rotor_disc;   /* the Apache's main and tail rotors, and the main rotor's blur */
+    float rotor_hub[3], trotor_hub[3], gun_pivot[3];
     Mesh pylons;       /* the 11 weapon pylons (on the simple model they are part of the wing) */
     int has_stores;    /* 1 = weapons are drawn on the hardpoints */
     int nprops;
@@ -56,6 +58,8 @@ void model_glow(double x, double y, double z, float size, int r, int g, int b);
 /* 1 = the canopy has been blown off (an ejection): it isn't drawn on the jet */
 void model_set_canopy_gone(int gone);
 int model_canopy_gone(void);
+/* where the Apache's 30 mm turret points: turned right (+) and lifted (+), radians from straight ahead */
+void model_set_turret(float az, float el);
 /* how far the GAU-8's barrels have turned (radians) */
 void model_set_gun_spin(float a);
 

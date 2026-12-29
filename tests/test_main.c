@@ -68,6 +68,7 @@ static void frame(void)
 
 static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame(); }
 static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held &= ~b; frame(); }
+static void hold(unsigned b, float secs) { in.pressed |= b; in.held |= b; run(secs); in.held &= ~b; }
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
 
 /* a button of the round menu in the bottom right corner: open its rings, then tap the button
@@ -218,6 +219,50 @@ static void heli_physics_test(const Airport *ap)
     printf("  engines out, lever down: Nr %.0f%%, falling %.1f m/s\n", heli_nr() * 100, a->vs);
 }
 
+
+/* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
+static void apache_test(void)
+{
+    printf("apache\n");
+    int assist0 = G.set.assist;
+    G.set.assist = 0;   /* easy flying */
+    G.mode = M_TITLE;
+    run(0.2f);
+    int r = ui_title_row("Apache (AH-64D)");
+    CHECK(r >= 0, "the main menu should have an Apache row");
+    if (r < 0) return;
+    tap(SCREEN_W / 2, 156 + r * 34 + 17);
+    run(0.5f);
+    Aircraft *a = &G.ac;
+    CHECK(G.mode == M_FLY && G.practice == PR_APACHE && a->type == PLANE_AH64, "Apache should put you in the AH-64D (mode %d type %d)", G.mode, a->type);
+    if (a->type != PLANE_AH64) return;
+    printf("  start: eng %d %d n %.2f %.2f, Nr %.2f, assist %d, lever %.2f\n", a->eng_state[0], a->eng_state[1], a->eng_n[0], a->eng_n[1], heli_nr(), a->assist, a->throttle);
+    CHECK(a->on_ground && heli_nr() > 0.98f, "the Apache starts on the ground, rotor turning");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(1);
+    snap("320_apache_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.5f);
+    snap("321_apache_orbit");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.5f);
+    snap("322_apache_cockpit");
+    /* D-pad up lifts it off; let go and it holds a hover */
+    hold(BTN_UP, 2.5f);
+    run(6);
+    float agl = (float)(a->y - PLANES[PLANE_AH64].gear_h - world_height(a->x, a->z));
+    printf("  after D-pad up and let go: %.1f m up, %.1f m/s, collective lever %.2f\n", agl, ac_speed(a), a->throttle);
+    CHECK(!a->on_ground && !a->crashed && agl > 3, "D-pad up lifts the Apache off (%.1f m)", agl);
+    CHECK(fabsf(a->throttle - 0.5f) < 0.02f, "let go, the collective springs back to the middle");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(0.5f);
+    snap("323_apache_hover_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.5f);
+    snap("324_apache_hover_orbit");
+    G.set.assist = assist0;
+}
+
 /* the F/A-18E and the supercarrier: the main menu's Carrier row, the catapult, the wires */
 static void carrier_test(void)
 {
@@ -227,7 +272,7 @@ static void carrier_test(void)
     int cr = ui_title_row("Carrier (F/A-18E)");
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
-    tap(SCREEN_W / 2, 156 + cr * 38 + 19);
+    tap(SCREEN_W / 2, 156 + cr * 34 + 17);
     run(0.5f);
     Aircraft *a = &G.ac;
     CHECK(G.mode == M_FLY && G.practice == PR_CARRIER, "Carrier should put you in the jet (mode %d)", G.mode);
@@ -6101,12 +6146,12 @@ int main(int argc, char **argv)
         CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
               "the main menu should list Training, Free flight, Settings and Controls");
         CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
-        tap(SCREEN_W / 2, 156 + tr * 38 + 19);
+        tap(SCREEN_W / 2, 156 + tr * 34 + 17);
         CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
         snap("01b_training_from_menu");
         press(BTN_CIRCLE);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
-        tap(SCREEN_W / 2, 156 + fr * 38 + 19);
+        tap(SCREEN_W / 2, 156 + fr * 34 + 17);
         run(2);
         CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
         CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
@@ -6127,6 +6172,12 @@ int main(int argc, char **argv)
     }
 
     if (!getenv("WARTHOG_ONLY") || !strcmp(getenv("WARTHOG_ONLY"), "carrier")) carrier_test();
+    if (!getenv("WARTHOG_ONLY")) {
+        apache_test();
+        Airport hap;
+        world_start_airport(&hap);
+        heli_physics_test(&hap);
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "carrier")) {
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
@@ -6137,6 +6188,11 @@ int main(int argc, char **argv)
     game_new();
     run(1);
     G.set.crew = 0;   /* the older checks want the loadout and fuel done at once; crew_test turns the crew on */
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "apache")) {
+        apache_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "heli")) {
         Airport sap;
         world_start_airport(&sap);

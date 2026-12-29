@@ -350,7 +350,7 @@ int game_load(void)
     env_init(&G.env, d.env_time);
     G.env.mode = G.set.weather;
     G.money = d.money; G.points = d.points; G.deliveries = d.deliveries;
-    G.unlocked = d.unlocked | 1u; G.job = d.job; G.home_cell = d.home_cell;
+    G.unlocked = d.unlocked | 1u | (1u << PLANE_AH64);   /* the Apache is in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
     G.tc_idx = 0;
     G.mode = M_FLY;
     G.board_n = 0;
@@ -434,7 +434,7 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
     ac_init(&G.ac, type, x, z, ap->hdg);
     G.ac.fuel = s->fuel_max * fuel_frac;
     G.ac.payload = 0;
-    G.ac.throttle = 0;
+    G.ac.throttle = s->heli && G.set.assist == 0 ? 0.5f : 0;   /* the Apache's collective: easy flying rests it in the middle (hold), else down */
     G.ac.park_brake = 1;
     G.home_cell = ap->cell;
     weapons_set_armed(0);
@@ -471,7 +471,7 @@ void game_new(void)
     G.money = 600;
     G.points = 0;
     G.deliveries = 0;
-    G.unlocked = 1;
+    G.unlocked = 1 | (1u << PLANE_AH64);
     memset(&G.job, 0, sizeof G.job);
     G.tc_idx = 0;
     G.board_n = 0;
@@ -524,7 +524,7 @@ void game_practice(int kind)
     Airport ap;
     world_start_airport(&ap);
     carrier_reset();
-    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : PLANE_A10, 0.8f);
+    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
     weapons_reset();
     eject_reset();
     campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
@@ -560,6 +560,11 @@ void game_practice(int kind)
         a->throttle = 0.75f;
         G.chase_hdg = ap.hdg;
         toast(RGB(200, 230, 255), "Free flight from %s. Fly anywhere: nothing is saved.", ap.name);
+    } else if (kind == PR_APACHE) {
+        /* the Apache on the runway's end with the rotor turning; the war's front is quiet */
+        G.chase_hdg = G.ac.heading;
+        toast(RGB(200, 230, 255), G.set.assist == 0 ? "Apache, rotor turning. Hold D-pad up to lift off; let go to hover."
+                                                     : "Apache, rotor turning. D-pad up raises the collective: lift off gently.");
     } else if (kind == PR_CARRIER) {
         /* the Super Hornet on the carrier's catapult, out at sea off the main base */
         if (carrier_place(ap.x, ap.z)) {
@@ -596,7 +601,7 @@ void game_recover(void)
         else toast(RGB(255, 200, 150), "A new Super Hornet is waiting at %s.", ap.name);
         return;
     }
-    place_at_airport(&ap, PLANE_A10, 0.8f);
+    place_at_airport(&ap, G.practice == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
     replay_end();
     eject_reset();
     training_stop();
@@ -608,7 +613,7 @@ void game_recover(void)
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
     G.autostart = 0;
-    toast(RGB(255, 200, 150), "A new jet is waiting at %s, engines running.", ap.name);
+    toast(RGB(255, 200, 150), G.practice == PR_APACHE ? "A new Apache is waiting at %s, rotor turning." : "A new jet is waiting at %s, engines running.", ap.name);
     G.tc_idx = 0;
     G.mode = M_FLY;
     game_save();
@@ -951,6 +956,7 @@ void game_action(int act, int delta)
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
+        if (s->heli) { toast(RGB(200, 230, 255), G.set.assist == 0 ? "No autopilot: let go of the stick and collective and it hovers and holds height" : "No autopilot: Easy flying (Settings) holds the hover and height for you"); break; }
         if (a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off"); }
         else if (a->on_ground) toast(RGB(255, 210, 120), "Take off first, then switch on the autopilot");
         else if (a->type == PLANE_A10 && !panels_get(SW_EAC)) toast(RGB(255, 210, 120), "The autopilot needs EAC on (left console, in front of the throttles)");
@@ -1289,6 +1295,22 @@ static void fly_input(const Input *in, float dt)
         if (in->pressed & BTN_DOWN) pad_action(ACT_ALT, -1);
         if (in->pressed & BTN_RIGHT) pad_action(ACT_HDG, 1);
         if (in->pressed & BTN_LEFT) pad_action(ACT_HDG, -1);
+    } else if (s->heli) {
+        /* the Apache: D-pad up/down is the collective, L/R the pedals. With easy flying on, the
+           collective springs back to the middle (hold height) when you let go, unless a throttle
+           lever is plugged in and holds it */
+        int lever = (in->ext_axes & EXT_AX_THROTTLE) != 0;
+        if (a->assist && !lever) {
+            if (in->held & BTN_UP) a->throttle = fminf(1, fmaxf(a->throttle, 0.5f) + dt * 1.2f);
+            else if (in->held & BTN_DOWN) a->throttle = fmaxf(0, fminf(a->throttle, 0.5f) - dt * 1.2f);
+            else a->throttle += (0.5f - a->throttle) * fminf(1, dt * 6);
+        } else {
+            if (in->held & BTN_UP) a->throttle = fminf(1, a->throttle + dt * 0.35f);
+            if (in->held & BTN_DOWN) a->throttle = fmaxf(0, a->throttle - dt * 0.35f);
+        }
+        if ((in->held & BTN_L) && !(used & BTN_L)) G.ctl.yaw = -1;
+        if ((in->held & BTN_R) && !(used & BTN_R)) G.ctl.yaw = 1;
+        if ((in->held & BTN_UP) && a->park_brake && a->on_ground) a->park_brake = 0;
     } else {
         /* D-pad up/down: both throttles. From OFF, the first push up moves them to IDLE */
         int cut = a->thr_cut[0] || a->thr_cut[1];

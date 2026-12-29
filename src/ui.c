@@ -796,11 +796,11 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_APACHE, T_SETTINGS, T_HELP };
 
 /* the main menu: rows from TITLE_Y, TITLE_RH apart */
 #define TITLE_Y 156
-#define TITLE_RH 38
+#define TITLE_RH 34
 
 static int title_items(Item *it, const char **about)
 {
@@ -816,6 +816,7 @@ static int title_items(Item *it, const char **about)
     ADD(T_TRAIN, "Training", "Lessons from start-up to bombing, step by step");
     ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
     ADD(T_CARRIER, "Carrier (F/A-18E)", "The Super Hornet on a supercarrier off Gull Coast: catapult off, land on the wires");
+    ADD(T_APACHE, "Apache (AH-64D)", "The attack helicopter, with an AI gunner up front, at the main base");
     ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
     ADD(T_HELP, "Controls", "What every button and touch does");
     #undef ADD
@@ -831,8 +832,8 @@ static void title_draw(void)
 #else
     gfx_text_c(SCREEN_W / 2, 98, 22, RGB(200, 230, 255), "an A-10 flight sim for PS Vita");
 #endif
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     gfx_panel(SCREEN_W / 2 - 200, TITLE_Y - 10, 400, n * TITLE_RH + 20);
     draw_items(it, n, G.title_cursor, SCREEN_W / 2 - 190, TITLE_Y, 380, TITLE_RH);
@@ -853,8 +854,8 @@ static int train_from_title;   /* the lesson list was opened from the main menu:
 
 static void title_input(const Input *in)
 {
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     G.title_cursor = move_cursor(in, G.title_cursor, n);
     /* the Map row: left/right (or a tap on its left or right half) picks the map */
@@ -880,6 +881,7 @@ choose:
     case T_TRAIN: game_practice(PR_TRAIN); train_from_title = 1; break;
     case T_FREE: game_practice(PR_FREE); break;
     case T_CARRIER: game_practice(PR_CARRIER); break;
+    case T_APACHE: game_practice(PR_APACHE); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }
@@ -888,8 +890,8 @@ choose:
 /* the main menu row with this label (-1 if it isn't there), for the tests */
 int ui_title_row(const char *label)
 {
-    Item it[8];
-    const char *about[8];
+    Item it[10];
+    const char *about[10];
     int n = title_items(it, about);
     for (int i = 0; i < n; i++) if (strcmp(it[i].label, label) == 0) return i;
     return -1;
