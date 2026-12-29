@@ -25,7 +25,7 @@ Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 7   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
+#define CAMP_VERSION 8   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
                             5: the war can end (won or lost); 6: the day you last slept; 7: the squadron. 1-6 still load */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
@@ -194,6 +194,60 @@ static float across_of(double x, double z)
     return (float)((c * (x - bx) - s * (z - bz)) / 1000.0);
 }
 
+/* ---- the sectors, and the Pact's attacks where we are weak ---- */
+static int sector_at(float across)
+{
+    int k = (int)floorf(across / CAMP_SECTOR_KM + CAMP_SECTORS * 0.5f);
+    return k < 0 ? 0 : k >= CAMP_SECTORS ? CAMP_SECTORS - 1 : k;
+}
+int campaign_sector_of(const Mission *m) { return sector_at(across_of(m->x, m->z)); }
+const char *campaign_sector_name(int k)
+{
+    static const char *n[CAMP_SECTORS] = {"A", "B", "C", "D", "E", "F", "G", "H", "I"};
+    return k >= 0 && k < CAMP_SECTORS ? n[k] : "?";
+}
+int campaign_attack_soon(void)
+{
+    if (C.over || C.atk_sector < 0) return 0;
+    return C.day >= C.atk_day ? 2 : C.day + 1 == C.atk_day ? 1 : 0;
+}
+/* missions that fight the armour at the front: these can stop an attack */
+static int stops_attack(int type) { return type == MIS_CAS || type == MIS_ESCORT || type == MIS_SPOTTER || type == MIS_CONVOY; }
+
+static void front_mean(void);
+/* the Pact picks where to attack: where our line is furthest back, and where you have not flown lately */
+static void plan_attack(void)
+{
+    C.atk_sector = -1;
+    if (C.over) return;
+    float best = -1e9f;
+    for (int k = 1; k < CAMP_SECTORS - 1; k++) {
+        int since = C.day - C.flown_day[k];
+        float w = (C.front_km - C.sector[k]) * 0.8f + (since > 5 ? 5 : since) + rnd() * 1.5f;
+        if (w > best) { best = w; C.atk_sector = k; }
+    }
+    C.atk_day = C.day + 1 + (rnd() < 0.4f);
+    C.atk_power = 5 + rnd() * 3 + (C.day < 20 ? C.day : 20) * 0.1f;
+}
+
+/* the attack goes ahead with nobody there to stop it (a day off): the line falls back */
+static void attack_unopposed(void)
+{
+    float lost = 0;
+    for (int k = 0; k < CAMP_SECTORS; k++) {
+        int d = k - C.atk_sector;
+        float f = d == 0 ? 1.0f : (d == 1 || d == -1) ? 0.4f : 0.0f;
+        float v = C.sector[k] - C.atk_power * f;
+        float floor_km = CAMP_BASE_FALLS + 1.5f;   /* a day off never loses the base by itself */
+        float lowest = C.sector[k] < floor_km ? C.sector[k] : floor_km;
+        if (v < lowest) v = lowest;
+        if (d == 0) lost = C.sector[k] - v;
+        C.sector[k] = v;
+    }
+    front_mean();
+    if (lost > 0.05f) toast(RGB(255, 120, 100), "The Pact attacked in sector %s: our line fell back %.1f km", campaign_sector_name(C.atk_sector), lost);
+}
+
 static float along_of(double x, double z)
 {
     Airport ap;
@@ -232,12 +286,15 @@ static float pick_axis(void)
 
 /* ------------------------------------------------------------------ missions */
 
+static int g_offer_sector = -1;   /* make_offer puts the mission in this sector (-1: anywhere) */
+
 static void make_offer(Mission *m, int type)
 {
     memset(m, 0, sizeof *m);
     m->type = type;
     double along, across = rnd2() * 24;
     if (type == MIS_STRIKE) across *= 1.3;
+    if (g_offer_sector >= 0) across = sector_across(g_offer_sector) + rnd2() * CAMP_SECTOR_KM * 0.35;   /* in the sector asked for */
     float fr = campaign_front_at((float)across);
     switch (type) {
     case MIS_CAS:    along = fr - 0.3; m->loadout = LO_STANDARD; m->threat = 0; m->need = 0; break;
@@ -324,14 +381,18 @@ static void apply_conditions(void)
 
 static void make_offers(void)
 {
-    g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u);
+    g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u + (C.focus >= 0 ? (uint32_t)(C.focus + 1) * 7919u : 0u));
     /* close air support is always on; the other two are picked from the rest */
     int a = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 1)) % (MIS_TYPES - 1);
     int b = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 2)) % (MIS_TYPES - 2);
     if (b >= a) b++;
+    /* the close air support goes where the Pact attacks next, once it is near; the rest where you asked */
+    g_offer_sector = campaign_attack_soon() ? C.atk_sector : C.focus;
     make_offer(&C.offer[0], MIS_CAS);
+    g_offer_sector = C.focus;
     make_offer(&C.offer[1], a < b ? a : b);
     make_offer(&C.offer[2], a < b ? b : a);
+    g_offer_sector = -1;
     for (int i = 0; i < CAMP_OFFERS; i++) pick_conditions(i);
     if (C.sorties == 0) { C.offer_when[0] = WHEN_DAY; C.offer_sky[0] = SKY_CLEAR; }   /* the first sortie of the war: easy */
     /* one of your squadron is down behind the lines: a combat rescue for them takes the last slot */
@@ -357,6 +418,14 @@ static void make_offers(void)
         roster_set_rescue(slot, w);
         break;
     }
+}
+
+void campaign_set_focus(int k)
+{
+    if (k < -1 || k >= CAMP_SECTORS || C.over) return;
+    C.focus = k;
+    make_offers();
+    campaign_save();
 }
 
 int campaign_offer_index(const Mission *m)
@@ -797,6 +866,8 @@ static void new_war(int keep_squadron)
     front_mean();
     campaign_place_strip(1);
     C.rescue_who = -1;
+    C.focus = -1;
+    plan_attack();
     if (keep_squadron) roster_war_over();   /* the captured come home */
     else roster_new((uint32_t)G.seed);
     make_offers();
@@ -836,6 +907,11 @@ void campaign_save(void)
     fwrite(&C.over, sizeof C.over, 1, f);
     fwrite(&C.slept_day, sizeof C.slept_day, 1, f);
     roster_save(f);
+    fwrite(&C.focus, sizeof C.focus, 1, f);   /* 8: the sectors */
+    fwrite(&C.atk_sector, sizeof C.atk_sector, 1, f);
+    fwrite(&C.atk_day, sizeof C.atk_day, 1, f);
+    fwrite(&C.atk_power, sizeof C.atk_power, 1, f);
+    fwrite(C.flown_day, sizeof C.flown_day, 1, f);
     save_close(f, p);
 }
 
@@ -876,7 +952,7 @@ void campaign_load(void)
     path(p, sizeof p);
     FILE *f = load_open(p);
     unsigned head[2] = {0, 0};
-    int ok = 0, strip = 0, squad = 0;
+    int ok = 0, strip = 0, squad = 0, secs = 0;
     if (f) {
         ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] >= 1 && head[1] <= CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
@@ -916,6 +992,13 @@ void campaign_load(void)
         C.slept_day = got_slept ? slept : 0;
         /* 7: the squadron (older wars: a new one, with or without the wingman as before) */
         squad = got_slept && head[1] >= 7 && roster_load(f);
+        /* 8: the sector you asked for, and the Pact's next attack (older wars: one is planned now) */
+        secs = squad && head[1] >= 8 && fread(&C.focus, sizeof C.focus, 1, f) == 1 && fread(&C.atk_sector, sizeof C.atk_sector, 1, f) == 1 &&
+               fread(&C.atk_day, sizeof C.atk_day, 1, f) == 1 && fread(&C.atk_power, sizeof C.atk_power, 1, f) == 1 &&
+               fread(C.flown_day, sizeof C.flown_day, 1, f) == 1;
+        if (secs && (C.focus < -1 || C.focus >= CAMP_SECTORS || C.atk_sector < -1 || C.atk_sector >= CAMP_SECTORS ||
+                     !isfinite(C.atk_power) || C.atk_power < 0 || C.atk_power > 30 || C.atk_day < 0 || C.atk_day > C.day + 5)) secs = 0;
+        for (int k = 0; secs && k < CAMP_SECTORS; k++) if (C.flown_day[k] < 0 || C.flown_day[k] > C.day) secs = 0;
         fclose(f);
     }
     if (!ok) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
@@ -926,6 +1009,11 @@ void campaign_load(void)
     }
     if (!war_ok()) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
     front_mean();
+    if (!secs) {
+        C.focus = -1;
+        memset(C.flown_day, 0, sizeof C.flown_day);
+        plan_attack();
+    }
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
     clear_sortie();
@@ -936,7 +1024,11 @@ int campaign_sleep(void)
     int rest = 0;
     if (!G.practice && !C.over && C.state == CS_NONE) {
         if (C.slept_day == C.day) {   /* slept again without flying: a day off, and ops plans new missions */
-            C.day++;
+            if (C.atk_sector >= 0 && C.day >= C.atk_day) {   /* the Pact attacked today and nobody was there */
+                attack_unopposed();
+                C.day++;
+                plan_attack();
+            } else C.day++;
             char what[96];
             if (roster_new_day(C.day, what, sizeof what)) toast(RGB(140, 200, 255), "%s", what);
             make_offers();
@@ -1560,6 +1652,18 @@ void campaign_debrief_begin(void)
     C.war_sector = (int)(rnd() * CAMP_SECTORS) % CAMP_SECTORS;
     C.war_change = rnd2() * 2.0f;
     C.front_after[C.war_sector] += C.war_change;
+    /* the Pact attack, if it is today: a done mission at the front in that sector stops it */
+    C.atk_result = 0; C.atk_km = 0;
+    if (campaign_attack_soon() == 2) {
+        int there = sector_at(mac) == C.atk_sector && stops_attack(C.m.type);
+        float f = !there ? 1.0f : C.result == 2 ? 0.0f : C.result == 1 ? 0.5f : 1.0f;
+        C.atk_km = C.atk_power * f;
+        C.atk_result = f <= 0 ? 1 : f < 1 ? 2 : 3;
+        for (int k = 0; k < CAMP_SECTORS; k++) {
+            int d = k - C.atk_sector;
+            C.front_after[k] -= C.atk_km * (d == 0 ? 1.0f : (d == 1 || d == -1) ? 0.4f : 0.0f);
+        }
+    }
     for (int k = 0; k < CAMP_SECTORS; k++) {
         if (C.front_after[k] < 12) C.front_after[k] = 12;
         if (C.front_after[k] > 80) C.front_after[k] = 80;
@@ -1574,7 +1678,7 @@ void campaign_debrief_begin(void)
     for (int k = 0; k < 8 && k < TGT_COUNT; k++) C.my_kills[k] = weapons_kills_of(k);
     C.mig_kills = C.my_kills[CAMP_MIG_KILLS] = migs_kills();   /* the slot after the ground kinds */
     C.gained = C.killed * 100 + C.mig_kills * 150 + (C.result == 2 ? 500 : 0) + C.rescued * 300 + weapons_strike_kills() * 50 - C.fr_lost * 400 - C.helos_lost * 200
-             - C.wing_lost * 300;
+             - C.wing_lost * 300 + (C.atk_result == 1 ? 300 : 0);
     C.rounds_used = C.rounds0 - weapons_gun_rounds();
     if (C.rounds_used < 0) C.rounds_used = 0;
     C.stores_used = 0;
@@ -1655,8 +1759,10 @@ void campaign_finish(void)
     C.sorties++;
     if (C.result == 2) C.wins++;
     if (C.result == 0) C.losses++;
+    C.flown_day[sector_at(across_of(C.m.x, C.m.z))] = C.day;
     C.day++;
     if (C.end_now) C.over = C.end_now;
+    if (C.atk_result || C.over) plan_attack();   /* the attack is over: the Pact plans the next one */
     /* the squadron: your wingman's sortie, and the pilot you went to rescue */
     if (C.wing_called && roster_get(C.wing_pilot))
         roster_sortie(C.wing_pilot, C.wing_kills, C.state == CS_DONE, C.wing_lost, C.wing_rest, C.wing_x, C.wing_z, C.day);
@@ -1881,6 +1987,32 @@ void campaign_war_map(float x, float y, float w, float h, int after, int sel)
         float yt = y + 2, yb = WY(f);
         float xa = floorf(WX(a0)), xb = floorf(WX(a1));
         if (yb > yt) gfx_rect(xa, yt, xb - xa, yb - yt, RGBA(120, 30, 24, 70));
+    }
+    /* the sector ops plans in: a blue column */
+    if (!after && C.focus >= 0) {
+        float a0 = sector_across(C.focus) - CAMP_SECTOR_KM / 2, a1 = a0 + CAMP_SECTOR_KM;
+        gfx_rect(WX(a0), y + 1, (a1 - a0) * kx, h - 2, RGBA(80, 160, 230, 50));
+        gfx_frame(WX(a0), y + 1, (a1 - a0) * kx, h - 2, 1, RGBA(120, 200, 255, 130));
+    }
+    /* the sectors' letters, just on our side of the line */
+    for (int k = 0; k < CAMP_SECTORS; k++) {
+        float ac = sector_across(k), f = after ? front_at_after(ac) : campaign_front_at(ac);
+        if (k) gfx_rect(WX(ac - CAMP_SECTOR_KM / 2), WY(f) + 2, 1, 7, RGBA(200, 220, 200, 70));
+        u32 lc = k == C.focus && !after ? RGB(140, 210, 255) : RGBA(200, 220, 200, 130);
+        gfx_text_c(WX(ac), WY(f) + 5, 10, lc, campaign_sector_name(k));
+    }
+    /* where the Pact attacks next: a red arrow toward our line, with the day */
+    if (C.atk_sector >= 0 && !C.over && (!after || C.atk_result)) {
+        float ac = sector_across(C.atk_sector), f = after ? front_at_after(ac) : campaign_front_at(ac);
+        float ax = WX(ac), ay0 = WY(f + 16), ay1 = WY(f + 2);
+        if (ay0 < y + 16) ay0 = y + 16;
+        u32 rc = after && C.atk_result == 1 ? RGBA(200, 200, 200, 160) : RGB(255, 70, 60);
+        gfx_line(ax, ay0, ax, ay1 - 4, 4, rc);
+        gfx_tri(ax - 7, ay1 - 7, ax + 7, ay1 - 7, ax, ay1 + 2, rc);
+        char t[16];
+        if (after) snprintf(t, sizeof t, C.atk_result == 1 ? "stopped" : "attack");
+        else snprintf(t, sizeof t, "day %d", C.atk_day);
+        gfx_text_c(ax, ay0 - 12, 10, rc, t);
     }
     for (int pass = 0; pass < 1 + (after != 0); pass++) {
         int newer = pass == 1;

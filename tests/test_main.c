@@ -5233,6 +5233,110 @@ static void career_test(void)
     weapons_wing_clear();
 }
 
+/* ---- the war map: pick a sector, and the Pact attacks where we are weak ---- */
+static void warmap_test(void)
+{
+    printf("war map\n");
+    G.practice = PR_NONE;
+    campaign_new();
+    weapons_repair();
+    weapons_wing_clear();
+    CHECK(CAMP.atk_sector >= 1 && CAMP.atk_sector <= CAMP_SECTORS - 2 && (CAMP.atk_day == 2 || CAMP.atk_day == 3) && CAMP.focus == -1,
+          "a new war should plan a Pact attack in a middle sector for day 2 or 3 (sector %d, day %d)", CAMP.atk_sector, CAMP.atk_day);
+
+    /* asking ops for one sector puts the missions there */
+    campaign_set_focus(6);
+    CHECK(CAMP.focus == 6, "the focus should be sector G");
+    for (int i = 1; i < CAMP_OFFERS; i++)
+        CHECK(campaign_sector_of(&CAMP.offer[i]) == 6, "offer %d should be in sector G (%s)", i + 1, campaign_sector_name(campaign_sector_of(&CAMP.offer[i])));
+    Mission keep = CAMP.offer[1];
+    campaign_set_focus(2);
+    campaign_set_focus(6);
+    CHECK(CAMP.offer[1].type == keep.type && fabs(CAMP.offer[1].x - keep.x) < 1 && fabs(CAMP.offer[1].z - keep.z) < 1,
+          "going back to a sector should give the same missions");
+
+    /* a day off on the day of an attack: the line falls back there, and the next one goes where we are weakest */
+    for (int k = 0; k < CAMP_SECTORS; k++) { CAMP.sector[k] = 32; CAMP.flown_day[k] = CAMP.day; }
+    CAMP.sector[2] = 19;
+    CAMP.atk_sector = 6; CAMP.atk_day = CAMP.day; CAMP.atk_power = 6;
+    float was = CAMP.sector[6];
+    int day = CAMP.day;
+    campaign_sleep(); campaign_sleep();
+    CHECK(CAMP.day == day + 1 && CAMP.sector[6] < was - 5, "an attack nobody stops should push the line back (%.1f -> %.1f)", was, CAMP.sector[6]);
+    CHECK(CAMP.sector[5] < 32 && CAMP.sector[3] > 31.9f, "the sectors beside it give a little, the rest hold (%.1f %.1f)", CAMP.sector[5], CAMP.sector[3]);
+    CHECK(CAMP.atk_sector == 2 && CAMP.atk_day > CAMP.day, "the next attack should be where our line is furthest back (sector %s, day %d)",
+          campaign_sector_name(CAMP.atk_sector), CAMP.atk_day);
+    /* a day off never loses the base by itself */
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = CAMP_BASE_FALLS + 3;
+    CAMP.atk_sector = 4; CAMP.atk_day = CAMP.day; CAMP.atk_power = 9;
+    campaign_sleep(); campaign_sleep();
+    CHECK(CAMP.sector[4] >= CAMP_BASE_FALLS + 1.4f && !CAMP.over, "a day off should not lose the base (%.1f)", CAMP.sector[4]);
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = 32;
+    CAMP.front_km = 32;
+
+    /* the attack is today: close air support goes there, and a done mission stops it */
+    CAMP.atk_sector = 3; CAMP.atk_day = CAMP.day; CAMP.atk_power = 7;
+    campaign_set_focus(-1);
+    CHECK(CAMP.offer[0].type == MIS_CAS && campaign_sector_of(&CAMP.offer[0]) == 3, "the close air support should be where the attack is (%s)",
+          campaign_sector_name(campaign_sector_of(&CAMP.offer[0])));
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0; run(0.1f);
+    clear_toasts(); frame();
+    snap("184_briefing_attack_today");
+    press(BTN_R); run(0.05f);
+    CHECK(CAMP.focus == 0, "R should pick sector A (%d)", CAMP.focus);
+    press(BTN_L); press(BTN_L); run(0.05f);
+    CHECK(CAMP.focus == CAMP_SECTORS - 1, "L should go round to sector I (%d)", CAMP.focus);
+    press(BTN_R); run(0.05f);
+    CHECK(CAMP.focus == -1, "R past I should be all sectors again (%d)", CAMP.focus);
+    G.mode = M_FLY;
+    float before = CAMP.sector[3];
+    campaign_pick(0);
+    campaign_start();
+    run(0.2f);
+    CAMP.state = CS_DONE;
+    campaign_debrief_begin();
+    CHECK(CAMP.atk_result == 1 && CAMP.front_after[3] > before, "a done mission there should stop the attack (%d, %.1f -> %.1f)", CAMP.atk_result, before, CAMP.front_after[3]);
+    G.mode = M_DEBRIEF; run(0.1f);
+    clear_toasts(); frame();
+    snap("185_debrief_attack_stopped");
+    campaign_finish();
+    G.mode = M_FLY;
+    CHECK(CAMP.flown_day[3] == CAMP.day - 1, "the sector should know you flew there (%d)", CAMP.flown_day[3]);
+    CHECK(CAMP.atk_sector >= 0 && CAMP.atk_day > CAMP.day - 1, "the Pact should plan the next attack");
+
+    /* flying somewhere else on the day: it breaks through */
+    for (int k = 0; k < CAMP_SECTORS; k++) CAMP.sector[k] = 32;
+    CAMP.atk_sector = 2; CAMP.atk_day = CAMP.day; CAMP.atk_power = 7;
+    campaign_set_focus(6);
+    before = CAMP.sector[2];
+    campaign_pick(1);
+    campaign_start();
+    run(0.2f);
+    CAMP.state = CS_DONE;
+    campaign_debrief_begin();
+    CHECK(CAMP.atk_result == 3 && CAMP.front_after[2] < before - 3, "an attack nobody fights should break through (%d, %.1f -> %.1f)",
+          CAMP.atk_result, before, CAMP.front_after[2]);
+    G.mode = M_DEBRIEF; run(0.1f);
+    clear_toasts(); frame();
+    snap("186_debrief_breakthrough");
+    campaign_finish();
+    G.mode = M_FLY;
+
+    /* kept in the save */
+    int fo = CAMP.focus, as = CAMP.atk_sector, ad = CAMP.atk_day;
+    campaign_save();
+    CAMP.focus = -1; CAMP.atk_sector = -1;
+    campaign_load();
+    CHECK(CAMP.focus == fo && CAMP.atk_sector == as && CAMP.atk_day == ad, "the sector and the next attack should be saved (%d %d %d)", CAMP.focus, CAMP.atk_sector, CAMP.atk_day);
+    G.mode = M_BRIEF; G.cursor2 = 1; run(0.1f);
+    clear_toasts(); frame();
+    snap("187_briefing_sector");
+    G.mode = M_FLY;
+    campaign_new();
+    weapons_repair();
+    weapons_wing_clear();
+}
+
 static void tower_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -5848,6 +5952,11 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "warmap")) {
+        warmap_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "career")) {
         career_test();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
@@ -6399,6 +6508,7 @@ int main(int argc, char **argv)
     tower_test(&ap);
     roster_test(&ap);
     career_test();
+    warmap_test();
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);

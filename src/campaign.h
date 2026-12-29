@@ -67,8 +67,14 @@ typedef struct {
     double strip_x, strip_z;  /* its middle */
     int over;                 /* the war is over: WAR_WON or WAR_LOST (WAR_ON while it goes on) */
     int slept_day;            /* the day you last went to bed in the barracks (0: not yet) */
+    int focus;                /* the sector you asked ops for missions in (-1: anywhere on the front) */
+    int atk_sector, atk_day;  /* the Pact's next attack: in which sector (-1: none planned) and on which day */
+    float atk_power;          /* how far it pushes the front back if nobody stops it (km) */
+    int flown_day[CAMP_SECTORS];   /* the last day you flew a sortie in each sector (0: never) */
     /* ---- this sortie (not kept) ---- */
     int end_now;              /* this debrief ends the war: WAR_WON or WAR_LOST */
+    int atk_result;           /* the Pact attacked today: 1 you stopped it, 2 you slowed it, 3 it broke through (0: no attack) */
+    float atk_km;             /* how far it pushed the front back */
     float front_after[CAMP_SECTORS];  /* where the front will be after this debrief */
     int war_sector;           /* where the ground war moved the front by itself today */
     float war_change;
@@ -126,6 +132,11 @@ typedef struct {
 extern Campaign CAMP;
 
 void campaign_new(void);       /* a new war (new game) */
+/* the front's sectors, A to I across it from left to right */
+const char *campaign_sector_name(int k);
+int campaign_sector_of(const Mission *m);
+void campaign_set_focus(int k);   /* ops plans the missions in sector k (-1: anywhere); new offers */
+int campaign_attack_soon(void);   /* the Pact attack is today (2) or tomorrow (1), or not soon (0) */
 void campaign_next_war(void);  /* the last war ended: a new one, with the same squadron */
 const char *campaign_downed_name(const Mission *m);   /* the downed pilot on a combat rescue */
 int campaign_offer_index(const Mission *m);           /* which offer m is (-1 for none) */

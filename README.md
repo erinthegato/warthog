@@ -57,6 +57,16 @@ Parked at a base, the ground crew do the work in front of you instead of it happ
 
 A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
 
+## The war map
+
+The front is split into nine sectors, A to I, from west to east. The little map in the briefing shows each sector's letter under the front line.
+
+- **Pick a sector:** press L or R in the briefing (or tap the map) to ask for missions in one sector. The map shades that column, and missions 2 and 3 move there. Press again past I, or tap the same sector twice, for all sectors.
+- **Pact attacks:** the Pact plans an attack where your line is weakest, or where you have not flown for a while. A red arrow on the map shows the sector and the day. A day ahead, the briefing warns you in yellow. On the day, the warning turns red and mission 1 (close air support) is in that sector.
+- **Stop it:** finish a front-line mission in that sector on the day (close air support, helicopter escort, airborne spotter or convoy hunt) and the attack is stopped, for 300 extra points. A failed mission there only slows it. Fly somewhere else, or take the day off, and the Pact breaks through and pushes your line back. A day off never loses the base by itself.
+
+The debrief says what came of the attack, and the next one is planned straight away.
+
 ## Your pilot career
 
 Your rank now goes on from war to war. When a war ends (won, lost or given up), its score goes into your career, and the next war starts you at the rank you reached. There are two new ranks above Colonel: Brigadier General and Major General. Each rank has its insignia, from the gold bar of a Second Lieutenant to the two stars of a Major General.
