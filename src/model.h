@@ -1,4 +1,4 @@
-/* model.h - the 3D plane (the A-10), and the people walking around */
+/* model.h - the 3D planes (the A-10 and the F/A-18E), and the people walking around */
 #ifndef MODEL_H
 #define MODEL_H
 
@@ -19,6 +19,8 @@ typedef struct {
     float canopy_hinge[3];
     Mesh gun;          /* the GAU-8's barrels (empty on the simple far-away model) */
     float gun_hinge[3];
+    Mesh hook;         /* the F/A-18E's tailhook (empty on other planes) */
+    float hook_hinge[3];
     Mesh pylons;       /* the 11 weapon pylons (on the simple model they are part of the wing) */
     int has_stores;    /* 1 = weapons are drawn on the hardpoints */
     int nprops;

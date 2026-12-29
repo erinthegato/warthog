@@ -6,9 +6,12 @@
 #include "tex.h"
 #include "scene.h"
 #include "a10_data.h"
+#include "f18_data.h"
+#include "carrier.h"
 #include "exchange.h"
 #ifdef WARTHOG_PC
 #include "a10_pc_data.h"
+#include "f18_pc_data.h"
 #endif
 
 static int g_canopy_gone;   /* the canopy was blown off (an ejection) */
@@ -283,9 +286,61 @@ static void mesh_from_data(Mesh *m, const A10Mesh *d)
 
 static void copy3(float *o, const float *p) { o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; }
 
+/* the Super Hornet for far away (past FAR_MODEL_DIST): a few hundred triangles of tubes and slabs,
+ * the same size and colours as the Blender model, with its moving parts on the same hinges */
+static void build_f18_far(PlaneModel *pm, const PlaneSpec *s)
+{
+    u32 body = s->col_body, dark = shade_col(body, 0.8f), glass = RGB(40, 50, 62), noz = RGB(70, 70, 74);
+    /* the fuselage, nose to tail, wider than tall where the engines sit side by side */
+    static const float z[8] = {9.2f, 7.6f, 5.2f, 2.4f, -1.5f, -5.5f, -8.2f, -9.0f};
+    static const float y[8] = {0.05f, 0.15f, 0.2f, 0.15f, 0.05f, 0.05f, 0.0f, 0.0f};
+    static const float rx[8] = {0.05f, 0.45f, 0.78f, 1.25f, 1.45f, 1.35f, 1.2f, 1.15f};
+    static const float ry[8] = {0.05f, 0.45f, 0.7f, 0.8f, 0.78f, 0.7f, 0.6f, 0.55f};
+    mesh_tube(&pm->fus, 8, z, y, rx, ry, 8, 0, body, NULL, 1);
+    mesh_box(&pm->fus, 0, 0.95f, 3.3f, 0.45f, 0.32f, 1.4f, glass);            /* the canopy */
+    mesh_box(&pm->fus, -0.6f, 0, -9.15f, 0.5f, 0.5f, 0.2f, noz);              /* the nozzles */
+    mesh_box(&pm->fus, 0.6f, 0, -9.15f, 0.5f, 0.5f, 0.2f, noz);
+    float th[3] = {0, 0.12f, 0};
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float g = (float)sd;
+        /* the wing and its leading edge extension */
+        float w[4][3] = {{g * 1.3f, -0.05f, 0.9f}, {g * 6.8f, -0.05f, -2.5f}, {g * 6.8f, -0.05f, -3.8f}, {g * 1.3f, -0.05f, -3.6f}};
+        mesh_slab(&pm->wing, w, th, body);
+        float lx[4][3] = {{g * 0.7f, 0.1f, 5.2f}, {g * 1.5f, 0.0f, 1.2f}, {g * 1.4f, 0.0f, 0.6f}, {g * 0.9f, 0.1f, 2.0f}};
+        mesh_slab(&pm->fus, lx, th, dark);
+        /* the canted fins */
+        float f[4][3] = {{g * 1.0f, 0.6f, -3.8f}, {g * 2.1f, 3.6f, -6.4f}, {g * 2.1f, 3.6f, -7.9f}, {g * 1.0f, 0.6f, -7.4f}};
+        float ft[3] = {0.12f, 0, 0};
+        mesh_slab(&pm->fus, f, ft, body);
+        /* the all-moving tailplanes */
+        float t[4][3] = {{g * 1.1f, -0.1f, -5.9f}, {g * 3.4f, -0.1f, -7.6f}, {g * 3.4f, -0.1f, -8.6f}, {g * 1.1f, -0.1f, -8.7f}};
+        mesh_slab(&pm->elev, t, th, body);
+        /* the main wheels */
+        mesh_box(&pm->gear, g * 1.6f, -1.3f, -1.2f, 0.08f, 0.7f, 0.08f, RGB(200, 200, 200));
+        mesh_box(&pm->gear, g * 1.7f, -1.7f, -1.2f, 0.15f, 0.33f, 0.33f, RGB(30, 30, 30));
+    }
+    mesh_box(&pm->gear, 0, -1.3f, 6.3f, 0.06f, 0.7f, 0.06f, RGB(200, 200, 200));   /* the nose wheel */
+    mesh_box(&pm->gear, 0, -1.75f, 6.3f, 0.12f, 0.28f, 0.28f, RGB(30, 30, 30));
+    copy3(pm->elev_hinge, F18_HINGES[A10_H_ELEV]);
+    copy3(pm->rud_hinge, F18_HINGES[A10_H_RUD_L]);
+    copy3(pm->rud2_hinge, F18_HINGES[A10_H_RUD_R]);
+    copy3(pm->canopy_hinge, F18_HINGES[A10_H_CANOPY]);
+    copy3(pm->light_tip[0], F18_LIGHTS[A10_L_TIP_L]);
+    copy3(pm->light_tip[1], F18_LIGHTS[A10_L_TIP_R]);
+    copy3(pm->light_tail, F18_LIGHTS[A10_L_TAIL]);
+    copy3(pm->light_top, F18_LIGHTS[A10_L_TOP]);
+    copy3(pm->light_bottom, F18_LIGHTS[A10_L_BOTTOM]);
+    copy3(pm->light_land, F18_LIGHTS[A10_L_LANDING]);
+    pm->span = s->wing_area / s->chord;
+    pm->wing_y = 0.0f;
+    pm->nprops = 0;
+    pm->has_stores = 0;
+}
+
 /* the detailed A-10 from src/a10_data.c (made by tools/blender/export_a10.py); P is A10_PARTS,
    or on the PC the finer A10_PARTS_HI */
-static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P)
+static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P,
+                              const float (*HG)[3], const float (*LT)[3])
 {
     mesh_from_data(&pm->fus, &P[A10_BODY]);
     mesh_from_data(&pm->wing, &P[A10_WING]);
@@ -311,21 +366,21 @@ static void build_a10_blender(PlaneModel *pm, const PlaneSpec *s, const A10Mesh 
     /* the windscreen in front of the canopy: clear glass too */
     mesh_init(&pm->glass, NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE);
     mesh_from_data(&pm->glass, &P[A10_GLASS]);
-    copy3(pm->flap_hinge[0], A10_HINGES[A10_H_FLAP_L]);
-    copy3(pm->flap_hinge[1], A10_HINGES[A10_H_FLAP_R]);
-    copy3(pm->ail_hinge[0], A10_HINGES[A10_H_AIL_L]);
-    copy3(pm->ail_hinge[1], A10_HINGES[A10_H_AIL_R]);
-    copy3(pm->elev_hinge, A10_HINGES[A10_H_ELEV]);
-    copy3(pm->rud_hinge, A10_HINGES[A10_H_RUD_L]);
-    copy3(pm->rud2_hinge, A10_HINGES[A10_H_RUD_R]);
-    copy3(pm->canopy_hinge, A10_HINGES[A10_H_CANOPY]);
-    copy3(pm->gun_hinge, A10_HINGES[A10_H_GUN]);
-    copy3(pm->light_tip[0], A10_LIGHTS[A10_L_TIP_L]);
-    copy3(pm->light_tip[1], A10_LIGHTS[A10_L_TIP_R]);
-    copy3(pm->light_tail, A10_LIGHTS[A10_L_TAIL]);
-    copy3(pm->light_top, A10_LIGHTS[A10_L_TOP]);
-    copy3(pm->light_bottom, A10_LIGHTS[A10_L_BOTTOM]);
-    copy3(pm->light_land, A10_LIGHTS[A10_L_LANDING]);
+    copy3(pm->flap_hinge[0], HG[A10_H_FLAP_L]);
+    copy3(pm->flap_hinge[1], HG[A10_H_FLAP_R]);
+    copy3(pm->ail_hinge[0], HG[A10_H_AIL_L]);
+    copy3(pm->ail_hinge[1], HG[A10_H_AIL_R]);
+    copy3(pm->elev_hinge, HG[A10_H_ELEV]);
+    copy3(pm->rud_hinge, HG[A10_H_RUD_L]);
+    copy3(pm->rud2_hinge, HG[A10_H_RUD_R]);
+    copy3(pm->canopy_hinge, HG[A10_H_CANOPY]);
+    copy3(pm->gun_hinge, HG[A10_H_GUN]);
+    copy3(pm->light_tip[0], LT[A10_L_TIP_L]);
+    copy3(pm->light_tip[1], LT[A10_L_TIP_R]);
+    copy3(pm->light_tail, LT[A10_L_TAIL]);
+    copy3(pm->light_top, LT[A10_L_TOP]);
+    copy3(pm->light_bottom, LT[A10_L_BOTTOM]);
+    copy3(pm->light_land, LT[A10_L_LANDING]);
     pm->span = s->wing_area / s->chord;
     /* how high the outer wing sits (the wing camera looks from just above it) */
     {
@@ -355,6 +410,7 @@ static void init_meshes(PlaneModel *pm)
     mesh_init(&pm->canopy, NULL, 0);
     mesh_init(&pm->gun, NULL, 0);
     mesh_init(&pm->pylons, NULL, 0);
+    mesh_init(&pm->hook, NULL, 0);
 }
 
 static void build(PlaneModel *pm, int type)
@@ -363,13 +419,13 @@ static void build(PlaneModel *pm, int type)
     tex_init();
     init_meshes(pm);
     if (s->engines == ENG_REAR_PODS) {
-        build_a10_blender(pm, s, A10_PARTS);
+        build_a10_blender(pm, s, A10_PARTS, A10_HINGES, A10_LIGHTS);
         build_cabin(pm, s);
         pm->built = 1;
 #ifdef WARTHOG_PC
         PlaneModel *hm = &g_hi[type];
         init_meshes(hm);
-        build_a10_blender(hm, s, A10_PARTS_HI);
+        build_a10_blender(hm, s, A10_PARTS_HI, A10_HINGES, A10_LIGHTS);
         build_cabin(hm, s);
         hm->built = 1;
 #endif
@@ -377,6 +433,28 @@ static void build(PlaneModel *pm, int type)
         PlaneModel *fm = &g_far[type];
         init_meshes(fm);
         build_a10(fm, s);
+        build_cabin(fm, s);
+        fm->built = 1;
+        return;
+    }
+    if (type == PLANE_F18) {
+        build_a10_blender(pm, s, F18_PARTS, F18_HINGES, F18_LIGHTS);
+        mesh_from_data(&pm->hook, &F18_HOOK);
+        copy3(pm->hook_hinge, F18_HOOK_HINGE);
+        build_cabin(pm, s);
+        pm->built = 1;
+#ifdef WARTHOG_PC
+        PlaneModel *hm = &g_hi[type];
+        init_meshes(hm);
+        build_a10_blender(hm, s, F18_PARTS_HI, F18_HINGES, F18_LIGHTS);
+        mesh_from_data(&hm->hook, &F18_HOOK_HI);
+        copy3(hm->hook_hinge, F18_HOOK_HINGE);
+        build_cabin(hm, s);
+        hm->built = 1;
+#endif
+        PlaneModel *fm = &g_far[type];
+        init_meshes(fm);
+        build_f18_far(fm, s);
         build_cabin(fm, s);
         fm->built = 1;
         return;
@@ -862,7 +940,7 @@ static void draw_stores(const PlaneModel *pm, const Aircraft *a, const Xform *xf
         const Mesh *m = model_store(a->stores[i]);
 #endif
         if (!m) continue;
-        const float *p = A10_STATIONS[i];
+        const float *p = ac_station(a->type, i);
         Xform t = *xf;
         t.x = xf->x + xf->rot[0] * p[0] + xf->rot[3] * p[1] + xf->rot[6] * p[2];
         t.y = xf->y + xf->rot[1] * p[0] + xf->rot[4] * p[1] + xf->rot[7] * p[2];
@@ -937,6 +1015,11 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             g.x += xf->rot[3] * up; g.y += xf->rot[4] * up; g.z += xf->rot[5] * up;
             mesh_draw(&pm->gear, &g);
         }
+        if (pm->hook.nv) {
+            /* the tailhook: up under the tail, or swung down to catch a wire */
+            xf_local(&t, xf, pm->hook_hinge[0], pm->hook_hinge[1], pm->hook_hinge[2], 0, carrier_hook_angle(a));
+            mesh_draw(&pm->hook, &t);
+        }
         if (near && a->type == PLANE_A10) draw_ladder(xf);
     }
     mesh_draw(&pm->wing, xf);
@@ -971,6 +1054,19 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             if (inside) mesh_draw_ex(&pm->disc, &r, NULL, (pm->disc.flags & ~R3D_HALF) | R3D_ADD, 0.18f);
             else mesh_draw_ex(&pm->disc, &r, NULL, pm->disc.flags, 0.8f);
         } else mesh_draw(&pm->prop, &r);
+    }
+    /* the Hornet's afterburners: a glowing plume out of each nozzle, flickering */
+    if (!inside && ac_ab_lit(a)) {
+        static const float PL[3][4] = {{-8.95f, 0.62f, 255, 190}, {-9.8f, 0.5f, 255, 120}, {-10.8f, 0.32f, 200, 120}};
+        for (int side = -1; side <= 1; side += 2)
+            for (int k = 0; k < 3; k++) {
+                float fl = 0.85f + 0.15f * sinf(time * 47.0f + k * 2.1f + side);
+                float px = side * 0.54f, pz = PL[k][0];
+                double wx = xf->x + xf->rot[0] * px + xf->rot[6] * pz;
+                double wy = xf->y + xf->rot[1] * px + xf->rot[7] * pz;
+                double wz = xf->z + xf->rot[2] * px + xf->rot[8] * pz;
+                model_glow(wx, wy, wz, PL[k][1] * fl, (int)PL[k][2], (int)(PL[k][3] * fl), k == 2 ? 255 : 60);
+            }
     }
 }
 

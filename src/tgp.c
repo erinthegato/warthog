@@ -41,7 +41,7 @@ void tgp_reset(void)
 int tgp_have(void)
 {
     const Aircraft *a = &G.ac;
-    if (a->type != PLANE_A10) return 0;
+    if (a->type != PLANE_A10 && a->type != PLANE_F18) return 0;   /* (the Hornet's pod is on its left intake) */
     for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] == STORE_TGP) return 1;
     return 0;
 }

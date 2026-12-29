@@ -1,4 +1,4 @@
-/* planes.h - the plane in the game (the A-10): how it flies and how it looks */
+/* planes.h - the planes in the game (the A-10 and the F/A-18E): how they fly and how they look */
 #ifndef PLANES_H
 #define PLANES_H
 
@@ -35,6 +35,7 @@ typedef struct {
     /* engines */
     float power;               /* watts (propeller planes), 0 for jets */
     float thrust;              /* newtons at full power standing still */
+    float thrust_ab;           /* newtons with the afterburners lit (throttle past 95%), 0 = none */
     float fuel_burn;           /* kg per second at full power */
     float eng_yaw;             /* how hard one engine alone swings the nose (the engines sit off the middle) */
     /* handling */
@@ -55,8 +56,11 @@ typedef struct {
     float value;               /* repair costs are a share of this ($) */
 } PlaneSpec;
 
-#define NUM_PLANES 1
+#define NUM_PLANES 2
 #define PLANE_A10 0
+#define PLANE_F18 1
+/* the throttle past this lights the afterburners (planes that have them) */
+#define AB_DETENT 0.95f
 extern const PlaneSpec PLANES[NUM_PLANES];
 
 #endif

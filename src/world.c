@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "world.h"
+#include "carrier.h"
 #include "noise.h"
 
 #define PI 3.14159265358979323846
@@ -411,7 +412,7 @@ double world_surface(double x, double z)
     return h > 0 ? h : 0;
 }
 
-int world_is_water(double x, double z) { return world_height(x, z) < 0; }
+int world_is_water(double x, double z) { return world_height(x, z) < 0 && !carrier_on_deck(x, z); }   /* the carrier's deck is dry */
 
 int airport_at(double x, double z, Airport *out)
 {

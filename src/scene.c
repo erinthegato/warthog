@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scene.h"
+#include "carrier.h"
 #include "tex.h"
 #include "noise.h"
 #include "fob.h"
@@ -281,6 +282,8 @@ static float grid_h(int32_t gx, int32_t gz)
 
 double scene_ground(double x, double z)
 {
+    double deck;
+    if (carrier_ground(x, z, &deck)) return deck;   /* the carrier's flight deck */
     double cs = cell_size(0);
     double fx = x / cs, fz = z / cs;
     int32_t gx = (int32_t)floor(fx), gz = (int32_t)floor(fz);
