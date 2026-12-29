@@ -4,7 +4,11 @@
  * cruise near 300 knots, approach near 140 knots, clean stall near 120 knots, +7.33 / -3 G.
  * The F/A-18E Super Hornet: 18.3 m long, 13.6 m span, 46.5 m2 of wing, about 14,550 kg empty,
  * 6,780 kg of fuel inside, two F414 engines of 62 kN dry and 98 kN with afterburner each,
- * Mach 1.6 up high, carrier approach near 135 knots, +7.5 / -3 G. */
+ * Mach 1.6 up high, carrier approach near 135 knots, +7.5 / -3 G.
+ * The AH-64D Apache: 17.7 m long with the rotor turning, a 14.6 m four-blade main rotor, about
+ * 5,165 kg empty and 1,140 kg of fuel inside, two T700 turboshafts of about 1,400 kW each, top
+ * speed near 150 knots, cruise near 120, hovers out of ground effect at full weight on a cool day.
+ * The wing numbers below are only there so the shared code never divides by zero: heli.c flies it. */
 #include <math.h>
 #include "planes.h"
 
@@ -31,4 +35,15 @@ const PlaneSpec PLANES[NUM_PLANES] = {
         .vr = 75, .pitch_rate = 0.9f, .gear_h = 2.0f, .retract = 1, .runway_need = 1000, .crash_vs = 7.6f,
         .cabin = 0, .cruise_alt = 7600, .cruise_spd = 230, .climb_rate = 60.0f,
         .unlock_points = 0, .range_km = 2300, .value = 0 },
+    {   .name = "AH-64D", .role = "Attack helicopter. Hovers and hides, with a gunner up front and Hellfires.",
+        .length = 17.73f, .fus_h = 1.9f, .nose_len = 0.15f, .tail_len = 0.45f, .fin_h = 1.8f,
+        .wing_x = 0.08f, .chord = 1.0f, .high_wing = 0, .engines = ENG_WING_JETS, .num_engines = 2,
+        .windows = 0, .col_body = RGB(70, 76, 56), .col_stripe = RGB(56, 62, 46), .col_tail = RGB(66, 72, 54),
+        .mass_empty = 5165, .fuel_max = 1140, .payload_max = 0, .seats = 0,
+        .wing_area = 5.0f, .cl0 = 0.1f, .cla = 4.0f, .alpha_stall = 0.3f, .cd0 = 0.1f, .k_ind = 0.1f,
+        .flap_cl = 0, .flap_cd = 0, .spdbrk_cd = 0, .mach_crit = 0.6f, .g_limit = 3.5f, .g_neg = 0.5f,
+        .power = 2818000, .thrust = 0, .fuel_burn = 0.22f, .eng_yaw = 0,
+        .vr = 20, .pitch_rate = 0.8f, .gear_h = 1.81f, .retract = 0, .runway_need = 0, .crash_vs = 3.5f,
+        .cabin = 0, .cruise_alt = 150, .cruise_spd = 60, .climb_rate = 8.0f,
+        .unlock_points = 0, .range_km = 480, .value = 0, .heli = 1 },
 };
