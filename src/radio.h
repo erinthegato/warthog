@@ -4,6 +4,8 @@
 #ifndef RADIO_H
 #define RADIO_H
 
+#include "world.h"
+
 enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_FLIGHTS, RS_COUNT };
 #define RADIO_ITEMS 5          /* calls on one station's page at most */
 
@@ -24,5 +26,13 @@ const char *radio_call_name(int st, int i);
 int radio_call_ok(int st, int i, const char **why);   /* 0 (and why) when that call makes no sense now */
 int radio_send(int st, int i);                /* make the call; 0 if it can't be made now */
 int radio_waiting(void);                      /* answers still to come */
+
+/* for the tower (tower.c): an answer that comes in after delay seconds, and the words it is made of */
+void radio_answer(float delay, const char *who, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+int radio_tower(Airport *ap, char *name, int n);           /* the airfield whose tower hears you; 0 if none */
+void radio_tower_name(const Airport *ap, char *out, int n); /* "Fort Talon Tower" */
+void radio_wind_words(const Airport *ap, char *out, int n); /* "wind 270 at 8" */
+int radio_runway_number(const Airport *ap);                /* the runway in use, into the wind */
+void radio_dist_words(double m, char *out, int n);         /* "4.2 miles" */
 
 #endif

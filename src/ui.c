@@ -10,6 +10,7 @@
 #include "campaign.h"
 #include "training.h"
 #include "radio.h"
+#include "tower.h"
 #include "crew.h"
 #include "a10_data.h"
 #include "audio.h"
@@ -622,6 +623,7 @@ static void hud_fly(void)
     /* a zoomed side screen goes over the HUD's symbols, and the warnings over it */
     if (cockpit && cockpit_mfd_zoomed() >= 0) cockpit_mfd_draw_zoom(a);
     training_hud(cockpit);
+    tower_draw(cockpit);
     radio_draw(cockpit);
     crew_hud(cockpit);
     tanker_hud(cockpit);

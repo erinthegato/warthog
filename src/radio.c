@@ -19,6 +19,7 @@
 #include "fob.h"
 #include "panels.h"
 #include "flyers.h"
+#include "tower.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@ void radio_reset(void)
     R.open = 0;
     R.page = -1;
     for (int i = 0; i < MAX_WAIT; i++) R.wait[i].t = 0, R.wait[i].text[0] = 0;
+    tower_reset();
 }
 
 int radio_open(void) { return R.open; }
@@ -75,17 +77,30 @@ int radio_waiting(void)
     return n;
 }
 
-static void answer(float delay, const char *who, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void answer(float delay, const char *who, const char *fmt, ...)
+static void answer_v(float delay, const char *who, const char *fmt, va_list ap)
 {
     int k = 0;
     for (int i = 0; i < MAX_WAIT; i++) if (!R.wait[i].text[0]) { k = i; break; }
     snprintf(R.wait[k].who, sizeof R.wait[k].who, "%s", who);
+    vsnprintf(R.wait[k].text, sizeof R.wait[k].text, fmt, ap);
+    R.wait[k].t = delay;
+}
+
+static void answer(float delay, const char *who, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void answer(float delay, const char *who, const char *fmt, ...)
+{
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(R.wait[k].text, sizeof R.wait[k].text, fmt, ap);
+    answer_v(delay, who, fmt, ap);
     va_end(ap);
-    R.wait[k].t = delay;
+}
+
+void radio_answer(float delay, const char *who, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    answer_v(delay, who, fmt, ap);
+    va_end(ap);
 }
 
 void radio_update(float dt)
@@ -108,6 +123,7 @@ void radio_update(float dt)
 static int tower_airport(Airport *ap)
 {
     const Aircraft *a = &G.ac;
+    if (tower_held(ap)) return 1;
     return airport_nearest(a->x, a->z, 3, ap) && world_dist(a->x, a->z, ap->x, ap->z) < TOWER_RANGE;
 }
 
@@ -163,6 +179,25 @@ static void dist_words(double m, char *out, int n)
     }
 }
 
+int radio_tower(Airport *ap, char *name, int n)
+{
+    Airport a;
+    if (!tower_airport(&a)) return 0;
+    if (ap) *ap = a;
+    if (name) tower_name(&a, name, n);
+    return 1;
+}
+void radio_tower_name(const Airport *ap, char *out, int n) { tower_name(ap, out, n); }
+void radio_wind_words(const Airport *ap, char *out, int n)
+{
+    int from, kt;
+    wind_words(ap->x, ap->z, &from, &kt);
+    if (kt < 3) snprintf(out, n, "wind calm");
+    else snprintf(out, n, "wind %03d at %d", from, kt);
+}
+int radio_runway_number(const Airport *ap) { return runway_number(ap); }
+void radio_dist_words(double m, char *out, int n) { dist_words(m, out, n); }
+
 static int bearing_deg(double x0, double z0, double x1, double z1)
 {
     int b = (int)lroundf(world_bearing(x0, z0, x1, z1) * 57.29578f) % 360;
@@ -201,6 +236,13 @@ static int mission_on(void) { return CAMP.state == CS_ACTIVE || CAMP.state == CS
 
 enum { T_START, T_TAXI, T_TAKEOFF, T_INBOUND, T_EMERG, T_N };
 static const char *T_NAMES[T_N] = {"Request start-up", "Request taxi", "Ready for take-off", "Inbound for landing", "Declare an emergency"};
+/* after "inbound" the same row asks for a guided approach, and on one it calls it off */
+static int guided_row(void)
+{
+    int c = tower_clearance();
+    if (G.ac.on_ground) return 0;
+    return c == TC_INBOUND || c == TC_GOAROUND || c == TC_GUIDED || c == TC_LAND ? (c == TC_GUIDED ? 2 : 1) : 0;
+}
 enum { W_ATTACK, W_REJOIN, W_STATUS, W_N };
 static const char *W_NAMES[W_N] = {"Attack my target", "Rejoin on my wing", "Say your status"};
 enum { A_PICTURE, A_HOME, A_TARGET, A_TANKER, A_STRIP, A_N };
@@ -266,7 +308,9 @@ const char *radio_call_name(int st, int i)
 {
     if (i < 0 || i >= radio_calls(st)) return "";
     switch (st) {
-    case RS_TOWER: return T_NAMES[i];
+    case RS_TOWER:
+        if (i == T_INBOUND && guided_row()) return guided_row() == 2 ? "Stop the guided approach" : "Request guided approach";
+        return T_NAMES[i];
     case RS_WING: return W_NAMES[i];
     case RS_AWACS: return A_NAMES[i];
     case RS_MISSION: return M_NAMES[i];
@@ -312,46 +356,39 @@ int radio_call_ok(int st, int i, const char **why)
 
 static void tower_call(int i)
 {
-    const Aircraft *a = &G.ac;
     Airport ap;
     if (!tower_airport(&ap)) return;
-    char tw[24], line[120], d[24];
+    char tw[24], line[120], wind[24];
     tower_name(&ap, tw, sizeof tw);
-    int from, kt, rw = runway_number(&ap);
-    wind_words(ap.x, ap.z, &from, &kt);
-    char wind[24];
-    if (kt < 3) snprintf(wind, sizeof wind, "wind calm");
-    else snprintf(wind, sizeof wind, "wind %03d at %d", from, kt);
+    radio_wind_words(&ap, wind, sizeof wind);
+    int rw = runway_number(&ap);
     switch (i) {
     case T_START:
         snprintf(line, sizeof line, "%s, Warthog 1, request start-up.", tw);
         campaign_say(ME, line);
-        answer(1.8f, tw, "Warthog 1, %s, start-up approved, %s.", tw, wind);
+        tower_call_start();
         break;
     case T_TAXI:
         snprintf(line, sizeof line, "%s, Warthog 1, ready to taxi.", tw);
         campaign_say(ME, line);
-        answer(1.8f, tw, "Warthog 1, taxi to runway %02d and hold short. Call when ready.", rw);
+        tower_call_taxi();
         break;
     case T_TAKEOFF:
         snprintf(line, sizeof line, "%s, Warthog 1, ready for take-off.", tw);
         campaign_say(ME, line);
-        if (on_runway(a, &ap)) answer(1.8f, tw, "Warthog 1, %s, runway %02d, cleared for take-off. Good hunting.", wind, rw);
-        else answer(1.8f, tw, "Warthog 1, line up on runway %02d and wait. %s.", rw, wind);
+        tower_call_takeoff();
         break;
-    case T_INBOUND: {
+    case T_INBOUND:
+        if (guided_row()) { tower_call_guided(); break; }
         snprintf(line, sizeof line, "%s, Warthog 1, inbound for landing.", tw);
         campaign_say(ME, line);
-        double m = world_dist(ap.x, ap.z, a->x, a->z);
-        dist_words(m, d, sizeof d);
-        const char *dir = campaign_dir_word(world_bearing(ap.x, ap.z, a->x, a->z));
-        answer(2.0f, tw, "Warthog 1, you're %s %s of the field. Runway %02d, %s. Gear down and report final.", d, dir, rw, wind);
+        tower_call_inbound();
         break;
-    }
     case T_EMERG:
         snprintf(line, sizeof line, "Mayday, mayday, Warthog 1 is hit, coming straight in!");
         campaign_say(ME, line);
         answer(1.5f, tw, "Warthog 1, roger your mayday. Runway %02d is yours, %s. Fire crews are standing by.", rw, wind);
+        tower_mayday();
         break;
     }
 }

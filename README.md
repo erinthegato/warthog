@@ -57,6 +57,22 @@ Parked at a base, the ground crew do the work in front of you instead of it happ
 
 A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
 
+## The tower talks to you
+
+The tower now runs the field like a real one.
+
+- **Taxi and take-off:** ask for taxi, then call ready. If another jet is landing, the tower holds you short and
+  clears you onto the runway once it is clear. Roll onto the runway without a clearance and the tower warns you.
+- **Landing:** call inbound. Line up with the runway in use and the tower clears you to land, tells you to check
+  your gear, or sends you around if the runway is busy. After you stop it says welcome home.
+- **Guided approach in bad weather:** in fog, heavy rain, low cloud or at night the tower offers to talk you down.
+  Pick **RADIO > Tower > Request guided approach**. The tower gives you headings to turn to, tells you when to
+  start down and whether you are high or low, and counts the miles to touchdown. A small **GUIDED APPROACH** box
+  shows the same: a course needle, a glide needle, the heading to fly and the distance. At decision height the
+  tower clears you to land if you are lined up, or sends you around if you are too high, too low, off to one side
+  or the gear is up. After a go-around, ask for another approach.
+- Near the main base you also hear the tower talking to the other jets.
+
 ## A busy main base
 
 The main base is alive. Five other A-10s (Hawg 31, Hawg 32, Tusk 41, Tusk 42, Boar 51) park in a row on the apron. A yellow tug pushes one back, it taxis along the new taxiway beside the runway, waits at the hold line, takes off into the wind and flies away. Later it comes back on a long final, lands, turns off and taxis back to its spot, where its crew chief waits. Only one jet uses the runway at a time.

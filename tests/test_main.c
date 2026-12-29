@@ -42,6 +42,7 @@
 #include "../src/carrier.h"
 #include "../src/traffic.h"
 #include "../src/flyers.h"
+#include "../src/tower.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -4866,6 +4867,264 @@ static void flyer_photo(int i, double side, double back, double up, const char *
     G.look_yaw = 0; G.look_pitch = 0;
 }
 
+/* ---- the tower: hold short, runway warnings, the guided approach in fog, go-arounds ---- */
+
+static char tw_heard[64][120];
+static int tw_n;
+static char tw_last[120];
+/* note every new tower line */
+static void tower_listen(void)
+{
+    if (CAMP.radio[0].t > 0 && strstr(CAMP.radio[0].who, "Tower") && strcmp(CAMP.radio[0].text, tw_last)) {
+        snprintf(tw_last, sizeof tw_last, "%s", CAMP.radio[0].text);
+        if (tw_n < 64) snprintf(tw_heard[tw_n++], 120, "%s", tw_last);
+    }
+}
+static void tower_forget(void) { tw_n = 0; tw_last[0] = 0; }
+static int tower_heard(const char *text)
+{
+    for (int i = 0; i < tw_n; i++) if (strstr(tw_heard[i], text)) return 1;
+    return 0;
+}
+static void tower_run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) { frame(); tower_listen(); } }
+
+/* hold the jet on a heading, climbing or sinking at vs, at spd (a test pilot that flies exactly) */
+static void tower_hold(float hdg, float vs, float spd)
+{
+    Aircraft *a = &G.ac;
+    a->on_ground = 0; a->park_brake = 0; a->crashed = 0;
+    rot_from_hpb(a->rot, hdg, 0, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    a->vel[0] = sinf(hdg) * spd; a->vel[1] = vs; a->vel[2] = cosf(hdg) * spd;
+    a->throttle = 0.6f;
+}
+
+static void tower_engines(void)
+{
+    Aircraft *a = &G.ac;
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.6f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+}
+
+/* in the air at (r before touchdown, c right of the centre line), height above the field */
+static void tower_place_air(const Airport *ap, float r, float c, double agl, float hdg_off, int gear)
+{
+    int dir = tower_dir() ? tower_dir() : traffic_runway_dir(ap);
+    double in = fmin(300.0, ap->len * 0.15), td = -dir * (ap->len * 0.5 - in);
+    double x, z;
+    airport_point(ap, td - dir * r, c * dir, &x, &z);
+    float land = ap->hdg + (dir < 0 ? 3.14159265f : 0);
+    fly_at(x, z, 0, x + sinf(land) * 1000, z + cosf(land) * 1000, 75);
+    G.ac.y = ap->elev + agl;
+    G.ac.gear = gear; G.ac.gear_down = gear;
+    tower_hold(land + hdg_off, 0, 75);
+    G.mode = M_FLY;
+}
+
+static void tower_test(const Airport *ap)
+{
+    Aircraft *a = &G.ac;
+    printf("tower\n");
+    campaign_abort();
+    weapons_repair();
+    migs_reset();
+    G.set.weather = WX_CLEAR; G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    G.set.traffic = 1; G.set.flyers = 0;
+    G.mode = M_FLY; G.back_mode = M_FLY;
+    double A = -ap->len / 2;
+    int dir = traffic_runway_dir(ap);
+    /* waiting at the end of the runway you take off from, off to the side */
+    place_jet(ap, -dir * (ap->len / 2 - 120), -85, 0);
+    panels_all_normal();
+    tower_engines();
+    traffic_reset();
+    radio_reset();
+    for (int i = 0; i < CAMP_RADIO; i++) CAMP.radio[i].t = 0;
+    tower_forget();
+    run(1);
+    CHECK(tower_clearance() == TC_NONE, "the tower has told you nothing yet");
+
+    /* another jet on final: hold short, then the tower calls you when it's down and off */
+    traffic_force(2, TJ_FINAL);
+    TrafficJet t;
+    for (int k = 0; k < 200 && traffic_jet(2, &t) && t.dist_td > 7000; k++) traffic_skip(0.5f);
+    CHECK(traffic_runway_user() == 2, "jet 3 is coming in to land (%.0f m out)", t.dist_td);
+    CHECK(radio_send(RS_TOWER, 2), "ready for take-off");
+    tower_run(2.5f);
+    CHECK(tower_heard("hold short") && tower_clearance() == TC_HOLD, "the tower makes you hold short for the jet on final (%s)", tw_last);
+    {
+        int k;
+        for (k = 0; k < 240 && tower_clearance() == TC_HOLD; k++) tower_run(1);
+        printf("  held short %d s\n", k);
+    }
+    CHECK(tower_clearance() == TC_TAKEOFF && tower_heard("cleared for take-off"), "once the runway is free the tower clears you (%s)", tw_last);
+    CHECK(traffic_runway_user() < 0 || traffic_giving_way() > 0, "and the others give way");
+    CHECK(tower_heard("cleared to land"), "you hear the tower clear the other jet to land");
+
+    /* rolling onto the runway without asking while a jet is landing */
+    tower_reset();
+    traffic_force(3, TJ_FINAL);
+    for (int k = 0; k < 200 && traffic_jet(3, &t) && t.dist_td > 6000; k++) traffic_skip(0.5f);
+    place_jet(ap, -dir * (ap->len / 2 - 120), -85, 0);
+    tower_engines();
+    radio_send(RS_TOWER, 1);
+    tower_run(2.5f);
+    CHECK(tower_clearance() == TC_TAXI && tower_heard("taxi to runway"), "cleared to taxi and hold short (%s)", tw_last);
+    tower_forget();
+    {
+        double x, z;
+        airport_point(ap, -dir * (ap->len / 2 - 120), 0, &x, &z);
+        a->x = x; a->z = z;
+        a->vel[0] = sinf(a->heading) * 5; a->vel[2] = cosf(a->heading) * 5;
+        a->park_brake = 0;
+    }
+    tower_run(1.5f);
+    CHECK(tower_heard("without clearance"), "the tower warns you're on the runway without clearance (%s)", tw_last);
+
+    /* in the air, a visual approach in clear weather: cleared to land once lined up on final */
+    G.set.traffic = 0;
+    traffic_reset();
+    tower_reset();
+    tower_forget();
+    tower_place_air(ap, 8000, 4000, 900, 0.6f, 0);
+    tower_run(0.3f);
+    CHECK(radio_send(RS_TOWER, 3), "inbound for landing");
+    tower_run(5);
+    CHECK(tower_clearance() == TC_INBOUND && tower_heard("of the field"), "the tower answers the inbound call (%s)", tw_last);
+    CHECK(!tower_heard("guided approach"), "no guided approach offered in clear weather");
+    CHECK(!strcmp(radio_call_name(RS_TOWER, 3), "Request guided approach"), "the landing row now asks for a guided approach (%s)", radio_call_name(RS_TOWER, 3));
+    tower_place_air(ap, 6000, 20, 330, 0, 1);
+    tower_run(1);
+    CHECK(tower_clearance() == TC_LAND && tower_heard("cleared to land"), "lined up on final with the gear down: cleared to land (%s)", tw_last);
+    /* down on the runway, slowed to a taxi */
+    {
+        place_jet(ap, -dir * (ap->len / 2 - 900), 0, dir < 0 ? 3.14159265f : 0);
+        a->park_brake = 0;
+        float h = a->heading;
+        a->vel[0] = sinf(h) * 15; a->vel[2] = cosf(h) * 15;
+        tower_run(1.5f);
+        CHECK(tower_heard("welcome home") && tower_clearance() == TC_NONE, "after landing: welcome home, taxi to parking (%s)", tw_last);
+    }
+
+    /* fog: the tower offers a guided approach, then talks you down */
+    G.set.weather = WX_FOG; G.env.mode = WX_FOG;
+    G.env.time = env_day(&G.env) * 86400.0 + 11.0 * 3600.0;
+    tower_reset();
+    tower_forget();
+    tower_place_air(ap, 8000, 4000, 1200, 0.5f, 0);
+    tower_run(0.5f);
+    CHECK(tower_bad_weather(), "fog counts as bad weather (fog %.2f)", env_fog(&G.env, a->x, a->z));
+    radio_send(RS_TOWER, 3);
+    tower_run(6);
+    CHECK(tower_heard("guided approach"), "in fog the tower offers a guided approach (%s)", tw_last);
+    /* further out, where another field is nearer: the same tower keeps you */
+    tower_place_air(ap, 24000, -7000, 1200, 0.5f, 0);
+    tower_run(0.2f);
+    {
+        char nm[32];
+        Airport o;
+        CHECK(radio_tower(&o, nm, sizeof nm) && o.cell == ap->cell, "the tower bringing you in stays the one you talk to (%s)", nm);
+    }
+    CHECK(radio_send(RS_TOWER, 3), "ask for the guided approach");
+    tower_run(2.5f);
+    CHECK(tower_clearance() == TC_GUIDED && tower_heard("radar contact"), "the tower has you on radar (%s)", tw_last);
+    TowerGuide g;
+    CHECK(tower_guide(&g) && g.dist_td > 20000, "the box knows how far out you are (%.0f m)", g.dist_td);
+    {
+        float hd = a->heading, vs = 0;
+        int geared = 0, shot = 0, k;
+        float worst_c = 0;
+        for (k = 0; k < 60 * 700 && tower_clearance() == TC_GUIDED; k++) {
+            if (!tower_guide(&g)) break;
+            /* the test pilot: turn toward the wanted heading at 3 degrees a second, climb or sink toward the wanted height */
+            float e = remainderf(g.hdg_want - hd, 6.2831853f);
+            hd += fmaxf(-0.0524f / 60, fminf(0.0524f / 60, e));
+            float want_vs = (g.on_final ? -75 * 0.05241f : 0) - g.glide * 0.15f;
+            want_vs = fmaxf(-10, fminf(10, want_vs));
+            vs += fmaxf(-0.05f, fminf(0.05f, want_vs - vs));
+            if (!geared && tower_heard("gear")) { a->gear = 1; a->gear_down = 1; geared = 1; }
+            tower_hold(hd, vs, 75);
+            frame();
+            tower_listen();
+            if (g.on_final && g.dist_td < 6000 && fabsf(g.course) > worst_c) worst_c = fabsf(g.course);
+            if (!shot && g.dist_td < 7000) {
+                shot = 1;
+                G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; look(0, 0);
+                clear_toasts();
+                frame(); frame();
+                snap("170_tower_guided_fog");
+                G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+                frame(); frame();
+                snap("171_tower_guided_chase");
+                G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+            }
+        }
+        printf("  guided approach %.0f s, %d tower lines, worst %.0f m off the centre line on final\n", k / 60.0f, tw_n, worst_c);
+        for (int i = 0; i < tw_n; i++) printf("    %s\n", tw_heard[i]);
+        CHECK(tower_heard("Turn ") && tower_heard("heading"), "the controller gives headings to fly");
+        CHECK(tower_heard("begin descent") && tower_heard("glide path"), "and calls the glide path");
+        CHECK(tower_heard("from touchdown"), "and how far to touchdown");
+        CHECK(tower_heard("Check your gear"), "with the gear up it reminds you to lower it");
+        CHECK(tower_heard("cleared to land"), "the tower clears you to land on the approach");
+        CHECK(tower_clearance() == TC_LAND && tower_heard("decision height"), "at decision height: runway ahead, cleared to land (%d: %s)", tower_clearance(), tw_last);
+        float r, c, lh;
+        {
+            double al, ac;
+            airport_local(ap, a->x, a->z, &al, &ac);
+            dir = tower_dir();
+            double in = fmin(300.0, ap->len * 0.15), td = -dir * (ap->len * 0.5 - in);
+            r = (float)((td - al) * dir); c = (float)(ac * dir);
+            lh = remainderf(a->heading - (ap->hdg + (dir < 0 ? 3.14159265f : 0)), 6.2831853f);
+        }
+        CHECK(r > -200 && r < 2000 && fabsf(c) < 30 && fabsf(lh) < 0.08f, "the approach brings you to the runway (%.0f m to go, %.0f m off, %.1f deg)", r, c, lh * 57.3f);
+        CHECK(a->y - ap->elev < 90 && a->y - ap->elev > 20, "low over the end of the runway (%.0f m up)", a->y - ap->elev);
+        /* a few seconds more down the glide path: the runway in the fog */
+        for (int k2 = 0; k2 < 60 * 9; k2++) { tower_hold(a->heading, -75 * 0.05241f, 75); frame(); }
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; look(0, 0);
+        clear_toasts();
+        frame(); frame();
+        snap("172_tower_runway_in_fog");
+    }
+
+    /* too high on a guided approach: sent around, then asked to try again */
+    tower_reset();
+    tower_forget();
+    tower_place_air(ap, 7000, 0, 760, 0, 1);
+    tower_run(0.2f);
+    radio_send(RS_TOWER, 3);
+    tower_run(3);
+    radio_send(RS_TOWER, 3);
+    tower_run(2);
+    CHECK(tower_clearance() == TC_GUIDED, "a guided approach from 7 km out");
+    CHECK(!strcmp(radio_call_name(RS_TOWER, 3), "Stop the guided approach"), "on one the row stops it (%s)", radio_call_name(RS_TOWER, 3));
+    {
+        float hd = a->heading;
+        for (int k = 0; k < 60 * 120 && tower_clearance() == TC_GUIDED; k++) {
+            tower_hold(hd, 0, 75);
+            frame();
+            tower_listen();
+        }
+    }
+    CHECK(tower_heard("above glide path"), "staying high, the controller says you're above the glide path");
+    CHECK(tower_clearance() == TC_GOAROUND && tower_heard("go around"), "too high at decision height: go around (%s)", tw_last);
+    {
+        float hd = a->heading;
+        for (int k = 0; k < 60 * 30 && tower_clearance() == TC_GOAROUND; k++) {
+            tower_hold(hd, 12, 80);
+            frame();
+            tower_listen();
+        }
+    }
+    CHECK(tower_clearance() == TC_INBOUND && tower_heard("another guided approach"), "climbing out, you can ask again (%s)", tw_last);
+    CHECK(!strcmp(radio_call_name(RS_TOWER, 3), "Request guided approach"), "and the row asks for one again");
+
+    G.set.weather = WX_CLEAR; G.env.mode = WX_CLEAR;
+    G.set.traffic = 1; G.set.flyers = 1;
+    tower_reset();
+    (void)A;
+}
+
 static void flyers_test(const Airport *ap)
 {
     campaign_abort();
@@ -5235,6 +5494,7 @@ int main(int argc, char **argv)
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "radio")) {
         Airport sap;
         world_start_airport(&sap);
+        panels_all_normal();
         radio_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
@@ -5264,6 +5524,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         rooms_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "tower")) {
+        Airport sap;
+        world_start_airport(&sap);
+        tower_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -5803,6 +6070,7 @@ int main(int argc, char **argv)
     crew_test(&ap);
     traffic_test(&ap);
     flyers_test(&ap);
+    tower_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);
