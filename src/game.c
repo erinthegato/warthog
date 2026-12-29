@@ -12,6 +12,7 @@
 #include "campaign.h"
 #include "training.h"
 #include "radio.h"
+#include "tower.h"
 #include "crew.h"
 #include "rooms.h"
 #include "tanker.h"
@@ -2626,6 +2627,7 @@ void game_frame(const Input *in, float dt)
             campaign_update(dt * game_tc());
             training_update(dt * game_tc());
             radio_update(dt);
+            tower_update(dt * game_tc());
             crew_update(dt);
             traffic_update(dt);
             flyers_update(dt);
