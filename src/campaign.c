@@ -18,13 +18,14 @@
 #include "fob.h"
 #include "sim.h"
 #include "replay.h"
+#include "roster.h"
 
 Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 6   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
-                            5: the war can end (won or lost); 6: the day you last slept. 1-5 still load */
+#define CAMP_VERSION 7   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
+                            5: the war can end (won or lost); 6: the day you last slept; 7: the squadron. 1-6 still load */
 
 static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
 static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
@@ -192,6 +193,15 @@ static float across_of(double x, double z)
     return (float)((c * (x - bx) - s * (z - bz)) / 1000.0);
 }
 
+static float along_of(double x, double z)
+{
+    Airport ap;
+    double bx = 0, bz = 0;
+    if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
+    float s = sinf(C.axis), c = cosf(C.axis);
+    return (float)((s * (x - bx) + c * (z - bz)) / 1000.0);
+}
+
 static void front_mean(void)
 {
     float t = 0;
@@ -323,6 +333,43 @@ static void make_offers(void)
     make_offer(&C.offer[2], a < b ? b : a);
     for (int i = 0; i < CAMP_OFFERS; i++) pick_conditions(i);
     if (C.sorties == 0) { C.offer_when[0] = WHEN_DAY; C.offer_sky[0] = SKY_CLEAR; }   /* the first sortie of the war: easy */
+    /* one of your squadron is down behind the lines: a combat rescue for them takes the last slot */
+    roster_clear_rescues();
+    for (int tries = 0; tries < ROSTER_N; tries++) {
+        int w = roster_missing();
+        if (w < 0) break;
+        const RPilot *rp = roster_get(w);
+        if (along_of(rp->x, rp->z) < campaign_front_at(across_of(rp->x, rp->z)) - 1) {
+            /* the front has moved past them: they walk back to our lines */
+            roster_walked_home(w, C.day);
+            toast(RGB(140, 240, 160), "%s walked back to our lines and is resting", rp->call);
+            continue;
+        }
+        int slot = CAMP_OFFERS - 1;
+        make_offer(&C.offer[slot], MIS_CSAR);
+        double x = rp->x, z = rp->z;
+        weapons_find_site(&x, &z, 2000);
+        C.offer[slot].x = x; C.offer[slot].z = z;
+        int gx = (int)floor(x / 10000.0), gz = (int)floor(z / 10000.0);
+        snprintf(C.offer[slot].grid, sizeof C.offer[slot].grid, "%c%c %02d-%02d", 'K' + (((gx / 10) % 6) + 6) % 6, 'N' + (((gz / 10) % 6) + 6) % 6,
+                 ((gx % 100) + 100) % 100, ((gz % 100) + 100) % 100);
+        roster_set_rescue(slot, w);
+        break;
+    }
+}
+
+int campaign_offer_index(const Mission *m)
+{
+    for (int i = 0; i < CAMP_OFFERS; i++) if (m == &C.offer[i]) return i;
+    return -1;
+}
+
+/* who is down on a combat rescue: one of your squadron, or Saber 2 from another squadron */
+const char *campaign_downed_name(const Mission *m)
+{
+    int who = m == &C.m ? C.rescue_who : roster_rescue_for(campaign_offer_index(m));
+    const RPilot *rp = roster_get(who);
+    return rp ? rp->call : "Saber 2";
 }
 
 void campaign_set_offer(int i, int type)
@@ -380,12 +427,13 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("Lose both helicopters and the mission fails.");
         break;
     case MIS_CSAR:
-        L("Saber 2, one of our pilots, was shot down");
+        if (strcmp(campaign_downed_name(m), "Saber 2") != 0) L("%s from your squadron was shot down", campaign_downed_name(m));
+        else L("Saber 2, one of our pilots, was shot down");
         L("at grid %s. Heading %s.", m->grid, dist);
-        L("Pact trucks are hunting him. Get there fast.");
-        L("He marks himself with orange smoke.");
-        L("Clear the area so Jolly 1 can land for him.");
-        L("If the Pact reach him, the mission fails.");
+        L("Pact trucks are hunting the pilot. Get there fast.");
+        L("Orange smoke marks where the pilot is hiding.");
+        L("Clear the area so Jolly 1 can land.");
+        L("If the Pact get there first, the mission fails.");
         break;
     case MIS_SPOTTER:
         L("You are the airborne spotter today. Pact");
@@ -715,7 +763,8 @@ static void clear_sortie(void)
     C.helos_total = C.helos_lost = 0;
     memset(C.hhits, 0, sizeof C.hhits); memset(C.hlaunch, 0, sizeof C.hlaunch); memset(C.hdown, 0, sizeof C.hdown);
     C.hcall_t = 99;
-    C.pilot = -1; C.rescued = 0;
+    C.pilot = -1; C.rescued = 0; C.pilot_taken = 0;
+    C.wing_pilot = -1; C.wing_level_up = -1; C.wing_xp = C.wing_rest = 0; C.wing_x = C.wing_z = 0;
     C.runs_left = C.runs_called = C.found = C.bad_marks = 0;
     C.blasts0 = weapons_blasts(); C.mark_t = 99;
     weapons_clear_helos();
@@ -731,7 +780,7 @@ static void clear_sortie(void)
     weapons_set_area(0, 0, 0, NULL);
 }
 
-void campaign_new(void)
+static void new_war(int keep_squadron)
 {
     memset(&C, 0, sizeof C);
     fob_set(0, 0, 0, 0);   /* the last war's strip goes */
@@ -743,9 +792,15 @@ void campaign_new(void)
     for (int k = 0; k < CAMP_SECTORS; k++) C.sector[k] = 30 + rnd2() * 3;
     front_mean();
     campaign_place_strip(1);
+    C.rescue_who = -1;
+    if (keep_squadron) roster_war_over();   /* the captured come home */
+    else roster_new((uint32_t)G.seed);
     make_offers();
     clear_sortie();
 }
+
+void campaign_new(void) { new_war(0); }
+void campaign_next_war(void) { new_war(1); }
 
 void campaign_save(void)
 {
@@ -766,6 +821,7 @@ void campaign_save(void)
     fwrite(C.offer, sizeof C.offer, 1, f);
     fwrite(C.sector, sizeof C.sector, 1, f);
     fwrite(&C.rec, sizeof C.rec, 1, f);
+    C.wing_off = roster_pick() < 0;   /* older builds read this */
     fwrite(&C.wing_off, sizeof C.wing_off, 1, f);
     fwrite(C.offer_when, sizeof C.offer_when, 1, f);
     fwrite(C.offer_sky, sizeof C.offer_sky, 1, f);
@@ -775,6 +831,7 @@ void campaign_save(void)
     fwrite(&C.strip_z, sizeof C.strip_z, 1, f);
     fwrite(&C.over, sizeof C.over, 1, f);
     fwrite(&C.slept_day, sizeof C.slept_day, 1, f);
+    roster_save(f);
     save_close(f, p);
 }
 
@@ -814,7 +871,7 @@ void campaign_load(void)
     path(p, sizeof p);
     FILE *f = load_open(p);
     unsigned head[2] = {0, 0};
-    int ok = 0, strip = 0;
+    int ok = 0, strip = 0, squad = 0;
     if (f) {
         ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] >= 1 && head[1] <= CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
@@ -850,11 +907,19 @@ void campaign_load(void)
         C.over = got_over ? over : WAR_ON;
         /* 6: the day you last slept (older wars: not yet) */
         int slept = 0;
-        if (got_over && head[1] >= 6 && fread(&slept, sizeof slept, 1, f) == 1 && slept >= 0 && slept <= C.day) C.slept_day = slept;
-        else C.slept_day = 0;
+        int got_slept = got_over && head[1] >= 6 && fread(&slept, sizeof slept, 1, f) == 1 && slept >= 0 && slept <= C.day;
+        C.slept_day = got_slept ? slept : 0;
+        /* 7: the squadron (older wars: a new one, with or without the wingman as before) */
+        squad = got_slept && head[1] >= 7 && roster_load(f);
         fclose(f);
     }
-    if (!ok || !war_ok()) { campaign_new(); return; }
+    if (!ok) { campaign_new(); return; }
+    C.rescue_who = -1;
+    if (!squad) {
+        roster_new((uint32_t)G.seed);
+        if (C.wing_off) roster_set_pick(-1);
+    }
+    if (!war_ok()) { campaign_new(); return; }
     front_mean();
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
@@ -867,6 +932,8 @@ int campaign_sleep(void)
     if (!G.practice && !C.over && C.state == CS_NONE) {
         if (C.slept_day == C.day) {   /* slept again without flying: a day off, and ops plans new missions */
             C.day++;
+            char what[96];
+            if (roster_new_day(C.day, what, sizeof what)) toast(RGB(140, 200, 255), "%s", what);
             make_offers();
             rest = 1;
         }
@@ -886,6 +953,7 @@ void campaign_pick(int i)
 {
     if (i < 0 || i >= CAMP_OFFERS) return;
     C.m = C.offer[i];
+    C.rescue_who = C.m.type == MIS_CSAR ? roster_rescue_for(i) : -1;
     C.m_when = C.offer_when[i];
     C.m_sky = C.offer_sky[i];
 }
@@ -928,7 +996,7 @@ void campaign_start(void)
     else if (C.m.type == MIS_STRIKE) radio(AWACS, "Warthog, Magic. Bunkers at grid %s. Expect AA guns. Good hunting.", C.m.grid);
     else if (C.m.type == MIS_SAMHUNT) radio(AWACS, "Warthog, Magic. SAM site active near grid %s. Come in low, under its radar.", C.m.grid);
     else if (C.m.type == MIS_ESCORT) radio("Lift 1", "Warthog, Lift flight. Two helicopters loaded with troops. We go when you're with us.");
-    else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. Saber 2 is down near grid %s. Jolly 1 is ready to go in for him.", C.m.grid);
+    else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. %s is down near grid %s. Jolly 1 is ready to go in.", campaign_downed_name(&C.m), C.m.grid);
     else if (C.m.type == MIS_SPOTTER) radio("Hawg 2", "Warthog, Hawg flight. Three jets with laser bombs, waiting on your marks.");
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
     replay_begin();   /* from here the sortie is written down for the replay */
@@ -1138,17 +1206,21 @@ static void csar_update(float dt, double dist)
     Helo *j = weapons_helo(0);
     Target *p = weapons_target(C.pilot);
     if (!j || !p) return;
+    const char *who = campaign_downed_name(&C.m);
     int hot = enemies_near(C.m.x, C.m.z, 1500);
     j->hold = hot > 0;
     if (helo_calls(dt) == 0) { lose("Jolly 1 was shot down"); return; }
     if (!C.rescued) {
-        if (!p->alive) { lose("Saber 2 was killed"); return; }
+        if (!p->alive) { C.pilot_taken = 1; lose(C.rescue_who >= 0 ? "The pilot was lost" : "Saber 2 was killed"); return; }
         const Target *t;
         int n = weapons_targets(&t);
         for (int i = 0; i < n; i++)
             if (t[i].group == 1 && t[i].seek && t[i].alive && world_dist(t[i].x, t[i].z, p->x, p->z) < 45) {
-                radio("Saber 2", "They've found me! They've...");
-                lose("The Pact captured Saber 2");
+                radio(who, "They've found me! They've...");
+                C.pilot_taken = 1;
+                char why[64];
+                snprintf(why, sizeof why, "The Pact captured %s", who);
+                lose(why);
                 return;
             }
     }
@@ -1159,7 +1231,7 @@ static void csar_update(float dt, double dist)
             const Target *t;
             int n = weapons_targets(&t);
             for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].seek) weapons_target(i)->speed = t[i].kind == TGT_TANK ? 3.2f : 4.0f;
-            radio(AWACS, "Magic: Pact trucks are closing on Saber 2. Hurry, Warthog.");
+            radio(AWACS, "Magic: Pact trucks are closing on %s. Hurry, Warthog.", who);
             C.step = 1; C.step_t = 0;
         }
         break;
@@ -1168,8 +1240,8 @@ static void csar_update(float dt, double dist)
             weapons_smoke(p->x, p->z, SMOKE_ORANGE, 900);
             mark_near(p->x, p->z, 4000);
             j->state = HS_FLY;
-            radio("Saber 2", "Warthog, Saber 2! Orange smoke is me. Trucks coming from the %s!", campaign_dir_word(C.m.axis));
-            prompt("Protect the pilot at the orange smoke: stop the trucks coming for him");
+            radio(who, "Warthog, %s! Orange smoke is me. Trucks coming from the %s!", who, campaign_dir_word(C.m.axis));
+            prompt("Protect the pilot at the orange smoke: stop the trucks coming that way");
             C.step = 2; C.step_t = 0; C.quiet_t = 0;
         }
         break;
@@ -1177,7 +1249,7 @@ static void csar_update(float dt, double dist)
         if (C.step_t > 7 && C.step_t - dt <= 7) radio("Jolly 1", "Jolly 1 on the way. We'll hold short until you clear the area.");
         C.quiet_t += dt;
         if (hot && j->state == HS_HOLD && C.quiet_t > 50) {
-            radio("Jolly 1", "Jolly holding short. Too hot to go in, %d enemy near him.", hot);
+            radio("Jolly 1", "Jolly holding short. Too hot to go in, %d enemy near the pilot.", hot);
             C.quiet_t = 0;
         }
         if (!hot && C.step_t > 8) {
@@ -1192,13 +1264,13 @@ static void csar_update(float dt, double dist)
             p->hidden = 1; p->alive = 0; p->burn_t = 999;
             C.rescued = 1;
             C.last_friendlies--;
-            radio("Jolly 1", "Saber 2 is on board! Jolly heading home.");
+            radio("Jolly 1", "%s is on board! Jolly heading home.", who);
             C.step = 4; C.step_t = 0;
         }
         break;
     default:
         if (j->state == HS_DONE || world_dist(j->x, j->z, C.m.x, C.m.z) > 5000) {
-            radio("Saber 2", "We're clear. Thanks, Warthog, I owe you one!");
+            radio(who, "We're clear. Thanks, Warthog, I owe you one!");
             C.state = CS_DONE;
         }
         break;
@@ -1280,13 +1352,15 @@ void campaign_update(float dt)
     if (!a->on_ground) C.airborne = 1;
     if (!a->on_ground && !a->crashed) C.sortie_secs += dt;
     /* your wingman takes off behind you and joins up once you are clear of the ground */
-    if (!C.wing_called && !C.wing_off && C.state == CS_ACTIVE && C.airborne && !a->crashed && a->agl > 150 && G.ac.type == PLANE_A10) {
+    if (!C.wing_called && roster_pick() >= 0 && C.state == CS_ACTIVE && C.airborne && !a->crashed && a->agl > 150 && G.ac.type == PLANE_A10) {
         Airport ap;
         double hx = a->x, hz = a->z;
         if (base_airport(&ap)) { hx = ap.x; hz = ap.z; }
+        C.wing_pilot = roster_pick();
+        weapons_wing_skill(roster_skill(C.wing_pilot));
         weapons_wing_spawn(hx, hz);
         C.wing_called = 1;
-        radio("Warthog 2", "Warthog 2 is up, joining on your right wing. Tap WING to send me after targets.");
+        radio("Warthog 2", "Warthog 2, %s, is up, joining on your right wing. Tap WING to send me after targets.", roster_get(C.wing_pilot)->call);
     }
     /* enemy fighters come in from their side */
     if (C.state == CS_ACTIVE && !C.mig_called && C.mig_at >= 0 && C.sortie_secs > C.mig_at && !a->crashed && a->agl > 150 &&
@@ -1455,6 +1529,18 @@ void campaign_debrief_begin(void)
     C.result = C.state == CS_FAILED || C.state == CS_LOST ? 0 : done ? (C.helos_lost ? 1 : 2) : C.killed > 0 ? 1 : 0;
     C.wing_kills = weapons_wing_kills();
     C.wing_lost = weapons_wing_state() == WG_DOWN;
+    /* what the squadron makes of it: experience for your wingman, a day or two off if it came home hurt */
+    if (C.wing_called && roster_get(C.wing_pilot)) {
+        const RPilot *rp = roster_get(C.wing_pilot);
+        double wp[4];
+        if (C.wing_lost && weapons_wing_where(wp)) { C.wing_x = wp[0]; C.wing_z = wp[2]; }
+        else if (C.wing_lost) { C.wing_x = C.m.x; C.wing_z = C.m.z; }
+        C.wing_xp = roster_sortie_xp(C.wing_kills, C.state == CS_DONE, C.wing_lost);
+        int l1 = roster_level_for(rp->xp + C.wing_xp);
+        C.wing_level_up = l1 > rp->level ? l1 : -1;
+        float hp = weapons_wing_hp();
+        C.wing_rest = C.wing_lost ? 0 : hp < 35 ? 2 : hp < 70 ? 1 : 0;
+    }
     float ch = C.result == 2 ? 4.0f : C.result == 1 ? 1.0f : -3.0f;
     ch -= C.fr_lost * 1.5f;
     if (C.wing_lost) ch -= 1.0f;
@@ -1536,6 +1622,17 @@ void campaign_finish(void)
     if (C.result == 0) C.losses++;
     C.day++;
     if (C.end_now) C.over = C.end_now;
+    /* the squadron: your wingman's sortie, and the pilot you went to rescue */
+    if (C.wing_called && roster_get(C.wing_pilot))
+        roster_sortie(C.wing_pilot, C.wing_kills, C.state == CS_DONE, C.wing_lost, C.wing_rest, C.wing_x, C.wing_z, C.day);
+    if (C.m.type == MIS_CSAR && roster_get(C.rescue_who)) {
+        if (C.rescued) roster_rescued(C.rescue_who, C.day);
+        else if (C.pilot_taken) roster_captured(C.rescue_who);
+    }
+    {
+        char what[96];
+        if (roster_new_day(C.day, what, sizeof what) && !C.over) toast(RGB(140, 200, 255), "%s", what);
+    }
     make_offers();
     clear_sortie();
     if (C.over) {   /* the end screen says the rest */

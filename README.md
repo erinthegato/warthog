@@ -57,6 +57,20 @@ Parked at a base, the ground crew do the work in front of you instead of it happ
 
 A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
 
+## Your squadron
+
+Your wingman, Warthog 2, is now one of six named pilots in your squadron. Each has a callsign and a level:
+Rookie, Wingman, Veteran or Ace. Pilots gain experience for every sortie they bring home, every enemy they
+destroy and every mission done. A better pilot shoots straighter, fires from further out and gets hit less.
+
+- **Pick your wingman** in the briefing: Square goes to the next pilot ready to fly (then nobody, to fly alone).
+  Select, or a tap on the wingman row, opens the **Squadron** page with everyone's level, sorties, kills and status.
+- **Shot down:** your wingman ejects and goes missing. For the next two days a **Rescue** mission for that pilot
+  is on the missions board, where they came down. Bring them home and they rest two days, then fly again.
+  Leave it too long, or let the Pact reach them, and they are captured until the war ends.
+- A wingman who comes home badly hurt takes a day or two off. When the squadron runs short, a rookie joins.
+- When a war ends, the next one starts with the same squadron, and the captured pilots come home.
+
 ## The tower talks to you
 
 The tower now runs the field like a real one.

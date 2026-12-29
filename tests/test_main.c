@@ -43,6 +43,7 @@
 #include "../src/traffic.h"
 #include "../src/flyers.h"
 #include "../src/tower.h"
+#include "../src/roster.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -1623,10 +1624,17 @@ static void campaign_test(const Airport *ap)
     press(BTN_TRIANGLE); run(0.2f);
     snap("88c_pilot_record");
     press(BTN_TRIANGLE); run(0.1f);
-    press(BTN_SQUARE); run(0.1f);
-    CHECK(CAMP.wing_off == 1, "square in the briefing should leave the wingman at home");
-    press(BTN_SQUARE); run(0.1f);
-    CHECK(CAMP.wing_off == 0, "square again should bring the wingman back");
+    {
+        /* square goes through the pilots ready to fly, then nobody */
+        int pick0 = roster_pick(), seen = 0;
+        CHECK(pick0 >= 0, "a wingman should be picked at the start of the war (%d)", pick0);
+        for (int k = 0; k < ROSTER_N + 1 && !CAMP.wing_off; k++) { press(BTN_SQUARE); run(0.1f); seen++; }
+        CHECK(CAMP.wing_off == 1 && roster_pick() < 0, "square in the briefing should come to no wingman (%d presses)", seen);
+        press(BTN_SQUARE); run(0.1f);
+        CHECK(CAMP.wing_off == 0 && roster_pick() >= 0, "square again should bring a wingman back (%d)", roster_pick());
+        roster_set_pick(pick0);
+        CAMP.wing_off = 0;
+    }
     G.mode = M_FLY;
 
     /* the other two kinds put down what they should */
@@ -4921,6 +4929,174 @@ static void tower_place_air(const Airport *ap, float r, float c, double agl, flo
     G.mode = M_FLY;
 }
 
+/* ---- the squadron: named wingmen who level up, go missing and need rescuing ---- */
+static int roster_fly_sortie(int offer, double x, double z)
+{
+    Aircraft *a = &G.ac;
+    campaign_pick(offer);
+    campaign_start();
+    fly_at(x, z, 400, x + 5000, z, 130);
+    G.mode = M_FLY;
+    for (int i = 0; i < 60 * 3 && !CAMP.wing_called; i++) { fly_at(x, z, 400, x + 5000, z, 130); frame(); }
+    (void)a;
+    return CAMP.wing_called;
+}
+
+static void roster_test(const Airport *ap)
+{
+    printf("roster\n");
+    (void)ap;
+    G.practice = PR_NONE;
+    campaign_new();
+    weapons_repair();
+    G.set.weather = WX_CLEAR; G.env.mode = WX_CLEAR;
+    CHECK(roster_count(RS_READY) == 6, "the war should start with six pilots ready (%d)", roster_count(RS_READY));
+    int vet = roster_pick();
+    CHECK(vet >= 0 && roster_get(vet)->level == RL_VETERAN, "the veteran should fly with you first (%d)", vet);
+    CHECK(roster_level_for(0) == RL_ROOKIE && roster_level_for(5) == RL_WINGMAN && roster_level_for(14) == RL_VETERAN && roster_level_for(28) == RL_ACE,
+          "experience should give the levels in order");
+
+    /* the squadron page from the briefing */
+    G.back_mode = M_FLY; G.mode = M_BRIEF; G.cursor2 = 0; run(0.1f);
+    press(BTN_SELECT); run(0.1f);
+    clear_toasts(); frame();
+    snap("175_squadron");
+    press(BTN_DOWN); run(0.05f);
+    press(BTN_CROSS); run(0.05f);
+    CHECK(roster_pick() != vet && roster_pick() >= 0, "X on another pilot should pick them (%d)", roster_pick());
+    roster_set_pick(vet);
+    press(BTN_CIRCLE); run(0.05f);
+    clear_toasts(); frame();
+    snap("175b_briefing_wingman");
+    G.mode = M_FLY;
+
+    /* the furthest offer is over the enemy's side: the wingman goes down there */
+    int far = 0;
+    double best = 0;
+    for (int k = 0; k < CAMP_OFFERS; k++) {
+        double d = world_dist(ap->x, ap->z, CAMP.offer[k].x, CAMP.offer[k].z);
+        if (d > best) { best = d; far = k; }
+    }
+    double dx = CAMP.offer[far].x, dz = CAMP.offer[far].z;
+    CHECK(roster_fly_sortie(far, dx, dz), "the wingman should join after take-off");
+    {
+        int heard = 0;
+        for (int k = 0; k < CAMP_RADIO; k++) heard |= strstr(CAMP.radio[k].text, roster_get(vet)->call) != NULL;
+        CHECK(heard, "the wingman should give their callsign on the radio (%s | %s | %s)", CAMP.radio[0].text, CAMP.radio[1].text, CAMP.radio[2].text);
+    }
+    weapons_wing_shot_down();
+    run(0.5f);
+    campaign_debrief_begin();
+    CHECK(CAMP.wing_lost && CAMP.wing_pilot == vet, "the debrief should know the wingman was lost (%d %d)", CAMP.wing_lost, CAMP.wing_pilot);
+    G.mode = M_DEBRIEF; run(0.1f);
+    clear_toasts(); frame();
+    snap("176_debrief_wingman_down");
+    campaign_finish();
+    G.mode = M_FLY;
+    CHECK(roster_get(vet)->state == RS_MISSING, "the lost wingman should be missing (%d)", roster_get(vet)->state);
+    CHECK(roster_pick() >= 0 && roster_pick() != vet, "another pilot should take the wingman's place (%d)", roster_pick());
+    int slot = -1;
+    for (int k = 0; k < CAMP_OFFERS; k++) if (roster_rescue_for(k) == vet) slot = k;
+    CHECK(slot >= 0 && CAMP.offer[slot].type == MIS_CSAR, "a rescue for the missing pilot should be on the board (%d)", slot);
+    if (slot >= 0) {
+        char lines[8][96];
+        int n = campaign_brief(&CAMP.offer[slot], lines, 8);
+        CHECK(n > 0 && strstr(lines[0], roster_get(vet)->call), "the rescue briefing should name the pilot (%s)", n > 0 ? lines[0] : "");
+        CHECK(world_dist(CAMP.offer[slot].x, CAMP.offer[slot].z, dx, dz) < 4000, "the rescue should be where the wingman came down (%.0f m)",
+              world_dist(CAMP.offer[slot].x, CAMP.offer[slot].z, dx, dz));
+        G.mode = M_BRIEF; G.cursor2 = slot; run(0.1f);
+        clear_toasts(); frame();
+    snap("177_briefing_rescue");
+        G.mode = M_FLY;
+        /* fly the rescue and bring the pilot home */
+        campaign_pick(slot);
+        CHECK(CAMP.rescue_who == vet, "the rescue should be for the missing pilot (%d)", CAMP.rescue_who);
+        campaign_start();
+        {
+            int heard = 0;
+            for (int k = 0; k < CAMP_RADIO; k++) heard |= strstr(CAMP.radio[k].text, roster_get(vet)->call) != NULL;
+            CHECK(heard, "Magic should name the downed pilot (%s)", CAMP.radio[0].text);
+        }
+        CAMP.rescued = 1;
+        CAMP.state = CS_DONE;
+        campaign_debrief_begin();
+        campaign_finish();
+        CHECK(roster_get(vet)->state == RS_REST, "the rescued pilot should rest (%d)", roster_get(vet)->state);
+        for (int k = 0; k < CAMP_OFFERS; k++) CHECK(roster_rescue_for(k) != vet, "no more rescue once they are home");
+        int back = 0;
+        for (int d = 0; d < 4 && !back; d++) { campaign_sleep(); campaign_sleep(); back = roster_get(vet)->state == RS_READY; }
+        CHECK(back, "the rescued pilot should fly again after a couple of days (%d)", roster_get(vet)->state);
+    }
+
+    /* a rookie levels up */
+    int rook = -1;
+    for (int i = 0; i < ROSTER_N; i++) if (roster_get(i) && roster_get(i)->level == RL_ROOKIE && roster_get(i)->state == RS_READY) { rook = i; break; }
+    CHECK(rook >= 0, "a rookie should be ready");
+    if (rook >= 0) {
+        roster_sortie(rook, 0, 0, 0, 0, 0, 0, CAMP.day);   /* one quiet sortie already: 2 */
+        roster_set_pick(rook);
+        CHECK(roster_fly_sortie(0, dx, dz), "the rookie should join after take-off");
+        CAMP.state = CS_DONE;
+        campaign_debrief_begin();
+        CHECK(CAMP.wing_level_up == RL_WINGMAN, "a done mission brought home should make the rookie a Wingman (%d, xp +%d)", CAMP.wing_level_up, CAMP.wing_xp);
+        G.mode = M_DEBRIEF; run(0.1f);
+        clear_toasts(); frame();
+    snap("178_debrief_level_up");
+        campaign_finish();
+        G.mode = M_FLY;
+        CHECK(roster_get(rook)->level == RL_WINGMAN && roster_get(rook)->sorties == 2, "the rookie should now be a Wingman with 2 sorties (%d, %d)",
+              roster_get(rook)->level, roster_get(rook)->sorties);
+    }
+
+    /* nobody comes: the Pact captures the missing pilot, and rookies fill the squadron */
+    int lost = roster_pick();
+    CHECK(roster_fly_sortie(far, dx, dz), "a wingman should join again");
+    weapons_wing_shot_down();
+    run(0.2f);
+    campaign_debrief_begin();
+    campaign_finish();
+    CHECK(roster_get(lost)->state == RS_MISSING, "shot down again: missing (%d)", roster_get(lost)->state);
+    for (int d = 0; d < 4; d++) { campaign_sleep(); campaign_sleep(); }
+    CHECK(roster_get(lost)->state == RS_CAPTURED, "no rescue in time: captured (%d)", roster_get(lost)->state);
+    for (int k = 0; k < CAMP_OFFERS; k++) CHECK(roster_rescue_for(k) != lost, "no rescue for a captured pilot");
+    int able0 = roster_count(RS_READY) + roster_count(RS_REST);
+    for (int i = 0; i < ROSTER_N; i++) if (roster_get(i) && roster_get(i)->state == RS_READY && i != lost) { roster_set_pick(i); break; }
+    /* lose two more to bring the squadron short */
+    for (int r = 0; r < 3 && roster_count(RS_READY) + roster_count(RS_REST) >= 4; r++) {
+        if (roster_pick() < 0) break;
+        roster_sortie(roster_pick(), 0, 0, 1, 0, dx, dz, CAMP.day);
+    }
+    int names0 = roster_count(RS_EMPTY);
+    campaign_sleep(); campaign_sleep();
+    CHECK(roster_count(RS_READY) + roster_count(RS_REST) >= 4 || roster_count(RS_EMPTY) < names0,
+          "a rookie should join when the squadron runs short (able %d, was %d)", roster_count(RS_READY) + roster_count(RS_REST), able0);
+
+    /* saved with the war */
+    RPilot keep[ROSTER_N];
+    for (int i = 0; i < ROSTER_N; i++) { if (roster_get(i)) keep[i] = *roster_get(i); else memset(&keep[i], 0, sizeof keep[i]); }
+    int pick = roster_pick();
+    campaign_save();
+    roster_new(12345);
+    campaign_load();
+    int same = roster_pick() == pick;
+    for (int i = 0; i < ROSTER_N; i++) {
+        const RPilot *p = roster_get(i);
+        if (!p) { same &= keep[i].state == RS_EMPTY; continue; }
+        same &= p->state == keep[i].state && p->xp == keep[i].xp && !strcmp(p->call, keep[i].call) && p->sorties == keep[i].sorties;
+    }
+    CHECK(same, "the squadron should be saved and load again");
+
+    /* the next war: the captured come home, everyone keeps their level */
+    int lvl = roster_get(rook >= 0 ? rook : 0)->level;
+    campaign_next_war();
+    CHECK(roster_count(RS_CAPTURED) == 0 && roster_count(RS_MISSING) == 0, "a new war should bring the captured home (%d)", roster_count(RS_CAPTURED));
+    CHECK(roster_get(rook >= 0 ? rook : 0)->level == lvl, "pilots should keep their level into the next war");
+    campaign_new();
+    weapons_repair();
+    weapons_wing_clear();
+    G.mode = M_FLY;
+}
+
 static void tower_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -5534,6 +5710,13 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "roster")) {
+        Airport sap;
+        world_start_airport(&sap);
+        roster_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "flyers")) {
         Airport sap;
         world_start_airport(&sap);
@@ -6071,6 +6254,7 @@ int main(int argc, char **argv)
     traffic_test(&ap);
     flyers_test(&ap);
     tower_test(&ap);
+    roster_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);

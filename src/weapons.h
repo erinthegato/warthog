@@ -179,6 +179,8 @@ void weapons_clear_strike(void);
  * or be shot down, and it heads off to land when you land. */
 enum { WG_OFF, WG_FORM, WG_ATTACK, WG_RTB, WG_LEAVE, WG_DOWN };
 void weapons_wing_spawn(double home_x, double home_z);
+void weapons_wing_skill(int level);  /* 0 rookie .. 3 ace (roster.h): set before the spawn. Better aim, fewer hits */
+void weapons_wing_shot_down(void);   /* for tests: the enemy gets it now */
 void weapons_wing_clear(void);
 void weapons_wing_order(int attack);
 int weapons_wing_state(void);        /* WG_* (WG_DOWN stays after the crash, until cleared) */

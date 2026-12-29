@@ -8,6 +8,7 @@
 #include "eject.h"
 #include "migs.h"
 #include "campaign.h"
+#include "roster.h"
 #include "training.h"
 #include "radio.h"
 #include "tower.h"
@@ -2096,6 +2097,7 @@ static void loadout_close(void)
 /* ---- the campaign briefing and debrief ---- */
 
 static int g_pilot_page;   /* the briefing is showing the pilot record */
+static int g_squad_page, g_squad_cur;   /* the briefing is showing the squadron, and the row picked */
 
 static void pilot_draw(void)
 {
@@ -2161,6 +2163,106 @@ static void pilot_draw(void)
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "triangle or O: back to the missions");
 }
 
+/* "Resting, back on day 5" */
+static void squad_status(const RPilot *p, char *buf, size_t n, u32 *col)
+{
+    switch (p->state) {
+    case RS_READY: snprintf(buf, n, "Ready"); *col = C_GOOD; break;
+    case RS_REST: snprintf(buf, n, "Resting, back day %d", p->day); *col = C_WARN; break;
+    case RS_MISSING: snprintf(buf, n, "Missing: rescue on the board"); *col = C_BAD; break;
+    default: snprintf(buf, n, "Captured"); *col = C_DIM; break;
+    }
+}
+
+static void squad_draw(void)
+{
+    char buf[160];
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Squadron");
+    gfx_text(56, 58, 15, C_DIM, "Pick who flies as Warthog 2. Pilots get better with every sortie they fly home.");
+    gfx_text(70, 86, 13, C_DIM, "Pilot");
+    gfx_text(330, 86, 13, C_DIM, "Level");
+    gfx_text(520, 86, 13, C_DIM, "Sorties");
+    gfx_text(600, 86, 13, C_DIM, "Kills");
+    gfx_text(680, 86, 13, C_DIM, "Status");
+    float y = 106;
+    for (int i = 0; i < ROSTER_N; i++, y += 40) {
+        const RPilot *p = roster_get(i);
+        if (!p) continue;
+        int sel = i == g_squad_cur, wing = i == roster_pick();
+        gfx_rect(48, y, SCREEN_W - 96, 36, sel ? RGBA(80, 160, 230, 110) : RGBA(255, 255, 255, wing ? 40 : 14));
+        if (wing) gfx_text(56, y + 9, 16, C_ACC, ">");
+        gfx_text(70, y + 3, 18, p->state == RS_READY ? C_TEXT : C_DIM, p->call);
+        gfx_text(70, y + 22, 11, C_DIM, p->name);
+        /* the level: a pip for each, filled up to theirs, and how far to the next */
+        for (int l = 0; l < RL_COUNT; l++)
+            gfx_rect(330 + l * 14, y + 8, 10, 10, l <= p->level ? C_ACC : RGBA(255, 255, 255, 40));
+        gfx_text(392, y + 5, 15, C_TEXT, roster_level_name(p->level));
+        if (p->level + 1 < RL_COUNT) {
+            int a = roster_xp_for(p->level), b = roster_xp_for(p->level + 1);
+            float f = (float)(p->xp - a) / (float)(b - a);
+            if (f < 0) f = 0;
+            if (f > 1) f = 1;
+            gfx_rect(330, y + 25, 160, 4, RGBA(255, 255, 255, 30));
+            gfx_rect(330, y + 25, 160 * f, 4, C_ACC);
+        }
+        snprintf(buf, sizeof buf, "%d", p->sorties);
+        gfx_text(536, y + 8, 16, C_TEXT, buf);
+        snprintf(buf, sizeof buf, "%d", p->kills);
+        gfx_text(612, y + 8, 16, C_TEXT, buf);
+        u32 col;
+        squad_status(p, buf, sizeof buf, &col);
+        gfx_text(680, y + 9, 14, col, buf);
+    }
+    snprintf(buf, sizeof buf, "Warthog 2 today: %s", roster_pick() >= 0 ? roster_get(roster_pick())->call : "nobody (you fly alone)");
+    gfx_text(56, SCREEN_H - 72, 15, C_TEXT, buf);
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: fly with this pilot   square: fly alone   O: back");
+}
+
+static void squad_input(const Input *in)
+{
+    if (in->pressed & (BTN_CIRCLE | BTN_TRIANGLE | BTN_START)) { g_squad_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
+    int dir = (in->pressed & BTN_DOWN) ? 1 : (in->pressed & BTN_UP) ? -1 : 0;
+    if (dir) {
+        for (int k = 0; k < ROSTER_N; k++) {
+            g_squad_cur = (g_squad_cur + dir + ROSTER_N) % ROSTER_N;
+            if (roster_get(g_squad_cur)) break;
+        }
+        audio_play(SND_CLICK_BUTTON, 0.3f, 1.3f);
+    }
+    int choose = -2;
+    if (in->pressed & BTN_CROSS) choose = g_squad_cur;
+    if (in->pressed & BTN_SQUARE) choose = -1;
+    if (in->tapped) {
+        for (int i = 0; i < ROSTER_N; i++)
+            if (roster_get(i) && in->tx > 48 && in->tx < SCREEN_W - 48 && in->ty >= 106 + i * 40 && in->ty < 142 + i * 40) {
+                if (g_squad_cur == i) choose = i;
+                g_squad_cur = i;
+            }
+    }
+    if (choose > -2) {
+        if (roster_set_pick(choose)) {
+            CAMP.wing_off = roster_pick() < 0;
+            campaign_save();
+            audio_play(SND_CLICK_BUTTON, 0.6f, 1.1f);
+        } else {
+            const RPilot *p = roster_get(choose);
+            if (p) toast(C_WARN, "%s can't fly today", p->call);
+        }
+    }
+}
+
+/* "Wingman: Hex" and a pip for each level */
+static void wing_row(float x, float y)
+{
+    char buf[48];
+    const RPilot *p = roster_get(roster_pick());
+    if (!p) { gfx_text(x, y, 13, C_DIM, "Wingman: none"); return; }
+    snprintf(buf, sizeof buf, "Wingman: %s", p->call);
+    gfx_text(x, y, 13, C_TEXT, buf);
+    float px = x + gfx_text_width(13, buf) + 10;
+    for (int l = 0; l < RL_COUNT; l++) gfx_rect(px + l * 10, y + 3, 7, 7, l <= p->level ? C_ACC : RGBA(255, 255, 255, 40));
+}
+
 /* "Dusk, rain" */
 static void brief_conditions(int i, char *buf, size_t n)
 {
@@ -2174,6 +2276,7 @@ static void brief_draw(void)
 {
     char buf[160];
     if (g_pilot_page) { pilot_draw(); return; }
+    if (g_squad_page) { squad_draw(); return; }
     menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Briefing");
     snprintf(buf, sizeof buf, "Day %d of the war   Front line %.0f km %s of base", CAMP.day, CAMP.front_km, campaign_dir_word(CAMP.axis));
     gfx_text_r(SCREEN_W - 50, 24, 15, C_DIM, buf);
@@ -2190,7 +2293,10 @@ static void brief_draw(void)
         const Mission *m = &CAMP.offer[i];
         if (i == G.cursor2) gfx_rect(48, y, 300, 56, RGBA(80, 160, 230, 110));
         else gfx_rect(48, y, 300, 56, RGBA(255, 255, 255, 18));
-        gfx_text(60, y + 7, 19, C_TEXT, campaign_type_name(m->type));
+        if (roster_rescue_for(i) >= 0) {
+            snprintf(buf, sizeof buf, "Rescue %s", roster_get(roster_rescue_for(i))->call);
+            gfx_text(60, y + 7, 19, C_WARN, buf);
+        } else gfx_text(60, y + 7, 19, C_TEXT, campaign_type_name(m->type));
         static const char *thr[3] = {"light threat", "medium threat", "heavy threat"};
         gfx_text(60, y + 33, 13, m->threat == 2 ? C_WARN : C_DIM, thr[m->threat]);
         brief_conditions(i, buf, sizeof buf);
@@ -2201,9 +2307,8 @@ static void brief_draw(void)
     gfx_text(52, 285, 13, C_TEXT, buf);
     gfx_text_r(346, 285, 13, C_ACC, "Record");
     campaign_war_map(48, 306, 300, 118, 0, G.cursor2);
-    snprintf(buf, sizeof buf, "Wingman: %s", CAMP.wing_off ? "none" : "Warthog 2");
-    gfx_text(52, 431, 13, CAMP.wing_off ? C_DIM : C_TEXT, buf);
-    gfx_text_r(346, 431, 13, C_ACC, "Change >");
+    wing_row(52, 431);
+    gfx_text_r(346, 431, 13, C_ACC, "Squadron >");
     /* what the chosen one is about */
     const Mission *m = &CAMP.offer[G.cursor2 < CAMP_OFFERS ? G.cursor2 : 0];
     char lines[8][96];
@@ -2219,7 +2324,7 @@ static void brief_draw(void)
     }
     gfx_rect(366, 410, SCREEN_W - 416, 42, RGBA(80, 160, 230, 90));
     gfx_text_c(366 + (SCREEN_W - 416) / 2, 420, 19, C_TEXT, "Take this mission");
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 15, C_DIM, "up/down: choose   X: take it   square: wingman   triangle: pilot record   O: back");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "X: take it   square: next wingman   select: squadron   triangle: record   O: back");
 }
 
 static void brief_take(void)
@@ -2236,12 +2341,14 @@ static void brief_input(const Input *in)
         if ((in->pressed & (BTN_TRIANGLE | BTN_CIRCLE | BTN_START)) || in->tapped) { g_pilot_page = 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); }
         return;
     }
+    if (g_squad_page) { squad_input(in); return; }
     if (in->pressed & BTN_TRIANGLE) { g_pilot_page = 1; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
-    if (in->pressed & BTN_SQUARE) { CAMP.wing_off = !CAMP.wing_off; campaign_save(); audio_play(SND_CLICK_BUTTON, 0.5f, 1.2f); return; }
+    if (in->pressed & BTN_SQUARE) { roster_cycle(); CAMP.wing_off = roster_pick() < 0; campaign_save(); audio_play(SND_CLICK_BUTTON, 0.5f, 1.2f); return; }
+    if (in->pressed & BTN_SELECT) { g_squad_page = 1; g_squad_cur = roster_pick() >= 0 ? roster_pick() : 0; audio_play(SND_CLICK_BUTTON, 0.5f, 1.0f); return; }
     G.cursor2 = move_cursor(in, G.cursor2, CAMP_OFFERS);
     if (in->tapped) {
         if (in->tx > 48 && in->tx < 348 && in->ty > 280 && in->ty < 302) { g_pilot_page = 1; return; }
-        if (in->tx > 48 && in->tx < 348 && in->ty > 426 && in->ty < 452) { CAMP.wing_off = !CAMP.wing_off; campaign_save(); return; }
+        if (in->tx > 48 && in->tx < 348 && in->ty > 426 && in->ty < 452) { g_squad_page = 1; g_squad_cur = roster_pick() >= 0 ? roster_pick() : 0; return; }
         for (int i = 0; i < CAMP_OFFERS; i++)
             if (in->tx > 48 && in->tx < 348 && in->ty >= 96 + i * 62 && in->ty < 152 + i * 62) {
                 if (G.cursor2 == i) { brief_take(); return; }
@@ -2267,7 +2374,9 @@ static void debrief_draw(void)
     if (CAMP.why[0]) { gfx_text(lx, y, 15, C_BAD, CAMP.why); y += 26; }
     int mine = CAMP.killed - CAMP.wing_kills - weapons_strike_kills();
     if (mine < 0) mine = 0;
-    if (CAMP.wing_kills) ROW("Enemy destroyed: %d of %d (you %d, Warthog 2 %d)", CAMP.killed, CAMP.enemies, mine, CAMP.wing_kills);
+    const RPilot *wp = roster_get(CAMP.wing_pilot);
+    const char *wn = wp ? wp->call : "Warthog 2";
+    if (CAMP.wing_kills) ROW("Enemy destroyed: %d of %d (you %d, %s %d)", CAMP.killed, CAMP.enemies, mine, wn, CAMP.wing_kills);
     else ROW("Enemy destroyed: %d of %d", CAMP.killed, CAMP.enemies);
     if (CAMP.mig_kills) ROW("MiGs shot down: %d", CAMP.mig_kills);
     if (CAMP.friendlies || CAMP.fr_lost) ROW("Friendlies you hit: %d", CAMP.fr_lost);
@@ -2276,10 +2385,15 @@ static void debrief_draw(void)
     if (CAMP.hits_taken || CAMP.launches) ROW("Hits taken: %d   Damage: %d%%", CAMP.hits_taken, CAMP.damage);
     if (CAMP.launches) ROW("Missiles fired at you: %d", CAMP.launches);
     if (CAMP.helos_total) ROW("Helicopters brought home: %d of %d", CAMP.helos_total - CAMP.helos_lost, CAMP.helos_total);
-    if (CAMP.m.type == MIS_CSAR) ROW("Saber 2: %s", CAMP.rescued ? "rescued" : "not rescued");
+    if (CAMP.m.type == MIS_CSAR) ROW("%s: %s", campaign_downed_name(&CAMP.m), CAMP.rescued ? "rescued" : CAMP.pilot_taken ? "captured" : "not rescued");
     if (CAMP.m.type == MIS_SPOTTER) ROW("Hawg flight: %d bomb runs, %d destroyed", CAMP.runs_called, weapons_strike_kills());
-    if (CAMP.wing_lost) { snprintf(buf, sizeof buf, "Warthog 2 was shot down (the pilot ejected)"); gfx_text(lx, y, 16, C_BAD, buf); y += 25; }
-    else if (CAMP.wing_called) ROW("Warthog 2 made it home");
+    if (CAMP.wing_lost) {
+        snprintf(buf, sizeof buf, "%s was shot down and is missing", wn);
+        gfx_text(lx, y, 16, C_BAD, buf); y += 25;
+        if (wp) ROW("A rescue is on the missions board");
+    } else if (CAMP.wing_called && CAMP.wing_rest)
+        ROW("%s made it home hurt: %d day%s off", wn, CAMP.wing_rest, CAMP.wing_rest > 1 ? "s" : "");
+    else if (CAMP.wing_called) ROW("%s made it home", wn);
     int m = (int)(CAMP.sortie_secs / 60);
     ROW("Time in the air: %d min", m);
     if (!G.practice && CAMP.gained > 0) ROW("Score this sortie: %+d (points for the Base Exchange)", CAMP.gained);
@@ -2300,6 +2414,11 @@ static void debrief_draw(void)
     }
     if (CAMP.rank_up >= 0) {
         snprintf(buf, sizeof buf, "Promoted to %s!", campaign_rank_name(CAMP.rank_up));
+        gfx_text(mx, ty + 4, 16, C_ACC, buf); ty += 26;
+    }
+    if (CAMP.wing_level_up >= 0 && roster_get(CAMP.wing_pilot)) {
+        snprintf(buf, sizeof buf, "%s is now a%s %s!", roster_get(CAMP.wing_pilot)->call, CAMP.wing_level_up == RL_ACE ? "n" : "",
+                 roster_level_name(CAMP.wing_level_up));
         gfx_text(mx, ty + 4, 16, C_ACC, buf); ty += 26;
     }
     for (int i = 0; i < CAMP_MEDALS; i++) {
