@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "testlog.h"
 #include "game.h"
+#include "career.h"
 #include "weapons.h"
 #include "eject.h"
 #include "migs.h"
@@ -2514,6 +2515,7 @@ void game_init(void)
     testlog_init();
     settings_load();
     bx_init();
+    career_load();
     audio_init();
     SaveData d;
     G.has_save = read_save(&d) != 0;

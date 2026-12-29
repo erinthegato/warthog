@@ -19,6 +19,7 @@
 #include "sim.h"
 #include "replay.h"
 #include "roster.h"
+#include "career.h"
 
 Campaign CAMP;
 #define C CAMP
@@ -178,9 +179,9 @@ float campaign_hq_to_go(void) { return CAMP_HQ_KM - campaign_front_at(campaign_h
 float campaign_base_margin(void) { return campaign_front_at(0) - CAMP_BASE_FALLS; }
 int campaign_kills(void)
 {
-    int n = 0;
+    long long n = 0;
     for (int k = 0; k < 8; k++) n += C.rec.kills[k];
-    return n;
+    return n > 100000000 ? 100000000 : (int)n;
 }
 
 /* how far sideways (km) a point is from the line from the base toward the enemy */
@@ -782,6 +783,9 @@ static void clear_sortie(void)
 
 static void new_war(int keep_squadron)
 {
+    /* the war that ends goes into the career: its score, sorties and kills */
+    if (!G.practice && C.sorties > 0)
+        career_bank(C.score, C.over == WAR_WON ? 1 : C.over == WAR_LOST ? -1 : 0, C.sorties, C.rec.flight_secs, campaign_kills());
     memset(&C, 0, sizeof C);
     fob_set(0, 0, 0, 0);   /* the last war's strip goes */
     Airport ap;
@@ -854,12 +858,13 @@ static int war_ok(void)
     if (C.sorties < 0) C.sorties = 0;
     if (C.wins < 0) C.wins = 0;
     if (C.losses < 0) C.losses = 0;
+    if (C.score < -100000000 || C.score > 100000000) C.score = 0;
     int offers = 1;
     for (int i = 0; i < CAMP_OFFERS; i++) offers &= offer_ok(&C.offer[i]);
     if (!offers) make_offers();
     Pilot *p = &C.rec;
     if (!isfinite(p->flight_secs) || p->flight_secs < 0) p->flight_secs = 0;
-    for (int k = 0; k < 8; k++) if (p->kills[k] < 0) p->kills[k] = 0;
+    for (int k = 0; k < 8; k++) if (p->kills[k] < 0 || p->kills[k] > 1000000) p->kills[k] = 0;
     p->medals &= (1u << CAMP_MEDALS) - 1;
     C.wing_off = C.wing_off != 0;
     return 1;
@@ -913,13 +918,13 @@ void campaign_load(void)
         squad = got_slept && head[1] >= 7 && roster_load(f);
         fclose(f);
     }
-    if (!ok) { campaign_new(); return; }
+    if (!ok) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
     C.rescue_who = -1;
     if (!squad) {
         roster_new((uint32_t)G.seed);
         if (C.wing_off) roster_set_pick(-1);
     }
-    if (!war_ok()) { campaign_new(); return; }
+    if (!war_ok()) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
     front_mean();
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
@@ -1584,7 +1589,7 @@ void campaign_debrief_begin(void)
     }
     weapons_set_area(0, 0, 0, NULL);
     /* medals and promotions */
-    int r0 = campaign_rank(C.score), r1 = campaign_rank(C.score + C.gained);
+    int r0 = campaign_rank(campaign_career_score()), r1 = campaign_rank(campaign_career_score() + C.gained);
     C.rank_up = r1 > r0 ? r1 : -1;
     const Pilot *p = &C.rec;
     int tanks = p->kills[TGT_TANK] + C.my_kills[TGT_TANK];
@@ -1595,6 +1600,10 @@ void campaign_debrief_begin(void)
     if (C.rescued) m |= 1u << 3;
     if (tanks >= 20) m |= 1u << 4;
     if (C.wins + (C.result == 2) >= 10) m |= 1u << 5;
+    if (C.mig_kills > 0) m |= 1u << 6;
+    if (C.result == 2 && C.m_when == WHEN_NIGHT) m |= 1u << 7;
+    if (C.result == 2 && (C.m_sky == SKY_FOG || C.m_sky == SKY_RAIN)) m |= 1u << 8;
+    if (C.end_now == WAR_WON) m |= 1u << 9;
     C.medal_new = m & ~p->medals;
 }
 
@@ -1615,6 +1624,32 @@ void campaign_finish(void)
     p->rounds += C.rounds_used;
     p->stores += C.stores_used;
     p->medals |= C.medal_new;
+    if (!G.practice) {   /* the logbook and the career's medals */
+        LogEntry e;
+        memset(&e, 0, sizeof e);
+        e.war = (short)career_war();
+        e.day = (short)C.day;
+        e.type = (unsigned char)C.m.type;
+        e.result = (unsigned char)C.result;
+        e.when = (unsigned char)C.m_when;
+        e.sky = (unsigned char)C.m_sky;
+        e.crashed = (unsigned char)(C.crashed != 0);
+        e.rescue = (unsigned char)(C.rescued > 0);
+        int kills = 0;
+        for (int k = 0; k < 8; k++) kills += C.my_kills[k];
+        e.kills = (short)kills;
+        e.migs = (short)C.mig_kills;
+        e.score = (short)(C.gained > 32000 ? 32000 : C.gained < -32000 ? -32000 : C.gained);
+        e.damage = (short)C.damage;
+        e.mins = (short)(C.sortie_secs / 60 > 32000 ? 32000 : C.sortie_secs / 60);
+        if (C.wing_called && roster_get(C.wing_pilot)) {
+            snprintf(e.wing, sizeof e.wing, "%s", roster_get(C.wing_pilot)->call);
+            e.wing_state = C.wing_lost ? LW_LOST : C.wing_rest > 0 ? LW_HURT : LW_HOME;
+        }
+        career_log(&e);
+        career_medals(C.medal_new, C.day);
+        career_save();
+    }
     C.score += C.gained;
     if (!G.practice) bx_earn(C.gained);   /* mission points to spend at the Base Exchange */
     C.sorties++;
@@ -1909,9 +1944,17 @@ void campaign_war_map(float x, float y, float w, float h, int after, int sel)
     #undef WY
 }
 
-static const char *RANK_NAME[CAMP_RANKS] = {"Second Lieutenant", "First Lieutenant", "Captain", "Major", "Lieutenant Colonel", "Colonel"};
-static const char *RANK_SHORT[CAMP_RANKS] = {"2nd Lt.", "1st Lt.", "Capt.", "Maj.", "Lt. Col.", "Col."};
-static const int RANK_SCORE[CAMP_RANKS] = {0, 1500, 4000, 8000, 14000, 22000};
+static const char *RANK_NAME[CAMP_RANKS] = {"Second Lieutenant", "First Lieutenant", "Captain", "Major", "Lieutenant Colonel", "Colonel",
+                                             "Brigadier General", "Major General"};
+static const char *RANK_SHORT[CAMP_RANKS] = {"2nd Lt.", "1st Lt.", "Capt.", "Maj.", "Lt. Col.", "Col.", "Brig. Gen.", "Maj. Gen."};
+static const int RANK_SCORE[CAMP_RANKS] = {0, 1500, 4000, 8000, 14000, 22000, 32000, 45000};
+
+/* your rank goes on from war to war: the wars before this one, and this one so far */
+int campaign_career_score(void)
+{
+    long long v = (long long)CAREER.score + C.score;
+    return v > 200000000 ? 200000000 : v < -200000000 ? -200000000 : (int)v;
+}
 
 int campaign_rank(int score)
 {
@@ -1930,11 +1973,74 @@ static const struct { const char *name, *why; u32 col; } MEDAL[CAMP_MEDALS] = {
     {"Silver Star", "Rescue a downed pilot", 0},
     {"Tank Killer", "Destroy 20 tanks", 0},
     {"Gold Wings", "Finish 10 missions", 0},
+    {"MiG Killer", "Shoot down a MiG", 0},
+    {"Night Hawk", "Finish a mission at night", 0},
+    {"All Weather", "Finish a mission in rain or fog", 0},
+    {"Victory Medal", "Fly the sortie that wins the war", 0},
 };
 const char *campaign_medal_name(int i) { return i >= 0 && i < CAMP_MEDALS ? MEDAL[i].name : ""; }
 const char *campaign_medal_why(int i) { return i >= 0 && i < CAMP_MEDALS ? MEDAL[i].why : ""; }
 u32 campaign_medal_colour(int i)
 {
-    static const u32 c[CAMP_MEDALS] = {RGB(230, 150, 40), RGB(70, 110, 200), RGB(150, 60, 170), RGB(200, 200, 210), RGB(90, 140, 70), RGB(235, 200, 70)};
+    static const u32 c[CAMP_MEDALS] = {RGB(230, 150, 40), RGB(70, 110, 200), RGB(150, 60, 170), RGB(200, 200, 210), RGB(90, 140, 70), RGB(235, 200, 70),
+                                     RGB(200, 45, 45), RGB(35, 35, 85), RGB(60, 160, 170), RGB(120, 70, 30)};
     return i >= 0 && i < CAMP_MEDALS ? c[i] : RGB(128, 128, 128);
+}
+
+/* a five-pointed star, r its outer radius (made of triangles, as gfx_poly only fills convex shapes) */
+static void insignia_star(float cx, float cy, float r, u32 c)
+{
+    float in = r * 0.42f, px[10], py[10];
+    for (int i = 0; i < 10; i++) {
+        float a = -1.5707963f + i * 0.6283185f, rr = (i & 1) ? in : r;
+        px[i] = cx + cosf(a) * rr; py[i] = cy + sinf(a) * rr;
+    }
+    for (int i = 0; i < 10; i += 2) {
+        int a = (i + 9) % 10, b = (i + 1) % 10;
+        gfx_tri(px[a], py[a], px[i], py[i], px[b], py[b], c);
+        gfx_tri(cx, cy, px[a], py[a], px[b], py[b], c);
+    }
+}
+
+/* an oak leaf: a pointed oval with lobes and a stem */
+static void insignia_leaf(float cx, float cy, float h, u32 c, u32 dark)
+{
+    gfx_ellipse(cx, cy, h * 0.27f, h * 0.42f, 0, c);
+    for (int i = 0; i < 3; i++) {
+        float ly = cy - h * 0.22f + i * h * 0.2f;
+        gfx_circle(cx - h * 0.25f, ly, h * 0.11f, c);
+        gfx_circle(cx + h * 0.25f, ly, h * 0.11f, c);
+    }
+    gfx_line(cx, cy - h * 0.3f, cx, cy + h * 0.5f, h * 0.05f + 1, dark);
+}
+
+void campaign_insignia(float x, float y, float h, int r)
+{
+    const u32 gold = RGB(225, 180, 60), silver = RGB(205, 210, 220), dark = RGBA(0, 0, 0, 140);
+    float bw = h * 0.28f;
+    switch (r < 0 ? 0 : r >= CAMP_RANKS ? CAMP_RANKS - 1 : r) {
+    case 0: case 1:   /* a gold bar, then a silver one */
+        gfx_rect(x + h * 0.36f, y, bw, h, r ? silver : gold);
+        gfx_frame(x + h * 0.36f, y, bw, h, 1, dark);
+        break;
+    case 2:           /* two silver bars */
+        for (int i = 0; i < 2; i++) { gfx_rect(x + h * 0.14f + i * h * 0.44f, y, bw, h, silver); gfx_frame(x + h * 0.14f + i * h * 0.44f, y, bw, h, 1, dark); }
+        break;
+    case 3: case 4:   /* a gold oak leaf, then a silver one */
+        insignia_leaf(x + h * 0.5f, y + h * 0.48f, h, r == 3 ? gold : silver, dark);
+        break;
+    case 5: {         /* the eagle: wings spread, a head, a tail */
+        float cx = x + h * 0.5f, cy = y + h * 0.5f;
+        gfx_quad(cx, cy - h * 0.1f, cx - h * 0.55f, cy - h * 0.38f, cx - h * 0.42f, cy + h * 0.05f, cx, cy + h * 0.15f, silver);
+        gfx_quad(cx, cy - h * 0.1f, cx + h * 0.55f, cy - h * 0.38f, cx + h * 0.42f, cy + h * 0.05f, cx, cy + h * 0.15f, silver);
+        gfx_ellipse(cx, cy + h * 0.05f, h * 0.13f, h * 0.3f, 0, silver);
+        gfx_circle(cx + h * 0.04f, cy - h * 0.3f, h * 0.1f, silver);
+        gfx_tri(cx - h * 0.14f, cy + h * 0.32f, cx + h * 0.14f, cy + h * 0.32f, cx, cy + h * 0.5f, silver);
+        break;
+    }
+    default:          /* one silver star, then two */
+        if (r == 6) insignia_star(x + h * 0.5f, y + h * 0.52f, h * 0.5f, silver);
+        else { insignia_star(x + h * 0.05f, y + h * 0.52f, h * 0.46f, silver); insignia_star(x + h * 0.95f, y + h * 0.52f, h * 0.46f, silver); }
+        break;
+    }
 }
