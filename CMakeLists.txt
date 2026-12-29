@@ -43,6 +43,8 @@ add_executable(${PROJECT_NAME}
   src/audio.c
   src/a10_data.c
   src/f18_data.c
+  src/ah64_data.c
+  src/heli.c
   src/carrier.c
   src/weapons.c
   src/eject.c

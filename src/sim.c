@@ -12,6 +12,8 @@
 #include "sim.h"
 #include "a10_data.h"
 #include "f18_data.h"
+#include "ah64_data.h"
+#include "heli.h"
 #include "carrier.h"
 #include "world.h"
 #include "scene.h"
@@ -46,18 +48,24 @@ float ac_mass(const Aircraft *a)
 const char *store_name(int s)
 {
     if (s == STORE_FUEL) return "Fuel tank";
+    if (s == STORE_HF4) return "Hellfire x4";
+    if (s == STORE_M261) return "Hydra pod";
     return s > STORE_NONE && s < NUM_STORES ? A10_STORES[s].name : "";
 }
 
 const char *store_full_name(int s)
 {
     if (s == STORE_FUEL) return "600-gallon fuel tank";
+    if (s == STORE_HF4) return "Four AGM-114 Hellfire missiles";
+    if (s == STORE_M261) return "M261 pod, 19 Hydra rockets";
     return s >= STORE_NONE && s < NUM_STORES ? A10_STORES[s].full_name : "Empty";
 }
 
 int store_mass(int s)
 {
     if (s == STORE_FUEL) return 200;
+    if (s == STORE_HF4) return 4 * 49 + 45;    /* four 49 kg missiles and the M299 launcher */
+    if (s == STORE_M261) return 19 * 12 + 36; /* 19 rockets and the pod */
     return s > STORE_NONE && s < NUM_STORES ? A10_STORES[s].mass_kg : 0;
 }
 
@@ -66,6 +74,7 @@ float store_drag(int s)
 {
     switch (s) {
     case STORE_FUEL: return 0.0040f;
+    case STORE_HF4: case STORE_M261: return 0.0030f;
     case STORE_LAU68: return 0.0030f;     /* rocket pod: a blunt tube */
     case STORE_AGM65: return 0.0030f;     /* Maverick on its rail */
     case STORE_GBU12: return 0.0025f;
@@ -95,7 +104,7 @@ const float *ac_station(int type, int i)
 {
     if (i < 0) i = 0;
     if (i >= AC_STATIONS) i = AC_STATIONS - 1;
-    return type == PLANE_F18 ? F18_STATIONS[i] : A10_STATIONS[i];
+    return type == PLANE_F18 ? F18_STATIONS[i] : type == PLANE_AH64 ? AH64_STATIONS[i] : A10_STATIONS[i];
 }
 
 int ac_has_ab(const Aircraft *a) { return PLANES[a->type].thrust_ab > 0; }
@@ -162,6 +171,11 @@ static int fuel_reachable(const Aircraft *a)
     return a->fuel > 0 && (a->ext_feed || ac_fuel_int(a) > 0.5f);
 }
 
+static void update_angles(Aircraft *a);
+/* for heli.c */
+int sim_field_at(double x, double z, Airport *ap) { return field_at(x, z, ap); }
+void sim_update_angles(Aircraft *a) { update_angles(a); }
+
 static void update_angles(Aircraft *a)
 {
     const float *R = a->rot, *U = a->rot + 3, *F = a->rot + 6;
@@ -208,9 +222,14 @@ void ac_init(Aircraft *a, int type, double x, double z, float hdg)
     a->ap_spd = ac_default_ap_spd(type);
     a->ap_hdg = hdg;
     a->ap_mode = AP_HDG;
-    memcpy(a->stores, type == PLANE_F18 ? F18_DEFAULT_LOADOUT : A10_DEFAULT_LOADOUT, sizeof a->stores);
+    memcpy(a->stores, type == PLANE_F18 ? F18_DEFAULT_LOADOUT : type == PLANE_AH64 ? AH64_DEFAULT_LOADOUT : A10_DEFAULT_LOADOUT, sizeof a->stores);
     ac_systems_defaults(a);
+    if (s->heli) {   /* a helicopter's engines run at flight speed (the governor) */
+        a->engine_rpm = 1;
+        for (int e = 0; e < 2; e++) a->eng_n[e] = 1;
+    }
     ac_place(a, x, z, hdg);
+    if (s->heli) heli_reset(a);
 }
 
 void ac_cold(Aircraft *a)
@@ -231,6 +250,7 @@ void ac_cold(Aircraft *a)
     a->canopy_open = 1;
     a->canopy = 1;
     a->lights = 0;
+    if (PLANES[a->type].heli) heli_reset(a);
 }
 
 static const char *SIDE[2] = {"Left", "Right"};
@@ -315,6 +335,7 @@ static void engine_systems(Aircraft *a, float dt)
                 /* the TF34s spool up slowly from idle (about 6 s to full power) and faster
                  * once they are turning quickly; they wind down quicker than they wind up */
                 float t = ENG_IDLE_N + (1 - ENG_IDLE_N) * a->throttle;
+                if (PLANES[a->type].heli) t = 1.0f;   /* the Apache's power levers sit in FLY: the governor holds the rotor at 100% */
                 if (!ac_pump_ok(a, e) && t > 0.88f) t = 0.88f;   /* no boost pump: it only sucks fuel up, so less power */
                 float x = clampf((*n - ENG_IDLE_N) / (1 - ENG_IDLE_N), 0, 1);
                 float k = t > *n ? 0.18f + 0.55f * x : 0.7f;
@@ -335,6 +356,7 @@ static void engine_systems(Aircraft *a, float dt)
 float ac_default_ap_spd(int type)
 {
     const PlaneSpec *s = &PLANES[type];
+    if (s->heli) return s->cruise_spd;
     float sigma = expf(-s->cruise_alt / 8500.0f);
     float ias = s->cruise_spd * sqrtf(sigma);
     float m = s->mass_empty + s->fuel_max * 0.6f + s->payload_max * 0.5f;
@@ -350,7 +372,7 @@ int ac_stopped(const Aircraft *a) { return a->on_ground && ac_speed(a) < 0.5f; }
 
 void ac_ap_engage(Aircraft *a, int on)
 {
-    if (on && (a->on_ground || a->crashed)) return;
+    if (on && (a->on_ground || a->crashed || PLANES[a->type].heli)) return;   /* (the Apache's easy flying holds height instead) */
     a->ap_on = on;
     if (on) {
         a->ap_thr_i = a->throttle;
@@ -370,6 +392,12 @@ float ac_burn_rate(const Aircraft *a)
     const PlaneSpec *s = &PLANES[a->type];
     if (a->fuel <= 0) return 0;
     int running = (a->eng_state[0] == SYS_RUN) + (a->eng_state[1] == SYS_RUN);
+    if (s->heli) {
+        /* the T700s burn by the power they give, a fifth of full flow at flat pitch */
+        float r = running ? s->fuel_burn * (0.2f + 0.8f * fminf(1.1f, heli_power_frac())) * (running * 0.5f) : 0;
+        if (a->apu_state != SYS_OFF) r += 0.02f;
+        return r;
+    }
     float r = s->fuel_burn * (0.12f + 0.88f * fminf(a->throttle, AB_DETENT) / AB_DETENT) * running * 0.5f;
     if (ac_ab_lit(a)) r *= 3.2f;   /* the afterburners pour fuel into the exhaust */
     if (a->apu_state != SYS_OFF) r += 0.03f;
@@ -391,6 +419,11 @@ float ac_range_km(const Aircraft *a)
 void ac_eye(int type, float *eye)
 {
     const PlaneSpec *s = &PLANES[type];
+    if (type == PLANE_AH64) {
+        /* the Apache's pilot, in the back seat (the Blender model's Eye) */
+        eye[0] = AH64_EYE[0]; eye[1] = AH64_EYE[1]; eye[2] = AH64_EYE[2];
+        return;
+    }
     if (type == PLANE_F18) {
         /* the Super Hornet's pilot, from the Blender model's Eye */
         eye[0] = F18_EYE[0]; eye[1] = F18_EYE[1]; eye[2] = F18_EYE[2];
@@ -435,6 +468,9 @@ static void crash(Aircraft *a, const char *why)
 }
 
 void ac_shot_down(Aircraft *a, const char *why) { crash(a, why); }
+
+static void rotate_body(float *rot, float dpitch, float droll, float dyaw);
+void sim_rotate_body(float *rot, float dpitch, float droll, float dyaw) { rotate_body(rot, dpitch, droll, dyaw); }
 
 /* turn the plane's directions by small angles: nose up, right wing down, nose right */
 static void rotate_body(float *rot, float dpitch, float droll, float dyaw)
@@ -607,7 +643,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
     if (a->on_ground) beta = 0;
     float mach = V / (340.0f - (float)fmin(a->y, 11000) * 0.004f);
 
-    if (a->ap_on) autopilot(a, dt, &c, rho, V);
+    if (a->ap_on && !s->heli) autopilot(a, dt, &c, rho, V);
     engine_systems(a, dt);
 
     float flapfac = a->flaps / (float)FLAP_STEPS;
@@ -627,6 +663,7 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         if (a->canopy < ct) a->canopy = fminf(ct, a->canopy + dt * 0.25f);
         if (a->canopy > ct) a->canopy = fmaxf(ct, a->canopy - dt * 0.25f);
     }
+    if (s->heli) { heli_step(a, dt, &c, env, rho, wx, wz); return; }   /* the Apache flies by its rotor (heli.c) */
 
     /* gear */
     float gt = a->gear_down ? 1.0f : 0.0f;

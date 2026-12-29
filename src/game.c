@@ -274,7 +274,7 @@ static int save_ok(const SaveData *d)
     if (!isfinite(a->fuel) || !isfinite(a->throttle) || a->flaps < 0 || a->flaps > 2) return 0;
     if (a->apu_state < SYS_OFF || a->apu_state > SYS_RUN || a->ap_mode < AP_HDG || a->ap_mode > AP_NAV) return 0;
     for (int e = 0; e < 2; e++) if (a->eng_state[e] < SYS_OFF || a->eng_state[e] > SYS_RUN) return 0;
-    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] > STORE_FUEL) return 0;
+    for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] >= STORE_ALL) return 0;
     if (a->cockpit_lt < 0 || a->cockpit_lt > 3) return 0;
     /* the jet's moving parts and settings: anything far outside what the game ever writes is a damaged file */
     if (!in_range(a->throttle, 0, 1.5f) || !in_range(a->gear, 0, 1) || !in_range(a->canopy, 0, 1) || !in_range(a->spd_brake, 0, 1)

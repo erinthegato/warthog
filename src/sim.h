@@ -138,7 +138,10 @@ void ac_systems_defaults(Aircraft *a);
 
 /* the A-10's 600-gallon drop tank. It isn't part of the exported model, so its number comes after them. */
 #define STORE_FUEL NUM_STORES
-#define STORE_ALL (NUM_STORES + 1)
+/* the Apache's stores: an M299 rack of four AGM-114 Hellfires, and an M261 pod of 19 Hydra rockets */
+#define STORE_HF4 (NUM_STORES + 1)
+#define STORE_M261 (NUM_STORES + 2)
+#define STORE_ALL (NUM_STORES + 3)
 #define TANK_FUEL_KG 1700
 const char *store_name(int s);       /* short name ("Mk-82") */
 const char *store_full_name(int s);  /* "Mk-82 500 lb bomb" */
