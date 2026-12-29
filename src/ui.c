@@ -2227,7 +2227,7 @@ static void pilot_log(char *buf, size_t n)
         gfx_text_c(SCREEN_W / 2, 230, 15, C_DIM, "Every sortie you fly from now on is written in here.");
         return;
     }
-    static const float cx[8] = {52, 130, 292, 424, 552, 610, 680, SCREEN_W - 52};
+    const float cx[8] = {52, 130, 292, 424, 552, 610, 680, SCREEN_W - 52};
     static const char *head[7] = {"When", "Mission", "Conditions", "Result", "Kills", "Score", "Wingman"};
     for (int c = 0; c < 7; c++) gfx_text(cx[c], 66, 13, C_ACC, head[c]);
     gfx_rect(52, 86, SCREEN_W - 104, 1, RGBA(120, 200, 255, 90));
