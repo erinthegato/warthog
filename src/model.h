@@ -44,6 +44,8 @@ const Mesh *model_store(int store);
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time);
 /* outside lights: navigation, beacon, strobes, landing light */
 void model_draw_lights(const Aircraft *a, const Xform *xf, float time);
+/* past this distance (m) planes use the simple model; 0 puts back the usual 140 m (traffic.c draws its jets simpler) */
+void model_set_far_dist(float d);
 /* the cabin from inside, with passengers in the first pax seats */
 void model_draw_cabin(const Aircraft *a, const Xform *xf, int pax, double eye_z);
 /* a little person standing (walk = animation phase) at a world place */

@@ -57,6 +57,12 @@ Parked at a base, the ground crew do the work in front of you instead of it happ
 
 A panel at the bottom right shows each job. Tap **SKIP** to have the rest done at once. If you taxi away, the crew hurry and finish too. Settings > Gameplay > Ground crew turns them off.
 
+## A busy main base
+
+The main base is alive. Five other A-10s (Hawg 31, Hawg 32, Tusk 41, Tusk 42, Boar 51) park in a row on the apron. A yellow tug pushes one back, it taxis along the new taxiway beside the runway, waits at the hold line, takes off into the wind and flies away. Later it comes back on a long final, lands, turns off and taxis back to its spot, where its crew chief waits. Only one jet uses the runway at a time.
+
+Trucks drive round the base (a pickup to the base square, the fuel bowser, a cargo truck to the hangar and a patrol jeep on the far side of the runway), and people walk between the buildings. Everyone stops for you: a jet waits at the hold line while you are on the runway or landing, and one on final goes around. Settings > Gameplay > Base traffic turns it all off.
+
 ## Walk into the buildings
 
 The ops building, the mess hall at the main base and the hangar at the airfield have insides now. Walk up to the door and in:

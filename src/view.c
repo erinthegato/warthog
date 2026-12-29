@@ -20,6 +20,7 @@
 #include "tex.h"
 #include "noise.h"
 #include "backswipe.h"
+#include "traffic.h"
 #include <stdio.h>
 
 #define PI_V 3.14159265f
@@ -596,6 +597,7 @@ void view_draw(void)
     if (m != M_TITLE) weapons_draw();   /* targets, bullets, bombs, fire and smoke */
     if (rp) replay_draw();              /* what flew then: bombs, missiles, MiGs, the blasts */
     if (m != M_TITLE && !rp) eject_draw();     /* the seat, the chute and the rescue helicopter */
+    if (m != M_TITLE) traffic_draw();   /* other jets, trucks and people at the main base */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */
     if (m != M_TITLE && !rp) tanker_draw();    /* Shell 1 and its boom */
     if (m != M_TITLE) carrier_draw();   /* the supercarrier (Carrier mode) */

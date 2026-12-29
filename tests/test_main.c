@@ -40,6 +40,7 @@
 #include "../src/backswipe.h"
 #include "../src/exchange.h"
 #include "../src/carrier.h"
+#include "../src/traffic.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -2979,6 +2980,241 @@ static void rooms_test(const Airport *ap)
 
 /* the ground crew: a fuel truck, two weapons loaders with a lift cart and the crew chief do the work
  * in front of you, one pylon at a time, and SKIP or taxiing away finishes it at once */
+/* ---------------------------------------------------------------- the busier base (traffic.c) */
+
+static int wait_state(int jet, int state, float max_secs)
+{
+    TrafficJet t;
+    for (float s = 0; s < max_secs; s += 0.5f) {
+        traffic_skip(0.5f);
+        if (traffic_jet(jet, &t) && t.state == state) return 1;
+        if (state == TJ_AWAY && !traffic_jet(jet, &t)) return 1;
+    }
+    return 0;
+}
+
+static void place_jet(const Airport *ap, double along, double across, float la)
+{
+    double x, z;
+    airport_point(ap, along, across, &x, &z);
+    ac_init(&G.ac, PLANE_A10, x, z, ap->hdg + la);
+    G.ac.park_brake = 1; G.ac.throttle = 0;
+}
+
+/* a picture from someone standing at (along, across), looking la (airport frame) */
+static void traffic_photo(const Airport *ap, double along, double across, float la, float pitch, const char *name)
+{
+    double x, z;
+    airport_point(ap, along, across, &x, &z);
+    int keep = G.mode;
+    G.mode = M_WALK; G.walk_x = x; G.walk_z = z; G.walk_y = scene_ground(x, z); G.walk_yaw = ap->hdg + la; G.look_pitch = pitch;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
+    frame(); frame();
+    snap(name);
+    G.mode = keep;
+}
+
+/* ... looking at a point (along, across, height above the runway) */
+static void traffic_photo_at(const Airport *ap, double wa, double wc, double ta, double tc, double th, const char *name)
+{
+    float la = atan2f((float)(tc - wc), (float)(ta - wa));
+    float d = (float)hypot(ta - wa, tc - wc);
+    traffic_photo(ap, wa, wc, la, atan2f((float)th - 1.7f, d) * 0.8f - 0.04f, name);
+}
+
+static void traffic_photo_jet(const Airport *ap, int jet, double off_along, double off_across, const char *name)
+{
+    TrafficJet t;
+    if (!traffic_jet(jet, &t)) return;
+    double al, ac;
+    airport_local(ap, t.x, t.z, &al, &ac);
+    traffic_photo_at(ap, al + off_along, ac + off_across, al, ac, t.y - ap->elev, name);
+}
+
+static void traffic_test(const Airport *ap)
+{
+    campaign_abort();
+    G.set.traffic = 1;
+    G.set.weather = WX_CLEAR;
+    G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    G.mode = M_FLY; G.back_mode = M_FLY;
+    CHECK(airport_has_base(ap), "the start airport is the main base");
+    double A = -ap->len / 2;
+    /* your jet off to the side of the runway, out of everyone's way */
+    place_jet(ap, A + 300, -85, 0);
+    traffic_reset();
+    run(1.5f);
+    Airport tb;
+    CHECK(traffic_base(&tb) && tb.cell == ap->cell, "the traffic comes alive at the main base");
+    CHECK(traffic_count_jets(-1) >= 3, "other jets are at the base (%d)", traffic_count_jets(-1));
+    CHECK(traffic_count_jets(TJ_PARKED) >= 2, "some are parked on the apron (%d)", traffic_count_jets(TJ_PARKED));
+    CHECK(traffic_count_trucks() == 5, "five trucks drive round the base (%d)", traffic_count_trucks());
+    CHECK(traffic_count_people() >= 10, "people are about (%d)", traffic_count_people());
+    double tx0[5], tz0[5]; float sp;
+    for (int i = 0; i < 4; i++) traffic_truck(i, &tx0[i], &tz0[i], &sp);
+    traffic_photo_at(ap, A + 168, 108, A + 215, 140, 0, "150_traffic_apron");
+    traffic_skip(40);
+    int moved = 0;
+    for (int i = 0; i < 4; i++) {
+        double x, z;
+        if (traffic_truck(i, &x, &z, &sp) && hypot(x - tx0[i], z - tz0[i]) > 20) moved++;
+    }
+    CHECK(moved >= 3, "the trucks drive about (%d of 4 moved)", moved);
+
+    /* an arrival: down the glide slope, onto the runway, off at a turn-off and back to its spot */
+    int dir = traffic_runway_dir(ap);
+    traffic_force(2, TJ_FINAL);
+    TrafficJet t;
+    CHECK(traffic_jet(2, &t) && t.state == TJ_FINAL && t.dist_td > 8000, "jet 3 starts a long final (%.0f m out)", t.dist_td);
+    CHECK(traffic_runway_user() == 2, "it has the runway");
+    traffic_skip(80);
+    CHECK(traffic_jet(2, &t) && t.state == TJ_FINAL && t.dist_td < 4000, "it comes down the approach (%.0f m to go)", t.dist_td);
+    double tal, tac;
+    airport_local(ap, t.x, t.z, &tal, &tac);
+    float glide = (float)(t.y - ap->elev - PLANES[PLANE_A10].gear_h) / t.dist_td;
+    CHECK(glide > 0.045f && glide < 0.06f && fabs(tac) < 1, "on a 3 degree glide slope down the middle (%.3f, %.1f m off)", glide, tac);
+    /* look at it from your jet, near the end it comes in over */
+    for (int k = 0; k < 400 && traffic_jet(2, &t) && t.state == TJ_FINAL && t.dist_td > 420; k++) traffic_skip(0.25f);
+    printf("  arrival %.0f m from touchdown, %.0f m up\n", t.dist_td, t.y - ap->elev);
+    traffic_photo_jet(ap, 2, dir * 45, -42, "151_traffic_final");
+    CHECK(wait_state(2, TJ_ROLLOUT, 60), "it lands");
+    int got_in = wait_state(2, TJ_TAXI_IN, 60);
+    CHECK(got_in, "it turns off the runway");
+    traffic_skip(15);
+    traffic_jet(2, &t);
+    airport_local(ap, t.x, t.z, &tal, &tac);
+    CHECK(tac > ap->width / 2 - 2, "it turns off to the apron side (%.0f m across)", tac);
+    CHECK(wait_state(2, TJ_PARKED, 400), "it taxis back to its spot and parks");
+    traffic_jet(2, &t);
+    airport_local(ap, t.x, t.z, &tal, &tac);
+    CHECK(fabs(tac - 140) < 2 && tal > A + 150 && tal < A + 420, "parked in the row on the apron (%.0f, %.0f)", tal, tac);
+    CHECK(traffic_runway_user() < 0, "the runway is free again");
+
+    /* a departure: pushed back by the tug, taxis out, waits, rolls and climbs away */
+    place_jet(ap, A + 300, -85, 0);
+    traffic_force(0, TJ_PUSH);
+    traffic_skip(14);
+    traffic_photo_jet(ap, 0, 16, 30, "152a_traffic_pushback");
+    CHECK(wait_state(0, TJ_TAXI_OUT, 120), "the tug pushes jet 1 back and it taxis out");
+    traffic_skip(8);
+    traffic_photo_jet(ap, 0, 18, -30, "152_traffic_taxi");
+    CHECK(wait_state(0, TJ_ROLL, 300), "it lines up and rolls");
+    traffic_jet(0, &t);
+    airport_local(ap, t.x, t.z, &tal, &tac);
+    CHECK(fabs(tac) < 4, "it rolls down the middle of the runway (%.1f m off)", tac);
+    CHECK(dir > 0 ? tal < A + 260 : tal > -A - 260, "from the end the wind wants (%.0f m along, direction %d)", tal, dir);
+    traffic_skip(12);
+    traffic_jet(0, &t);
+    airport_local(ap, t.x, t.z, &tal, &tac);
+    traffic_photo_jet(ap, 0, dir * 32, -34, "153_traffic_roll");
+    CHECK(wait_state(0, TJ_CLIMB, 60), "it takes off");
+    traffic_skip(20);
+    CHECK(traffic_jet(0, &t) && t.y > ap->elev + 80, "and climbs away (%.0f m up)", t.y - ap->elev);
+    CHECK(wait_state(0, TJ_AWAY, 300), "it flies off out of sight");
+
+    /* you on the runway: a departure waits at the hold line, an arrival goes around */
+    place_jet(ap, 0, 0, 0);
+    traffic_force(1, TJ_PUSH);
+    printf("  you on the runway: on ground %d, y %.1f over %.1f, speed %.1f\n", G.ac.on_ground, G.ac.y, ap->elev, G.ac.gs);
+    CHECK(wait_state(1, TJ_HOLD, 300), "with you on the runway, the next jet waits at the hold line");
+    traffic_skip(60);
+    CHECK(traffic_jet(1, &t) && t.state == TJ_HOLD, "and keeps waiting");
+    place_jet(ap, A + 300, -85, 0);
+    CHECK(wait_state(1, TJ_ROLL, 60), "once you leave the runway it goes");
+    CHECK(wait_state(1, TJ_AWAY, 400), "and flies off");
+    place_jet(ap, 0, 0, 0);
+    traffic_force(3, TJ_FINAL);
+    int around = 0, landed = 0;
+    for (float s = 0; s < 220; s += 0.5f) {
+        traffic_skip(0.5f);
+        if (!traffic_jet(3, &t)) break;
+        if (t.state == TJ_ROLLOUT) landed = 1;
+        if (t.state == TJ_CLIMB && t.go_around) around = 1;
+        if (around) break;
+    }
+    CHECK(around && !landed, "an arrival goes around when you are on the runway");
+    /* the tower can keep the runway for you too */
+    place_jet(ap, A + 300, -85, 0);
+    wait_state(3, TJ_AWAY, 400);
+    traffic_give_way(400);
+    CHECK(traffic_giving_way() > 0, "the tower keeps the runway for you");
+    traffic_force(4, TJ_FINAL);
+    around = landed = 0;
+    for (float s = 0; s < 220; s += 0.5f) {
+        traffic_skip(0.5f);
+        if (!traffic_jet(4, &t)) break;
+        if (t.state == TJ_ROLLOUT) landed = 1;
+        if (t.state == TJ_CLIMB && t.go_around) { around = 1; break; }
+    }
+    CHECK(around && !landed, "an arrival goes around while the tower keeps the runway for you");
+    traffic_give_way(0);
+
+    /* at night: lights on the moving ones */
+    G.env.time = env_day(&G.env) * 86400.0 + 22.0 * 3600.0;
+    place_jet(ap, A + 300, -85, 0);
+    traffic_force(0, TJ_PUSH);
+    wait_state(0, TJ_TAXI_OUT, 120);
+    traffic_skip(8);
+    traffic_photo_jet(ap, 0, 18, -30, "154_traffic_night");
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+
+    /* a long run of the whole base: nothing stuck, jets always somewhere sensible */
+    traffic_reset();
+    run(1.2f);
+    int seen[TJ_TAXI_IN + 1] = {0};
+    int stuck = 0;
+    double last_x[TRAFFIC_JETS] = {0}, last_z[TRAFFIC_JETS] = {0};
+    int still[TRAFFIC_JETS] = {0};
+    for (int k = 0; k < 2400; k++) {
+        traffic_skip(1.0f);
+        for (int i = 0; i < TRAFFIC_JETS; i++) {
+            if (!traffic_jet(i, &t)) { seen[TJ_AWAY]++; still[i] = 0; continue; }
+            seen[t.state]++;
+            int moving = t.state == TJ_TAXI_OUT || t.state == TJ_TAXI_IN || t.state == TJ_PUSH;
+            if (moving && hypot(t.x - last_x[i], t.z - last_z[i]) < 0.05) still[i]++;
+            else still[i] = 0;
+            if (still[i] > 60) stuck = 1;
+            last_x[i] = t.x; last_z[i] = t.z;
+        }
+    }
+    CHECK(!stuck, "no jet gets stuck taxiing in 40 minutes of base traffic");
+    CHECK(seen[TJ_ROLL] && seen[TJ_FINAL] && seen[TJ_TAXI_IN] && seen[TJ_PUSH], "40 minutes see take-offs, landings and taxiing (%d %d %d %d)",
+          seen[TJ_ROLL], seen[TJ_FINAL], seen[TJ_TAXI_IN], seen[TJ_PUSH]);
+    printf("  base traffic: %d jet-seconds rolling, %d on final, %d taxiing in\n", seen[TJ_ROLL], seen[TJ_FINAL], seen[TJ_TAXI_IN]);
+
+    /* walking round the base square: people come and go */
+    {
+        double sq[4], x, z;
+        airport_base_square(ap, sq);
+        airport_point(ap, (sq[0] + sq[1]) / 2, sq[2] + 70, &x, &z);
+        G.mode = M_WALK; G.walk_x = x; G.walk_z = z; G.walk_y = scene_ground(x, z);
+        G.walk_yaw = ap->hdg - 1.5708f + 0.35f; G.look_pitch = -0.05f;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        run(0.3f);
+        snap("155_traffic_base_square");
+        G.mode = M_FLY;
+    }
+
+    /* Settings > Base traffic Off: all gone */
+    G.set.traffic = 0;
+    run(0.2f);
+    CHECK(!traffic_base(NULL) && traffic_count_jets(-1) == 0 && traffic_count_people() == 0, "Base traffic Off clears the base");
+    G.set.traffic = 1;
+    /* far from the base: nothing runs */
+    {
+        double x, z;
+        airport_point(ap, 30000, 0, &x, &z);
+        G.mode = M_WALK; G.walk_x = x; G.walk_z = z; G.walk_y = scene_ground(x, z);
+        run(1.2f);
+        G.mode = M_FLY;
+    }
+    CHECK(!traffic_base(NULL), "the traffic stops when you are far from the base");
+    park_at(ap);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+}
+
 static void crew_cam(float yaw, float pitch, float dist)
 {
     G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
@@ -4831,6 +5067,13 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "traffic")) {
+        Airport sap;
+        world_start_airport(&sap);
+        traffic_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "crew")) {
         Airport sap;
         world_start_airport(&sap);
@@ -5351,6 +5594,7 @@ int main(int argc, char **argv)
     rain_test(&ap);
     weather_test(&ap);
     crew_test(&ap);
+    traffic_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);
