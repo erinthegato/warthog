@@ -20,6 +20,7 @@
 #include "panels.h"
 #include "flyers.h"
 #include "tower.h"
+#include "gunner.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -260,7 +261,7 @@ const char *radio_station_name(int st)
     case RS_TOWER:
         if (tower_airport(&ap)) { tower_name(&ap, buf, sizeof buf); return buf; }
         return "Tower";
-    case RS_WING: return "Warthog 2 (wingman)";
+    case RS_WING: return G.ac.type == PLANE_AH64 ? "Front seat (gunner)" : "Warthog 2 (wingman)";
     case RS_AWACS: return "Magic (AWACS)";
     case RS_MISSION: {
         const char *w = campaign_last_caller();
@@ -283,7 +284,7 @@ static const char *station_why(int st)
     }
     switch (st) {
     case RS_TOWER: return tower_airport(&ap) ? NULL : "Too far from an airfield";
-    case RS_WING: return weapons_wing_up() ? NULL : "No wingman with you";
+    case RS_WING: return G.ac.type == PLANE_AH64 ? NULL : weapons_wing_up() ? NULL : "No wingman with you";
     case RS_MISSION: return mission_on() ? NULL : "Not on a mission";
     case RS_FLIGHTS: return flyers_on() ? NULL : G.set.flyers ? "Nobody else up near here" : "Other aircraft are off (Settings)";
     }
@@ -296,7 +297,7 @@ int radio_calls(int st)
 {
     switch (st) {
     case RS_TOWER: return T_N;
-    case RS_WING: return W_N;
+    case RS_WING: return G.ac.type == PLANE_AH64 ? GO_COUNT : W_N;
     case RS_AWACS: return A_N;
     case RS_MISSION: return M_N;
     case RS_FLIGHTS: return F_N;
@@ -311,7 +312,7 @@ const char *radio_call_name(int st, int i)
     case RS_TOWER:
         if (i == T_INBOUND && guided_row()) return guided_row() == 2 ? "Stop the guided approach" : "Request guided approach";
         return T_NAMES[i];
-    case RS_WING: return W_NAMES[i];
+    case RS_WING: return G.ac.type == PLANE_AH64 ? gunner_order_name(i) : W_NAMES[i];
     case RS_AWACS: return A_NAMES[i];
     case RS_MISSION: return M_NAMES[i];
     case RS_FLIGHTS: return F_NAMES[i];
@@ -335,6 +336,8 @@ int radio_call_ok(int st, int i, const char **why)
         case T_INBOUND: if (a->on_ground) w = "Only in the air"; break;
         case T_EMERG: if (a->on_ground) w = "Only in the air"; else if (!in_trouble(a)) w = "When you are hit or lose an engine"; break;
         }
+    } else if (st == RS_WING && G.ac.type == PLANE_AH64) {
+        gunner_order_ok(i, &w);
     } else if (st == RS_WING) {
         int s = weapons_wing_state();
         if (i == W_ATTACK && weapons_lock() < 0) w = "Lock a target with the pod first";
@@ -564,7 +567,7 @@ int radio_send(int st, int i)
     if (!can_use() || !radio_call_ok(st, i, NULL)) return 0;
     switch (st) {
     case RS_TOWER: tower_call(i); break;
-    case RS_WING: wing_call(i); break;
+    case RS_WING: if (G.ac.type == PLANE_AH64) gunner_order(i); else wing_call(i); break;
     case RS_AWACS: awacs_call(i); break;
     case RS_MISSION: mission_call(i); break;
     case RS_FLIGHTS: flights_call(i); break;

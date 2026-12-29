@@ -9,6 +9,8 @@
 #include "f18_data.h"
 #include "ah64_data.h"
 #include "heli.h"
+/* where the back cockpit ends and the front one starts (the body is cut there for the back seat) */
+#define AH64_BACK_PIT_Z 2.76f   /* just past the clear blast shield between the seats */
 #include "carrier.h"
 #include "exchange.h"
 #ifdef WARTHOG_PC
@@ -419,6 +421,7 @@ static void init_meshes(PlaneModel *pm)
     mesh_init(&pm->rotor, NULL, R3D_TWO_SIDED);
     mesh_init(&pm->trotor, NULL, R3D_TWO_SIDED);
     mesh_init(&pm->rotor_disc, NULL, R3D_HALF | R3D_TWO_SIDED | R3D_NO_ZWRITE);
+    mesh_init(&pm->fus_in, NULL, 0);
 }
 
 /* the Apache: the Blender model, its rotors, and a faint disc where the blades blur */
@@ -442,6 +445,22 @@ static void build_ah64(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P, con
     }
     for (int k = 0; k < 24; k++) mesh_tri(&pm->rotor_disc, c0, c0 + 1 + k, c0 + 1 + (k + 1) % 24);
     pm->span = 5.2f;   /* the stub wings */
+    /* the body seen from the back seat: all but the back cockpit (its own panel, seat, pilot and
+     * frames), which the cockpit draws itself, so the front cockpit, the gunner, the nose and the
+     * turret are seen past the panel */
+    const Mesh *f = &pm->fus;
+    Mesh *fi = &pm->fus_in;
+    for (int i = 0; i < f->nv; i++) {
+        const MVert *v = &f->v[i];
+        int k = mesh_vert(fi, v->p[0], v->p[1], v->p[2], v->n, v->u, v->v, RGB(v->c[0], v->c[1], v->c[2]));
+        fi->v[k].glow = v->glow;
+    }
+    for (int i = 0; i + 2 < f->ni; i += 3) {
+        const float *a = f->v[f->idx[i]].p, *b = f->v[f->idx[i + 1]].p, *c = f->v[f->idx[i + 2]].p;
+        float mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, mz = (a[2] + b[2] + c[2]) / 3;
+        if (fabsf(mx) < 0.62f && my > -0.35f && my < 1.5f && mz > 0.8f && mz < AH64_BACK_PIT_Z) continue;
+        mesh_tri(fi, f->idx[i], f->idx[i + 1], f->idx[i + 2]);
+    }
 }
 
 static void build(PlaneModel *pm, int type)
@@ -1042,9 +1061,10 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
 #ifdef WARTHOG_PC
     else if (g_hi[a->type].built && pc_plane_hi()) { pm = &g_hi[a->type]; hi = 1; }   /* the wings and weapons seen from the cockpit */
 #endif
-    if (!inside) {
-        mesh_draw(&pm->fus, xf);
-        mesh_draw(&pm->glass, xf);
+    /* (from the Apache's back seat the front cockpit, the nose and the turret are in view) */
+    if (!inside || a->type == PLANE_AH64) {
+        mesh_draw(inside && pm->fus_in.ni ? &pm->fus_in : &pm->fus, xf);
+        if (!inside) mesh_draw(&pm->glass, xf);
         Xform t;
         if (pm->gun.nv && a->type == PLANE_AH64) {
             /* the Apache's turret turns where the gunner (or the pilot's helmet) looks */
@@ -1066,7 +1086,9 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             mesh_draw(&pm->rud2, &t);
         }
         if (pm->canopy.nv && !g_canopy_gone) {
-            xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 0, a->canopy * 0.5f);
+            /* (the Apache's door is hinged along its top, on the right side, and swings up and out) */
+            if (a->type == PLANE_AH64) xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 2, a->canopy * 1.1f);
+            else xf_local(&t, xf, pm->canopy_hinge[0], pm->canopy_hinge[1], pm->canopy_hinge[2], 0, a->canopy * 0.5f);
             mesh_draw(&pm->canopy, &t);
         }
         if (s->retract && a->gear > 0.02f) {
@@ -1444,6 +1466,14 @@ void model_seated_pose(PilotPose *p)
     p->lean = 0.08f;
     p->arm[0] = p->arm[1] = 0.75f;
     p->leg[0] = p->leg[1] = 1.45f;
+}
+
+void model_seated_pose_at(PilotPose *p, const float *eye)
+{
+    model_seated_pose(p);
+    float e[3];
+    model_pilot_eye(p, PILOT_EYE_FWD, e);
+    for (int i = 0; i < 3; i++) p->pos[i] += eye[i] - e[i];
 }
 
 void model_draw_pilot(const Xform *plane, const PilotPose *p)

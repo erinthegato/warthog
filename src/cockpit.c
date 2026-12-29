@@ -15,20 +15,26 @@
 #include "model.h"
 #include "cdu.h"
 #include "carrier.h"
+#include "heli.h"
 
 #define PI_F 3.14159265f
 
 /* I_MFDL and I_MFDR are the two side screens (MFCDs), left and right */
 enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_MFDR, I_GEARP, I_RPLATE, I_START, I_LCON, I_MFDL, I_FUEL,
        I_EGAUGE, I_LIGHTS, I_FUELP, I_CAUTION, I_MCAUTION, I_AHCP, I_FCTL, I_CMSP, I_ELEC, I_ENV, I_RADIO,
-       I_HMCSP, I_LAD, I_IFEI, I_F18L, I_F18R, I_UFC, I_CDU, I_STBY, I_CANOPY, I_COUNT };
+       I_HMCSP, I_LAD, I_IFEI, I_F18L, I_F18R, I_AHFIRE, I_AHL, I_AHR, I_UFC, I_CDU, I_STBY, I_CANOPY, I_COUNT };
 /* (I_LAD, I_IFEI, I_F18L and I_F18R are the F/A-18E's: its big centre screen, the engine and fuel
- * display under it, and the plates either side of its two screens) */
+ * display under it, and the plates either side of its two screens; I_AHFIRE, I_AHL and I_AHR are the
+ * AH-64D's: its fire panel on the glareshield and the plates either side of its two screens. The
+ * Apache's up-front display (EUFD) is drawn into I_IFEI and its keyboard unit (KU) into I_CDU) */
 /* these never change, so they are drawn once */
 #define I_FIRST_STATIC I_UFC
 /* K_HOT is a place to touch with nothing drawn (a side screen, the master caution light) */
 /* K_FIRE: a fire T-handle on the glareshield's face, pulled toward the pilot (it glows red in a fire) */
-enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL, K_HOT, K_FIRE };
+/* K_FIREBTN: the Apache's red-capped fire button (it glows red in a fire) */
+enum { K_SWITCH, K_BUTTON, K_KNOB, K_PLUNGER, K_LEVER, K_GEAR, K_FLAPSW, K_PULL, K_HOT, K_FIRE, K_FIREBTN };
+/* the Apache's collective: a K_LEVER with this index */
+#define COLL_INDEX 50
 #define MAX_CTL 128
 enum { FR_PLANE, FR_PANEL, FR_PEDESTAL, FR_OVERHEAD, FR_RPED, FR_ROVER, FR_COUNT };
 
@@ -66,7 +72,8 @@ static R3DTex *g_tex1[I_COUNT], *g_tex2[I_COUNT];
 static int g_tex_size[I_COUNT][2];
 static int g_sharp;          /* the sharp set is in use */
 static int g_repaint = 1;    /* every panel is painted again on the next frame (after a swap) */
-static Mesh m_bat, m_plate, m_btn, m_btn_lit, m_knob, m_plunger, m_lever_thr, m_lever_flap, m_lever_park, m_gear, m_pull, m_stick, m_flapsw, m_fire, m_fire_lit;
+static Mesh m_bat, m_plate, m_btn, m_btn_lit, m_knob, m_plunger, m_lever_thr, m_lever_flap, m_lever_park, m_gear, m_pull, m_stick, m_flapsw, m_fire, m_fire_lit,
+            m_firebtn, m_firebtn_lit, m_coll;
 static int g_parts_built;
 
 /* ---------------------------------------------------------------- small helpers */
@@ -299,10 +306,43 @@ static int g_zoom = -1;
 static const float TAD_KM[3] = {10, 20, 40};
 static int g_tad_rng = 1;
 
+/* the Apache's engine page: the two engines' torque bars (they share the load), rotor speed, the
+ * APU and fuel; zoomed, the engines' gas generator speed too */
+static void page_eng_ah(const Pen *p, const Aircraft *a, const CockpitInfo *in)
+{
+    char b[16];
+    float tq = heli_torque(), nr = heli_nr();
+    for (int e = 0; e < 2; e++) {
+        float x = e ? 21 : 9;
+        int run = a->eng_state[e] == SYS_RUN;
+        float v = run ? clampf(tq, 0, 1.25f) : 0;
+        pn_rect(p, x, 16, 7, 30, RGB(20, 32, 24));
+        pn_rect(p, x - 1, 46 - 30 / 1.25f, 9, 1, MAMB);   /* the 100% line */
+        u32 c = !run ? MGREY : tq > 1.0f ? MRED : tq > 0.9f ? MAMB : MG;
+        if (v * 24 > 0.5f) pn_rect(p, x, 46 - v * 24, 7, v * 24, c);
+    }
+    snprintf(b, sizeof b, "%d", (int)(tq * 100 + 0.5f));
+    pn_text_c(p, 19, 49, tq > 1.0f ? MRED : MG, b);
+    pn_text_c(p, 19, 13 - (p->t ? 0 : 1), MGREY, "TQ");
+    pn_text_c(p, 46, 15, MGREY, "NR");
+    snprintf(b, sizeof b, "%d", (int)(nr * 100 + 0.5f));
+    pn_text_c(p, 46, 24, nr < 0.95f || nr > 1.1f ? MRED : MG, b);
+    float f = a->fuel * (in->metric ? 1.0f : 2.2046f) / 1000;
+    pn_text_c(p, 46, 35, MGREY, "FUEL");
+    snprintf(b, sizeof b, "%.2f", f);
+    pn_text_c(p, 46, 44, a->fuel <= a->bingo ? MAMB : MWHITE, b);
+    if (p->t) return;
+    for (int e = 0; e < 2; e++) {
+        snprintf(b, sizeof b, "NG%d %d", e + 1, (int)(a->eng_n[e] * 100 + 0.5f));
+        pn_text_c(p, e ? 50 : 14, 55, a->eng_state[e] == SYS_RUN ? MG : a->eng_state[e] ? MAMB : MGREY, b);
+    }
+}
+
 /* engines: two core speed bars (L and R), the APU, flaps and fuel */
 static void page_eng(const Pen *p, const Aircraft *a, const CockpitInfo *in)
 {
     char b[16];
+    if (a->type == PLANE_AH64) { page_eng_ah(p, a, in); return; }
     for (int e = 0; e < 2; e++) {
         float x = e ? 48 : 8;
         float h = clampf(a->eng_n[e], 0, 1) * 30;
@@ -1357,6 +1397,93 @@ static void draw_f18r(R3DTex *t, const Aircraft *a)
               carrier_cat() == CAT_HOLD ? "ON CAT" : carrier_cat() == CAT_STROKE ? "SHOT" : "--");
 }
 
+/* ---- the AH-64D's panels */
+
+/* the fire panel on the glareshield (128 x 32): ENG 1, APU, ENG 2 over their red buttons, and the
+ * two extinguisher bottles' lights. The buttons' middles are at x 26, 64 and 102, y 20 */
+#define AHF_Y 20
+static const int AHF_X[3] = {26, 64, 102};
+static void draw_ahfire(R3DTex *t, const Aircraft *a)
+{
+    plate(t, C(36, 38, 40));
+    px16 w = C(225, 225, 225), red = C(250, 70, 50), dim = C(110, 110, 114);
+    static const char *N[3] = {"ENG 1", "APU", "ENG 2"};
+    int fire[3] = {weapons_engine_fire(0), 0, weapons_engine_fire(1)};
+    for (int i = 0; i < 3; i++) cv_text_c(t, AHF_X[i], 2, 1, fire[i] ? red : w, N[i]);
+    cv_text(t, 41, 26, 1, dim, "PRI");
+    cv_text(t, 76, 26, 1, dim, "RES");
+    (void)a;
+}
+
+/* the plate left of the left screen (64 x 128): master arm, laser, then the parking brake */
+#define AHL_ARM_Y 30
+#define AHL_LASR_Y 72
+#define AHL_PARK_Y 112
+static void draw_ahl(R3DTex *t, const Aircraft *a)
+{
+    plate(t, C(42, 44, 46));
+    px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(110, 110, 114);
+    cv_text_c(t, 32, 2, 1, w, "MASTER");
+    cv_text_c(t, 32, 11, 1, weapons_armed() ? am : dim, weapons_armed() ? "ARM" : "SAFE");
+    cv_rect(t, 2, 46, 60, 1, C(70, 74, 78));
+    cv_text_c(t, 32, 50, 1, w, "LASER");
+    cv_text_c(t, 32, 59, 1, tgp_laser_armed() ? g : dim, tgp_laser_armed() ? "ARM" : "SAFE");
+    cv_rect(t, 2, 86, 60, 1, C(70, 74, 78));
+    cv_text_c(t, 32, 90, 1, w, "PARK BRK");
+    cv_text_c(t, 32, 99, 1, a->park_brake ? am : dim, a->park_brake ? "SET" : "OFF");
+}
+
+/* the plate right of the right screen (64 x 128): the pilot's door, then flares */
+#define AHR_DOOR_Y 34
+#define AHR_FLARE_Y 96
+static void draw_ahr(R3DTex *t, const Aircraft *a)
+{
+    plate(t, C(42, 44, 46));
+    px16 w = C(225, 225, 225), am = C(250, 175, 40), dim = C(110, 110, 114);
+    char b[16];
+    cv_text_c(t, 32, 2, 1, w, "DOOR");
+    cv_text_c(t, 32, 11, 1, a->canopy_open ? am : dim, a->canopy_open ? "OPEN" : "SHUT");
+    cv_rect(t, 2, 62, 60, 1, C(70, 74, 78));
+    cv_text_c(t, 32, 66, 1, w, "FLARE");
+    snprintf(b, sizeof b, "%d", weapons_flares());
+    cv_text_c(t, 32, 75, 1, weapons_flares() ? w : am, b);
+}
+
+/* the up-front display (EUFD, 128 x 64): green on black. Left: engine torque (both engines share
+ * the load), rotor speed and the warnings; right: fuel, the radios */
+static void draw_eufd(R3DTex *t, const Aircraft *a, const CockpitInfo *in)
+{
+    cv_clear(t, C(24, 25, 27));
+    cv_rect(t, 2, 2, 124, 60, C(4, 8, 5));
+    px16 g = C(80, 240, 110), dim = C(40, 110, 60), am = C(250, 175, 40), red = C(250, 70, 50);
+    char b[24];
+    if (!panels_dc(a) && a->apu_state != SYS_RUN && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF) return;
+    int tq = (int)(heli_torque() * 100 + 0.5f), nr = (int)(heli_nr() * 100 + 0.5f);
+    unsigned wn = heli_warn();
+    for (int e = 0; e < 2; e++) {
+        int run = a->eng_state[e] == SYS_RUN;
+        snprintf(b, sizeof b, "TQ%d %3d", e + 1, run ? tq : 0);
+        cv_text(t, 5, 5 + e * 10, 1, run && tq > 100 ? red : run ? g : dim, b);
+    }
+    snprintf(b, sizeof b, "NR  %3d", nr);
+    cv_text(t, 5, 26, 1, (wn & (HW_LOW_RPM | HW_HIGH_RPM)) ? red : g, b);
+    snprintf(b, sizeof b, "COL %3d", (int)(heli_coll() * 100 + 0.5f));
+    cv_text(t, 5, 36, 1, g, b);
+    const char *wt = (wn & HW_LOW_RPM) ? "LOW RPM" : (wn & HW_TORQUE) ? "OVER TQ" : (wn & HW_VRS) ? "SETTLING"
+                   : (wn & HW_RBS) ? "BLADE STL" : (wn & HW_HIGH_RPM) ? "HIGH RPM" : NULL;
+    if (wt && (int)(g_info_time * 3) % 2 == 0) cv_text(t, 5, 49, 1, red, wt);
+    else if (wn & HW_ALT_HOLD) cv_text(t, 5, 49, 1, g, "ALT HOLD");
+    cv_rect(t, 66, 4, 1, 56, C(30, 60, 38));
+    float u = in->metric ? 1.0f : 2.2046f;
+    cv_text(t, 70, 5, 1, dim, in->metric ? "FUEL KG" : "FUEL LB");
+    snprintf(b, sizeof b, "%d", (int)(a->fuel * u / 10 + 0.5f) * 10);
+    cv_text(t, 70, 15, 1, a->fuel <= a->bingo ? am : g, b);
+    cv_text(t, 70, 28, 1, dim, "UHF");
+    cv_text(t, 70, 37, 1, g, "251.00");
+    cv_text(t, 70, 50, 1, dim, "VHF");
+    cv_text(t, 92, 50, 1, g, "124.8");
+}
+
 /* the small switch panels: each switch gets a short name above it and a lamp beside the
  * panel's title that shows whether it has power. pos are texture pixels (the switch's middle) */
 typedef struct { int id; const char *lab; int x, y; } PanelSw;
@@ -1519,7 +1646,28 @@ static void build_parts(void)
         mesh_box(m, 0, 0, -0.0212f, 0.018f, 0.0015f, 0.0003f, RGB(25, 25, 25));   /* the black stripe */
     }
     glow_all(&m_fire_lit);
-    Mesh *all[] = {&m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick, &m_fire};
+    /* the Apache's fire button: a red cap on a black base with a guard each side */
+    for (int lit = 0; lit < 2; lit++) {
+        Mesh *m = lit ? &m_firebtn_lit : &m_firebtn;
+        mesh_init(m, NULL, 0);
+        mesh_box(m, 0, 0, -0.003f, 0.017f, 0.011f, 0.003f, black);
+        mesh_box(m, 0, 0, -0.01f, 0.013f, 0.008f, 0.005f, lit ? RGB(255, 60, 40) : RGB(170, 28, 22));
+        if (!lit) {
+            mesh_box(m, -0.016f, 0, -0.009f, 0.002f, 0.011f, 0.006f, RGB(60, 62, 64));
+            mesh_box(m, 0.016f, 0, -0.009f, 0.002f, 0.011f, 0.006f, RGB(60, 62, 64));
+        }
+    }
+    glow_all(&m_firebtn_lit);
+    /* the collective: an arm going forward from its pivot beside the seat, a twist grip and the
+     * switch box on its end (lever space: z forward along the arm) */
+    mesh_init(&m_coll, NULL, 0);
+    mesh_box(&m_coll, 0, 0, 0.2f, 0.014f, 0.014f, 0.2f, RGB(58, 60, 58));
+    mesh_box(&m_coll, 0, 0, 0.44f, 0.019f, 0.019f, 0.045f, RGB(28, 28, 30));          /* twist grip */
+    mesh_box(&m_coll, 0, 0.03f, 0.5f, 0.03f, 0.028f, 0.035f, RGB(40, 41, 44));        /* switch box */
+    mesh_box(&m_coll, 0, 0.06f, 0.5f, 0.008f, 0.006f, 0.008f, RGB(200, 200, 205));   /* its switches */
+    mesh_box(&m_coll, -0.015f, 0.06f, 0.485f, 0.006f, 0.005f, 0.006f, RGB(200, 40, 30));
+    mesh_box(&m_coll, 0.016f, 0.055f, 0.515f, 0.007f, 0.005f, 0.007f, RGB(60, 60, 64));
+    Mesh *all[] = {&m_firebtn, &m_coll, &m_bat, &m_plate, &m_btn, &m_knob, &m_plunger, &m_lever_thr, &m_lever_flap, &m_lever_park, &m_gear, &m_flapsw, &m_pull, &m_stick, &m_fire};
     for (unsigned i = 0; i < sizeof all / sizeof all[0]; i++) glow_all(all[i]);
     /* each texture's size as powers of two (64 x 64 unless named) */
     int (*sizes)[2] = g_tex_size;
@@ -1528,7 +1676,8 @@ static void build_parts(void)
                                  {I_LIGHTS, 6, 7}, {I_FUELP, 6, 7}, {I_CAUTION, 7, 6}, {I_MCAUTION, 5, 5}, {I_UFC, 6, 5},
                                  {I_STBY, 5, 5}, {I_CANOPY, 6, 5}, {I_AHCP, 7, 6}, {I_FCTL, 7, 6}, {I_CMSP, 7, 6},
                                  {I_RADIO, 6, 7}, {I_HMCSP, 7, 6}, {I_CDU, 8, 7},
-                                 {I_LAD, 7, 6}, {I_IFEI, 7, 6}, {I_F18L, 6, 7}, {I_F18R, 6, 7}};
+                                 {I_LAD, 7, 6}, {I_IFEI, 7, 6}, {I_F18L, 6, 7}, {I_F18R, 6, 7},
+                                 {I_AHFIRE, 7, 5}, {I_AHL, 6, 7}, {I_AHR, 6, 7}};
     for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = g_tex1[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
@@ -1748,6 +1897,127 @@ static void build_f18_front(Cockpit *ck)
     }
 }
 
+/* the AH-64D's pilot station (the back seat), after the real one: two big colour screens with their
+ * buttons round the edge, the standby attitude, speed and height in a column between them, the
+ * fire panel with its red-capped buttons hanging under the glareshield, master caution and the
+ * caution lights at its corners, the keyboard unit (KU) low on the left and the up-front display
+ * (EUFD) low on the right, and a plate beside each screen: master arm, laser and the parking brake
+ * on the left; the door and flares on the right */
+static void build_ah64_front(Cockpit *ck)
+{
+    u32 bez = RGB(26, 27, 29), key = RGB(54, 56, 58);
+    const float mx = 0.13f, my = 0.005f, ms = 0.165f;
+    /* the two screens, and their buttons: six along each side, six over and under */
+    face(ck, FR_PANEL, I_MFDL, -mx, my, ms, ms);
+    face(ck, FR_PANEL, I_MFDR, mx, my, ms, ms);
+    add_ctl(ck, K_HOT, ACT_MFD_L, FR_PANEL, -mx, my, 0, 0);
+    add_ctl(ck, K_HOT, ACT_MFD_R, FR_PANEL, mx, my, 0, 1);
+    for (int side = -1; side <= 1; side += 2)
+        for (int k = 0; k < 6; k++) {
+            float t = -0.0625f + k * 0.025f, e = 0.101f, x = side * mx;
+            fbox(ck, FR_PANEL, x + t, my + e, -0.009f, 0.0075f, 0.0045f, 0.004f, key);
+            fbox(ck, FR_PANEL, x + t, my - e, -0.009f, 0.0075f, 0.0045f, 0.004f, key);
+            fbox(ck, FR_PANEL, x - e, my + t, -0.009f, 0.0045f, 0.0075f, 0.004f, key);
+            fbox(ck, FR_PANEL, x + e, my + t, -0.009f, 0.0045f, 0.0075f, 0.004f, key);
+        }
+    /* the standby instruments between the screens */
+    face(ck, FR_PANEL, I_ATT, 0, 0.05f, 0.056f, 0.056f);
+    face(ck, FR_PANEL, I_ASI, 0, -0.01f, 0.046f, 0.046f);
+    face(ck, FR_PANEL, I_ALT, 0, -0.062f, 0.046f, 0.046f);
+    /* the fire panel, on a block under the glareshield's lip */
+    {
+        const float fy = 0.132f, fz = -0.117f;
+        fbox(ck, FR_PANEL, 0, fy, -0.105f, 0.108f, 0.027f, 0.011f, bez);
+        face_at(ck, FR_PANEL, I_AHFIRE, 0, fy, fz, 0.2f, 0.05f);
+        static const int FA[3] = {SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R};
+        for (int i = 0; i < 3; i++)
+            add_ctl(ck, K_FIREBTN, ACT_PANEL0 + FA[i], FR_PANEL, -0.1f + AHF_X[i] / 128.0f * 0.2f,
+                    fy + 0.025f - AHF_Y / 32.0f * 0.05f, fz - 0.001f, i);
+    }
+    /* master caution top left, the caution lights top right */
+    face(ck, FR_PANEL, I_MCAUTION, -0.275f, 0.1f, 0.042f, 0.042f);
+    add_ctl(ck, K_HOT, ACT_MCAUTION, FR_PANEL, -0.275f, 0.1f, 0, 0);
+    face(ck, FR_PANEL, I_CAUTION, 0.28f, 0.1f, 0.11f, 0.055f);
+    /* the plates beside the screens (64 x 128 textures on 0.06 x 0.12) */
+    {
+        const float w = 0.06f, h = 0.12f, cy = 0.0f, lx = -0.275f, rx = 0.275f;
+#define PY(ty) (cy + h / 2 - (ty) / 128.0f * h)
+        face(ck, FR_PANEL, I_AHL, lx, cy, w, h);
+        add_ctl(ck, K_SWITCH, ACT_MASTER_ARM, FR_PANEL, lx, PY(AHL_ARM_Y), 0, 0);
+        add_ctl(ck, K_SWITCH, ACT_LASER, FR_PANEL, lx, PY(AHL_LASR_Y), 0, 0);
+        add_ctl(ck, K_PULL, ACT_PARK, FR_PANEL, lx, PY(AHL_PARK_Y), 0, 0);
+        face(ck, FR_PANEL, I_AHR, rx, cy, w, h);
+        add_ctl(ck, K_SWITCH, ACT_CANOPY, FR_PANEL, rx, PY(AHR_DOOR_Y), 0, 0);
+        add_ctl(ck, K_BUTTON, ACT_FLARE, FR_PANEL, rx, PY(AHR_FLARE_Y), 0, 0);
+#undef PY
+    }
+    /* low down: the keyboard unit on the left (tap it to type), the up-front display on the right */
+    fbox(ck, FR_PANEL, -mx, -0.14f, -0.006f, 0.09f, 0.047f, 0.006f, bez);
+    face_at(ck, FR_PANEL, I_CDU, -mx, -0.14f, -0.013f, 0.17f, 0.085f);
+    add_ctl(ck, K_HOT, ACT_CDU, FR_PANEL, -mx, -0.14f, -0.013f, 0);
+    fbox(ck, FR_PANEL, mx, -0.14f, -0.006f, 0.082f, 0.043f, 0.006f, bez);
+    face_at(ck, FR_PANEL, I_IFEI, mx, -0.14f, -0.013f, 0.15f, 0.075f);
+}
+
+/* the Apache's canopy round the back seat: flat panes, as on the real one. The windscreen leans
+ * back from the glareshield to a flat roof over the pilot's head, which then slopes down behind
+ * it; the side windows lean in from the sills. It does not swing (the door is on the outside
+ * model), so none of its glass moves */
+static void build_ah64_canopy(Cockpit *ck, float cw, float hw, float ysill, float yfl)
+{
+    const float *E = ck->eye;
+    u32 frame = RGB(40, 42, 44);
+    float a[3], b[3];
+    fpt(ck, FR_PANEL, -hw * 0.96f, 0.18f, -0.12f, a);
+    fpt(ck, FR_PANEL, hw * 0.96f, 0.18f, -0.12f, b);
+    float yr = E[1] + 0.3f, zr0 = E[2] + 0.36f, zr1 = E[2] - 0.08f, zb = E[2] - 0.62f, yb = E[1] + 0.04f;
+    float c[3] = {-0.29f, yr - 0.02f, zr0}, d[3] = {0.29f, yr - 0.02f, zr0};          /* top of the windscreen */
+    float rl[3] = {-0.29f, yr, zr1}, rr[3] = {0.29f, yr, zr1};                         /* back of the roof */
+    float bl[3] = {-0.27f, yb, zb}, br[3] = {0.27f, yb, zb};                           /* foot of the slope */
+    float sf[2][3] = {{-cw * 0.97f, ysill + 0.03f, a[2] - 0.02f}, {cw * 0.97f, ysill + 0.03f, b[2] - 0.02f}};
+    float sb[2][3] = {{-cw * 0.97f, ysill + 0.03f, zb + 0.08f}, {cw * 0.97f, ysill + 0.03f, zb + 0.08f}};
+    beam(ck, a, c, 0.03f, frame);
+    beam(ck, b, d, 0.03f, frame);
+    beam(ck, c, d, 0.028f, frame);
+    beam(ck, c, rl, 0.022f, frame);
+    beam(ck, d, rr, 0.022f, frame);
+    beam(ck, rl, rr, 0.024f, frame);
+    beam(ck, rl, bl, 0.022f, frame);
+    beam(ck, rr, br, 0.022f, frame);
+    for (int s = 0; s < 2; s++) {
+        float *top = s ? rr : rl, *fr = s ? b : a;
+        beam(ck, sf[s], sb[s], 0.025f, RGB(52, 54, 56));   /* the sill */
+        beam(ck, sf[s], fr, 0.02f, frame);
+        /* the door's (and the left window's) post, from the sill up to the back of the roof */
+        float p0[3] = {sf[s][0], sf[s][1], zr1};
+        beam(ck, p0, top, 0.02f, frame);
+        beam(ck, sb[s], s ? br : bl, 0.02f, frame);
+    }
+    /* behind the slope: the bulkhead behind the seat */
+    fbox(ck, FR_PLANE, 0, (yfl + yb) / 2, zb - 0.02f, cw + 0.03f, (yb - yfl) / 2, 0.03f, RGB(56, 60, 58));
+    /* the glass: windscreen, the two sides, the roof, then the slope behind */
+    CockpitGlass *g = &ck->glass;
+    memcpy(g->p[0][0], a, 12); memcpy(g->p[0][1], b, 12); memcpy(g->p[0][2], d, 12); memcpy(g->p[0][3], c, 12);
+    for (int s = 0; s < 2; s++) {
+        float *fr = s ? b : a, *top = s ? rr : rl, *tf = s ? d : c;
+        (void)fr;
+        memcpy(g->p[1 + s][0], sf[s], 12); memcpy(g->p[1 + s][1], sb[s], 12);
+        memcpy(g->p[1 + s][2], top, 12); memcpy(g->p[1 + s][3], tf, 12);
+    }
+    memcpy(g->p[3][0], c, 12); memcpy(g->p[3][1], d, 12); memcpy(g->p[3][2], rr, 12); memcpy(g->p[3][3], rl, 12);
+    memcpy(g->p[4][0], rl, 12); memcpy(g->p[4][1], rr, 12); memcpy(g->p[4][2], br, 12); memcpy(g->p[4][3], bl, 12);
+    g->n = 5;
+    ck->hinge[0] = 0; ck->hinge[1] = yr; ck->hinge[2] = zb;
+    /* the seat: armoured, with side wings, and its headrest */
+    fbox(ck, FR_PLANE, E[0], E[1] - 0.5f, E[2] - 0.3f, 0.21f, 0.32f, 0.05f, RGB(58, 60, 54));
+    fbox(ck, FR_PLANE, E[0], E[1] - 0.05f, E[2] - 0.32f, 0.11f, 0.1f, 0.05f, RGB(66, 68, 62));
+    for (int s = -1; s <= 1; s += 2) {
+        fbox(ck, FR_PLANE, E[0] + s * 0.22f, E[1] - 0.45f, E[2] - 0.2f, 0.015f, 0.22f, 0.1f, RGB(62, 64, 58));
+        fbox(ck, FR_PLANE, E[0] + s * 0.2f, E[1] - 0.8f, E[2] + 0.02f, 0.03f, 0.05f, 0.24f, RGB(40, 42, 44));
+    }
+    fbox(ck, FR_PLANE, E[0], E[1] - 0.82f, E[2] + 0.02f, 0.19f, 0.03f, 0.24f, RGB(50, 52, 48));   /* its cushion */
+}
+
 /* the A-10's single seat cockpit: a front panel with the flight instruments, a canopy switch,
  * gear and brake on the left, auto start and autopilot on the right, throttles and flaps on
  * the left console, a centre stick and the HUD frame on the glareshield */
@@ -1759,11 +2029,12 @@ static void build(Cockpit *ck, int type)
     mesh_init(&ck->fixed, NULL, 0);
     ac_eye(type, ck->eye);
     const float *E = ck->eye;
-    int f18 = type == PLANE_F18;
-    float cw = f18 ? 0.44f : 0.46f, hw = f18 ? 0.34f : 0.36f;
+    int f18 = type == PLANE_F18, ah = type == PLANE_AH64;
+    float cw = f18 ? 0.44f : ah ? 0.43f : 0.46f, hw = f18 ? 0.34f : ah ? 0.35f : 0.36f;
     float ccy = E[1] - 0.42f, ccz = E[2] + 0.26f;   /* left console top */
     ck->fr[FR_PLANE] = (Xform){0, 0, 0, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
-    ck->fr[FR_PANEL] = f18 ? frame_tilt(0, E[1] - 0.3f, E[2] + 0.5f, 0.14f) : frame_tilt(0, E[1] - 0.32f, E[2] + 0.52f, 0.12f);
+    ck->fr[FR_PANEL] = f18 ? frame_tilt(0, E[1] - 0.3f, E[2] + 0.5f, 0.14f)
+                     : ah ? frame_tilt(0, E[1] - 0.32f, E[2] + 0.44f, 0.12f) : frame_tilt(0, E[1] - 0.32f, E[2] + 0.52f, 0.12f);
     ck->fr[FR_PEDESTAL] = frame_tilt(-0.33f, ccy, ccz, -0.12f);
     ck->fr[FR_OVERHEAD] = frame_tilt(-0.33f, ccy, ccz, -0.12f + PI_F * 0.5f);
     ck->fr[FR_RPED] = frame_tilt(0.33f, ccy, ccz, -0.12f);
@@ -1777,14 +2048,15 @@ static void build(Cockpit *ck, int type)
     fbox(ck, FR_PANEL, 0, -0.42f, 0.1f, hw, 0.22f, 0.1f, RGB(32, 34, 36));
     /* raised frames round the two displays */
     for (int side = -1; side <= 1; side += 2) {
-        float x = side * (f18 ? 0.2f : 0.225f), dy = f18 ? 0.071f : 0.078f, cy = f18 ? 0.07f : 0.055f, hx = f18 ? 0.071f : 0.081f;
+        float x = side * (f18 ? 0.2f : ah ? 0.13f : 0.225f), dy = f18 ? 0.071f : ah ? 0.088f : 0.078f,
+              cy = f18 ? 0.07f : ah ? 0.005f : 0.055f, hx = f18 ? 0.071f : ah ? 0.088f : 0.081f;
         fbox(ck, FR_PANEL, x, cy + dy, -0.006f, hx, 0.006f, 0.006f, RGB(34, 35, 37));
         fbox(ck, FR_PANEL, x, cy - dy, -0.006f, hx, 0.006f, 0.006f, RGB(34, 35, 37));
         fbox(ck, FR_PANEL, x - hx, cy, -0.006f, 0.006f, dy + 0.006f, 0.006f, RGB(34, 35, 37));
         fbox(ck, FR_PANEL, x + hx, cy, -0.006f, 0.006f, dy + 0.006f, 0.006f, RGB(34, 35, 37));
     }
     /* walls, floor, consoles */
-    float zb = E[2] - 0.8f, zf = E[2] + 0.75f, ysill = E[1] - 0.17f, yfl = E[1] - 0.95f;
+    float zb = E[2] - 0.8f, zf = E[2] + 0.75f, ysill = E[1] - (ah ? 0.26f : 0.17f), yfl = E[1] - 0.95f;
     for (int side = -1; side <= 1; side += 2) {
         fbox(ck, FR_PLANE, side * cw, (yfl + ysill) / 2, (zb + zf) / 2, 0.03f, (ysill - yfl) / 2, (zf - zb) / 2, wall);
         float a[3] = {side * cw * 0.97f, ysill, zb}, b[3] = {side * cw * 0.97f, ysill, zf};
@@ -1796,8 +2068,9 @@ static void build(Cockpit *ck, int type)
     fbox(ck, FR_RPED, 0, -0.12f, -0.2f, 0.09f, 0.12f, 0.42f, RGB(50, 54, 56));
     /* centre pedestal under the panel, between the knees, with its keypad */
     fbox(ck, FR_PANEL, 0, -0.33f, -0.04f, 0.075f, 0.13f, 0.04f, RGB(38, 40, 42));
-    if (!f18) face_at(ck, FR_PANEL, I_CDU, 0, -0.31f, -0.08f, 0.13f, 0.13f);
-    {
+    if (!f18 && !ah) face_at(ck, FR_PANEL, I_CDU, 0, -0.31f, -0.08f, 0.13f, 0.13f);
+    if (ah) build_ah64_canopy(ck, cw, hw, ysill, yfl);
+    else {
         /* windscreen frame: thick posts from the glareshield corners to a top bow */
         float a[3], b[3], c[3], d[3];
         fpt(ck, FR_PANEL, -hw * 0.96f, 0.18f, -0.12f, a);
@@ -1891,7 +2164,7 @@ static void build(Cockpit *ck, int type)
         fbox(ck, FR_PLANE, 0, (yfl + yt) / 2, E[2] - 1.65f, cw + 0.03f, (yt - yfl) / 2, 1.0f, skin);
         fbox(ck, FR_PLANE, 0, yt + 0.03f, E[2] - 1.5f, 0.26f, 0.03f, 0.85f, skin);
     }
-    for (int side = -1; side <= 1; side += 2) {
+    for (int side = -1; side <= 1 && !ah; side += 2) {
         /* the ejection seat's sides with their yellow and black handles, where the strapping-in
          * view (model_draw_harness) has them, so they are there when you look down in flight too */
         float sx = E[0] + side * 0.27f;
@@ -1901,9 +2174,10 @@ static void build(Cockpit *ck, int type)
         fbox(ck, FR_PLANE, sx, E[1] - 0.66f, E[2] + 0.19f, 0.031f, 0.036f, 0.012f, RGB(20, 20, 20));
     }
     /* the right handle ejects (touch the front of it; it's low, so look down to find it) */
-    add_ctl(ck, K_HOT, ACT_EJECT, FR_PLANE, E[0] + 0.27f, E[1] - 0.64f, E[2] + 0.2f, 0);
+    if (!ah) add_ctl(ck, K_HOT, ACT_EJECT, FR_PLANE, E[0] + 0.27f, E[1] - 0.64f, E[2] + 0.2f, 0);
 
     if (f18) build_f18_front(ck);
+    else if (ah) build_ah64_front(ck);
     else {
     /* the two side screens (MFCDs): a map on the left, engines on the right to start with; tap
      * one to see it big with its buttons */
@@ -1941,7 +2215,8 @@ static void build(Cockpit *ck, int type)
     /* left console: labels on top, two throttles, the flap lever, two cutoff switches, then
      * behind them (with a gap so the throttles have room) the engine start panel: fuel pumps,
      * APU, auto start and the two start buttons, then a switch panel to the back */
-    face(ck, FR_OVERHEAD, I_LCON, 0, 0, 0.12f, 0.24f);
+    if (!ah) face(ck, FR_OVERHEAD, I_LCON, 0, 0, 0.12f, 0.24f);
+    else fbox(ck, FR_OVERHEAD, 0, 0, 0.003f, 0.06f, 0.12f, 0.003f, RGB(40, 43, 46));
     face(ck, FR_OVERHEAD, I_START, 0, -0.28f, 0.12f, 0.24f);
     face(ck, FR_OVERHEAD, I_FUELP, 0, -0.55f, 0.13f, 0.28f);
     add_ctl(ck, K_SWITCH, ACT_EXT_FEED, FR_OVERHEAD, -0.03f, -0.469f, 0, 0);
@@ -1966,7 +2241,7 @@ static void build(Cockpit *ck, int type)
      * front of the throttles, countermeasures in front of the lights, then electrics, oxygen and
      * pitot heat, and the radios down the right console */
     if (!f18) {
-    small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
+    if (!ah) small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
     small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 6);
     small_panel(ck, FR_ROVER, I_CMSP, 0, 0.17f, 0.13f, 0.09f, 128, 64, CMSP_SW, 4);
     small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
@@ -1976,7 +2251,7 @@ static void build(Cockpit *ck, int type)
     /* the three fire T-handles in a row across the glareshield's face, under the keypad, as in the
      * A-10C: left engine, APU in the middle, right engine; each on a grey plate, pulled toward the
      * pilot. Yellow and black stripes mark the ends of the row. */
-    {
+    if (!ah) {
         static const float FX[3] = {-0.115f, 0, 0.115f};
         static const int FA[3] = {SW_FIRE_L, SW_FIRE_APU, SW_FIRE_R};
         const float fy = 0.1605f, fz = -0.1155f;
@@ -1990,10 +2265,18 @@ static void build(Cockpit *ck, int type)
                      k & 1 ? RGB(20, 20, 20) : RGB(225, 190, 40));
     }
     }
+    if (ah) {
+        /* the Apache: the two engines' power levers where the jets' throttles are, and the collective
+         * beside the seat, pivoted behind the pilot's hip */
+        add_ctl(ck, K_LEVER, ACT_CUT_L, FR_PEDESTAL, -0.02f, 0, 0.02f, 0);
+        add_ctl(ck, K_LEVER, ACT_CUT_R, FR_PEDESTAL, 0.02f, 0, 0.02f, 1);
+        add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PLANE, E[0] - 0.22f, E[1] - 0.52f, E[2] - 0.24f, COLL_INDEX);
+    } else {
     for (int e = 0; e < 2; e++) add_ctl(ck, K_LEVER, ACT_THROTTLE, FR_PEDESTAL, e ? 0.02f : -0.02f, 0, 0.02f, e);
     if (!f18) add_ctl(ck, K_LEVER, ACT_FLAPS, FR_PEDESTAL, -0.05f, 0, 0.085f, 100);   /* (the F/A-18E's flaps switch is on its panel) */
     add_ctl(ck, K_SWITCH, ACT_CUT_L, FR_OVERHEAD, -0.03f, -0.07f, 0, 0);
     add_ctl(ck, K_SWITCH, ACT_CUT_R, FR_OVERHEAD, 0.03f, -0.07f, 0, 1);
+    }
     /* the stick, between the knees */
     ck->stick[0] = 0; ck->stick[1] = E[1] - 0.62f; ck->stick[2] = E[2] + 0.3f;
     ck->built = 1;
@@ -2021,6 +2304,7 @@ const CockpitGlass *cockpit_glass(int type, float *hinge)
 
 static float target_of(const Ctl *c, const Aircraft *a)
 {
+    if (c->index == COLL_INDEX && c->kind == K_LEVER) return heli_coll();
     switch (c->action) {
     case ACT_THROTTLE: return a->throttle;
     case ACT_FLAPS: return a->flaps / (float)FLAP_STEPS;
@@ -2138,7 +2422,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     const PlaneSpec *sp = &PLANES[a->type];
     if (g_type_drawn != a->type) {   /* a new type: its screens' first pages (the Hornet's centre screen has the map) */
         g_page[0] = a->type == PLANE_F18 ? PG_WPN : PG_TAD;
-        g_page[1] = a->type == PLANE_F18 ? PG_TGP : PG_ENG;
+        g_page[1] = a->type == PLANE_F18 ? PG_TGP : PG_ENG;   /* (the Apache: the map, and its engines) */
     }
     g_type_drawn = a->type;
     int metric = in->metric;
@@ -2151,8 +2435,10 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
     if (g_sharp && !g_repaint)
         for (int i = 0; i < G_COUNT; i++)
             if (!inst_on_screen(ck, GAUGE_INST[i], plane)) gj.skip |= 1u << i;
-    int f18 = a->type == PLANE_F18;
+    int f18 = a->type == PLANE_F18, ah = a->type == PLANE_AH64;
     if (f18) gj.skip |= 1u << G_HDG | 1u << G_EGAUGE | 1u << G_VSI | 1u << G_FUEL | 1u << G_RPLATE;   /* (glass instead) */
+    if (ah) gj.skip |= 1u << G_HDG | 1u << G_EGAUGE | 1u << G_VSI | 1u << G_FUEL | 1u << G_RPLATE | 1u << G_GEARP |
+                       1u << G_LCON | 1u << G_CANOPY;
     /* (with software drawing the other cores are busy with the picture, so they are painted here) */
     int par = r3d_uses_gpu();
     if (par) plat_parallel_start(G_COUNT, paint_gauge, &gj);
@@ -2195,7 +2481,17 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
                       (int)(carrier_hook() * 8) << 6 | carrier_cat() << 10;
             if (fk2 != f18_key) { f18_key = fk2; draw_f18l(g_tex[I_F18L], a); draw_f18r(g_tex[I_F18R], a); }
             if (g_repaint) f18_key = -1;
-        } else if (sk != sw_key || fl_key != weapons_flares()) {
+        }
+        if (ah) {
+            static float eufd_t;
+            static int ah_key = -1;
+            eufd_t -= dt;
+            if (eufd_t <= 0 || g_repaint) { eufd_t = 0.1f; draw_eufd(g_tex[I_IFEI], a, in); }
+            int k2 = weapons_armed() | tgp_laser_armed() << 1 | a->park_brake << 2 | a->canopy_open << 3 |
+                     weapons_engine_fire(0) << 4 | weapons_engine_fire(1) << 5 | weapons_flares() << 6;
+            if (k2 != ah_key || g_repaint) { ah_key = k2; draw_ahfire(g_tex[I_AHFIRE], a); draw_ahl(g_tex[I_AHL], a); draw_ahr(g_tex[I_AHR], a); }
+        }
+        if (!f18 && (sk != sw_key || fl_key != weapons_flares())) {
             sw_key = sk;
             fl_key = weapons_flares();
             draw_ahcp(g_tex[I_AHCP], a);
@@ -2324,16 +2620,36 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
             xf_local(&m, &b, 0, 0, 0, 0, (c->anim - 0.5f) * 0.9f);
             mesh = &m_gear;
             break;
-        case K_LEVER: {
-            float ang = c->action == ACT_FLAPS ? (c->anim - 0.5f) * 0.9f : -(c->anim - 0.5f) * 0.9f;
-            xf_local(&m, &b, 0, 0, 0, 0, ang);
-            mesh = c->action == ACT_THROTTLE ? &m_lever_thr : c->action == ACT_FLAPS ? &m_lever_flap : &m_lever_park;
+        case K_FIREBTN:
+            m = b;
+            {
+                float d = sinf(fminf(c->press, 1) * PI_F) * 0.005f;
+                m.x += b.rot[6] * d; m.y += b.rot[7] * d; m.z += b.rot[8] * d;
+            }
+            /* it glows while that engine burns, blinking so the eye finds it */
+            mesh = lit_of(c, a) && (int)(g_info_time * 3) % 2 == 0 ? &m_firebtn_lit : &m_firebtn;
+            break;
+        case K_LEVER:
+            if (c->index == COLL_INDEX) {
+                /* the collective: its front end goes up as the blades take more pitch */
+                xf_local(&m, &b, 0, 0, 0, 0, -0.06f - c->anim * 0.32f);
+                mesh = &m_coll;
+                break;
+            } else {
+                float ang = c->action == ACT_FLAPS ? (c->anim - 0.5f) * 0.9f : -(c->anim - 0.5f) * 0.9f;
+                xf_local(&m, &b, 0, 0, 0, 0, ang);
+                mesh = c->action == ACT_THROTTLE || c->action == ACT_CUT_L || c->action == ACT_CUT_R ? &m_lever_thr : c->action == ACT_FLAPS ? &m_lever_flap : &m_lever_park;
+            }
             break;
         }
-        }
-        if (mesh) mesh_draw_ex(mesh, &m, NULL, 0, mesh == &m_btn_lit || mesh == &m_fire_lit ? 1.0f : light);
-        /* remember where it is on the screen, for touching */
+        if (mesh) mesh_draw_ex(mesh, &m, NULL, 0, mesh == &m_btn_lit || mesh == &m_fire_lit || mesh == &m_firebtn_lit ? 1.0f : light);
+        /* remember where it is on the screen, for touching (the collective by its grip) */
         float sx, sy, dep;
+        if (c->index == COLL_INDEX && c->kind == K_LEVER) {
+            b.x = m.x + m.rot[6] * 0.47f + m.rot[3] * 0.03f;
+            b.y = m.y + m.rot[7] * 0.47f + m.rot[4] * 0.03f;
+            b.z = m.z + m.rot[8] * 0.47f + m.rot[5] * 0.03f;
+        }
         if (r3d_project(b.x, b.y, b.z, &sx, &sy, &dep) && dep > 0.05f) {
             c->sx = sx * (SCREEN_W / (float)R3D_W);
             c->sy = sy * (SCREEN_H / (float)R3D_H);
@@ -2433,6 +2749,25 @@ const char *cockpit_label(const Aircraft *a)
     const Ctl *c = &ck->ctl[g_label_ctl];
     const char *n = NAMES[c->action] ? NAMES[c->action] : "";
     static const char *FL[3] = {"UP", "MANEUVER", "DOWN"};
+    if (a->type == PLANE_AH64) {
+        /* the Apache's own names for what the jets share */
+        switch (c->action) {
+        case ACT_THROTTLE: snprintf(buf, sizeof buf, "Collective %d%%", (int)(heli_coll() * 100 + 0.5f)); return buf;
+        case ACT_CUT_L: case ACT_CUT_R: {
+            int e = c->action == ACT_CUT_R;
+            snprintf(buf, sizeof buf, "Engine %d power lever %s", e + 1, a->thr_cut[e] ? "OFF" : "FLY");
+            return buf;
+        }
+        case ACT_CANOPY: snprintf(buf, sizeof buf, "Pilot's door %s", a->canopy_open ? "OPEN" : "SHUT"); return buf;
+        case ACT_CDU: snprintf(buf, sizeof buf, "Keyboard unit: %s", cdu_on(a) ? cdu_page_name(cdu_page()) : "off"); return buf;
+        case ACT_PANEL0 + SW_FIRE_L: case ACT_PANEL0 + SW_FIRE_APU: case ACT_PANEL0 + SW_FIRE_R: {
+            int id = c->action - ACT_PANEL0;
+            snprintf(buf, sizeof buf, "%s fire button %s", id == SW_FIRE_L ? "Engine 1" : id == SW_FIRE_R ? "Engine 2" : "APU",
+                     panels_state(id));
+            return buf;
+        }
+        }
+    }
     switch (c->action) {
     case ACT_THROTTLE: snprintf(buf, sizeof buf, "%s %d%%", n, (int)(a->throttle * 100 + 0.5f)); break;
     case ACT_FLAPS: {
@@ -2506,19 +2841,31 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_APU: t->text = a->apu_state == SYS_RUN ? "APU READY" : "APU"; t->state = a->apu_state == SYS_RUN ? 1 : a->apu_state ? 2 : 0; break;
         case ACT_START_L: t->text = "START L"; t->state = a->eng_state[0] == SYS_RUN ? 1 : a->eng_state[0] ? 2 : 0; break;
         case ACT_START_R: t->text = "START R"; t->state = a->eng_state[1] == SYS_RUN ? 1 : a->eng_state[1] ? 2 : 0; break;
-        case ACT_CANOPY: t->text = a->canopy_open ? "CANOPY OPEN" : "CANOPY"; t->state = a->canopy_open ? 2 : 0; break;
+        case ACT_CANOPY:
+            if (a->type == PLANE_AH64) t->text = a->canopy_open ? "DOOR OPEN" : "DOOR";
+            else t->text = a->canopy_open ? "CANOPY OPEN" : "CANOPY";
+            t->state = a->canopy_open ? 2 : 0;
+            break;
         case ACT_GEAR: t->text = a->gear_down ? "GEAR DN" : "GEAR UP"; t->state = a->gear > 0.99f ? 1 : a->gear < 0.01f ? 0 : 3; break;
         case ACT_PARK: t->text = a->park_brake ? "BRAKE SET" : "BRAKE"; t->state = a->park_brake ? 2 : 0; break;
         case ACT_ENGINE: t->text = "AUTO START"; t->state = g_info.autostart; break;
         case ACT_AP: t->text = "AUTOPILOT"; t->state = a->ap_on; break;
-        case ACT_CUT_L: t->text = a->thr_cut[0] ? "L OFF" : "L IDLE"; t->state = a->thr_cut[0] ? 3 : 1; break;
-        case ACT_CUT_R: t->text = a->thr_cut[1] ? "R OFF" : "R IDLE"; t->state = a->thr_cut[1] ? 3 : 1; break;
+        case ACT_CUT_L:
+            if (a->type == PLANE_AH64) t->text = a->thr_cut[0] ? "ENG 1 OFF" : "ENG 1 FLY";
+            else t->text = a->thr_cut[0] ? "L OFF" : "L IDLE";
+            t->state = a->thr_cut[0] ? 3 : 1;
+            break;
+        case ACT_CUT_R:
+            if (a->type == PLANE_AH64) t->text = a->thr_cut[1] ? "ENG 2 OFF" : "ENG 2 FLY";
+            else t->text = a->thr_cut[1] ? "R OFF" : "R IDLE";
+            t->state = a->thr_cut[1] ? 3 : 1;
+            break;
         case ACT_FLAPS:
             if (a->type == PLANE_F18) t->text = a->flaps == 0 ? "FLAPS AUTO" : a->flaps == 1 ? "FLAPS HALF" : "FLAPS FULL";
             else t->text = a->flaps == 0 ? "FLAPS UP" : a->flaps == 1 ? "FLAPS MVR" : "FLAPS DN";
             t->state = a->flaps ? 2 : 0;
             break;
-        case ACT_THROTTLE: if (c->index == 0) t->text = "THROTTLES"; break;
+        case ACT_THROTTLE: if (c->index == 0) t->text = "THROTTLES"; else if (c->index == COLL_INDEX) t->text = "COLLECTIVE"; break;
         case ACT_LT_NAV: t->text = "NAV LT"; t->state = (a->lights & LT_NAV) != 0; break;
         case ACT_LT_BCN: t->text = "BEACON"; t->state = (a->lights & LT_BEACON) != 0; break;
         case ACT_LT_STROBE: t->text = "STROBE"; t->state = (a->lights & LT_STROBE) != 0; break;
@@ -2534,7 +2881,7 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_LASER: t->text = tgp_laser_armed() ? "LASER ARM" : "LASER SAFE"; t->state = tgp_laser_armed(); break;
         case ACT_FLARE: t->text = "FLARE"; t->state = weapons_flares() ? 0 : 3; break;
         case ACT_TOTRIM: t->text = "T/O TRIM"; break;
-        case ACT_CDU: t->text = a->type == PLANE_F18 ? "UFCD" : "CDU"; t->state = cdu_on(a); break;
+        case ACT_CDU: t->text = a->type == PLANE_F18 ? "UFCD" : a->type == PLANE_AH64 ? "KU" : "CDU"; t->state = cdu_on(a); break;
         case ACT_HOOK: t->text = carrier_hook_down() ? "HOOK DN" : "HOOK UP"; t->state = carrier_hook_down() ? 2 : 0; break;
         case ACT_LAUNCH: t->text = "LAUNCH"; t->state = carrier_cat() == CAT_HOLD ? 2 : 0; break;
         case ACT_LAD: if (c->index == 0) t->text = "CENTRE"; break;

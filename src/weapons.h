@@ -204,4 +204,12 @@ void loadout_apply(Aircraft *a, int i);
 /* the stores that can hang on a station (STORE_* list, ends with -1) */
 const int *loadout_station_stores(int station);
 
+/* ---- the Apache's 30 mm turret and its gunner (gunner.c) ----
+ * The turret points az right and el up (radians) from the nose; the gun fires along it. The gunner
+ * pulls its trigger, and fires Hellfires at a target. */
+void weapons_set_turret(float az, float el);
+void weapons_turret(float *az, float *el);
+void weapons_gunner_trigger(int on);
+int weapons_fire_hellfire(int target);   /* 1 if one went */
+
 #endif

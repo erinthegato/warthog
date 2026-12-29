@@ -776,7 +776,7 @@ static void strip_vector(char *out, int n)
 static void strip_calls(void)
 {
     Aircraft *a = &G.ac;
-    if (a->crashed || G.ac.type != PLANE_A10) return;
+    if (a->crashed || (G.ac.type != PLANE_A10 && G.ac.type != PLANE_AH64)) return;
     Airport ap;
     int parked = game_at_airport(&ap) && fob_is(&ap);
     if (parked && !C.strip_landed) {
@@ -1042,7 +1042,7 @@ int campaign_sleep(void)
 int campaign_at_base(void)
 {
     Airport ap;
-    if (G.ac.type != PLANE_A10 || !game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home */
+    if ((G.ac.type != PLANE_A10 && G.ac.type != PLANE_AH64) || !game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home */
     return ap.cell == C.base_cell || !C.base_cell;
 }
 

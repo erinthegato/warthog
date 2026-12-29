@@ -21,7 +21,7 @@ typedef struct {
     float gun_hinge[3];
     Mesh hook;         /* the F/A-18E's tailhook (empty on other planes) */
     float hook_hinge[3];
-    Mesh rotor, trotor, rotor_disc;   /* the Apache's main and tail rotors, and the main rotor's blur */
+    Mesh rotor, trotor, rotor_disc, fus_in;   /* the Apache's main and tail rotors, and the main rotor's blur */
     float rotor_hub[3], trotor_hub[3], gun_pivot[3];
     Mesh pylons;       /* the 11 weapon pylons (on the simple model they are part of the wing) */
     int has_stores;    /* 1 = weapons are drawn on the hardpoints */
@@ -84,6 +84,8 @@ typedef struct {
 void model_draw_pilot(const Xform *plane, const PilotPose *p);
 /* the pose of the pilot sitting in the seat, strapped in (plane space) */
 void model_seated_pose(PilotPose *p);
+/* the same, moved so its eyes are at eye (plane space): a seat in another aircraft */
+void model_seated_pose_at(PilotPose *p, const float *eye);
 /* the helmet's colours, from the Base Exchange (stripe 0 = none) */
 void model_set_helmet(u32 shell, u32 stripe);
 /* nose art, from the Base Exchange: ART_H rows of ART_W letters (store.h), or NULL for none */

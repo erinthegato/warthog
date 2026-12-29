@@ -631,6 +631,7 @@ void view_draw(void)
         r3d_flush();
         model_draw_plane(a, &xf, !stepin, G.time_real);
         damage_draw_plane(a, &xf, !stepin);   /* holes in the wings */
+
         if (stepin) model_draw_lights(a, &xf, G.time_real);
         rain_draw_world(c);   /* the rain outside, seen through the glass */
         r3d_flush();
@@ -668,12 +669,18 @@ void view_draw(void)
         damage_draw_plane(a, &xf, 0);
         model_draw_lights(a, &xf, G.time_real);
         /* you in the seat, seen through the canopy (with the helmet you chose at the Base Exchange) */
-        if (m == M_FLY && !model_canopy_gone() && !eject_active() &&
+        if (m == M_FLY && !model_canopy_gone() && !eject_active() && a->type != PLANE_AH64 &&
             (!a->crashed || a->crashed == CRASH_SLIDE)) {
             PilotPose pp;
-            model_seated_pose(&pp);
+            if (a->type == PLANE_A10) model_seated_pose(&pp);
+            else {
+                float e[3];
+                ac_eye(a->type, e);
+                model_seated_pose_at(&pp, e);
+            }
             model_draw_pilot(&xf, &pp);
         }
+        /* (the Apache's crew are part of its model) */
         if (m == M_BOARD) {
             PilotPose pp = G.pilot;
             pp.first_person = 1;

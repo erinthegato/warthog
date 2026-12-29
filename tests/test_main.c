@@ -14,6 +14,7 @@
 #include "../src/testlog.h"
 #include "../src/game.h"
 #include "../src/heli.h"
+#include "../src/gunner.h"
 #include "../src/audio.h"
 #include "../src/cockpit.h"
 #include "../src/cdu.h"
@@ -221,6 +222,8 @@ static void heli_physics_test(const Airport *ap)
 
 
 /* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
+static void apache_cockpit_test(void);
+static void apache_gunner_test(void);
 static void apache_test(void)
 {
     printf("apache\n");
@@ -247,6 +250,7 @@ static void apache_test(void)
     G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     run(0.5f);
     snap("322_apache_cockpit");
+    apache_cockpit_test();
     /* D-pad up lifts it off; let go and it holds a hover */
     hold(BTN_UP, 2.5f);
     run(6);
@@ -260,7 +264,73 @@ static void apache_test(void)
     G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
     run(0.5f);
     snap("324_apache_hover_orbit");
+    apache_gunner_test();
     G.set.assist = assist0;
+}
+
+/* the Apache's gunner: he calls a contact, shoots the gun when weapons free, and fires a Hellfire on
+ * your word; the rockets and the turret's gun work from the pilot's buttons too */
+static void apache_gunner_test(void)
+{
+    Aircraft *a = &G.ac;
+    float fx = a->rot[6], fz = a->rot[8], fl = sqrtf(fx * fx + fz * fz);
+    fx /= fl; fz /= fl;
+    float hdg = atan2f(fx, fz);
+    printf("  gunner: rounds %d, rockets %d, Hellfires %d\n", weapons_gun_rounds(), weapons_count(WPN_ROCKETS), weapons_count(WPN_MAVERICK));
+    CHECK(weapons_gun_rounds() == 1200, "the Apache carries 1,200 rounds of 30 mm (%d)", weapons_gun_rounds());
+    CHECK(weapons_count(WPN_MAVERICK) == 8 && weapons_count(WPN_ROCKETS) == 38, "two Hellfire racks and two Hydra pods (%d, %d)",
+          weapons_count(WPN_MAVERICK), weapons_count(WPN_ROCKETS));
+    CHECK(!strcmp(weapons_name(WPN_MAVERICK), "HELLFIRE"), "the Apache's missile is called the Hellfire");
+    {
+        /* the loadout screen: Apache racks only on its four pylons, and its own ready-made loadouts */
+        unsigned char keep[AC_STATIONS];
+        memcpy(keep, a->stores, sizeof keep);
+        const int *l0 = loadout_station_stores(0), *l1 = loadout_station_stores(1);
+        CHECK(l0[0] == STORE_NONE && l0[1] == -1, "no pylon at the Apache's station 1");
+        CHECK(l1[1] == STORE_HF4 && l1[2] == STORE_M261 && l1[3] == -1, "an Apache pylon takes Hellfires or a Hydra pod");
+        loadout_apply(a, LO_TANK);
+        weapons_reload();
+        CHECK(weapons_count(WPN_MAVERICK) == 16 && weapons_count(WPN_ROCKETS) == 0, "tank hunter: 16 Hellfires (%d)", weapons_count(WPN_MAVERICK));
+        CHECK(strstr(loadout_name(LO_TANK), "Hellfire") != NULL, "the Apache's loadouts have their own names (%s)", loadout_name(LO_TANK));
+        memcpy(a->stores, keep, sizeof keep);
+        weapons_reload();
+    }
+    int truck = weapons_add_target(TGT_TRUCK, a->x + fx * 900, a->z + fz * 900, hdg);
+    int tank = weapons_add_target(TGT_TANK, a->x + fx * 3200 + fz * 300, a->z + fz * 3200 - fx * 300, hdg);
+    run(3.5f);
+    CHECK(gunner_target() == truck, "the gunner watches the nearest enemy (%d, truck %d)", gunner_target(), truck);
+    CHECK(gunner_mode() == GN_HOLD, "the gunner starts holding fire");
+    int r0 = weapons_gun_rounds();
+    run(2);
+    CHECK(weapons_gun_rounds() == r0, "holding fire, he doesn't shoot");
+    CHECK(radio_station_ok(RS_WING) && !strcmp(radio_station_name(RS_WING), "Front seat (gunner)"), "the radio has a Front seat page in the Apache");
+    weapons_set_armed(1);
+    CHECK(weapons_armed(), "master arm works in the Apache");
+    CHECK(gunner_order(GO_FREE) && gunner_mode() == GN_FREE, "weapons free");
+    const Target *tl;
+    weapons_targets(&tl);
+    for (int i = 0; i < 40 && tl[truck].alive; i++) run(0.5f);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    printf("  weapons free: %d rounds fired, truck %s, gunner kills %d\n", r0 - weapons_gun_rounds(), tl[truck].alive ? "alive" : "dead", gunner_kills());
+    CHECK(weapons_gun_rounds() < r0, "weapons free, he shoots the gun");
+    CHECK(!tl[truck].alive, "his 30 mm gets the truck at 900 m");
+    CHECK(gunner_kills() >= 1, "and he counts it");
+    int hf = weapons_count(WPN_MAVERICK);
+    weapons_set_lock(tank);
+    CHECK(gunner_order(GO_HELLFIRE), "Hellfire on the locked tank");
+    CHECK(weapons_count(WPN_MAVERICK) == hf - 1, "one Hellfire gone (%d)", weapons_count(WPN_MAVERICK));
+    run(0.4f);
+    snap("330_apache_hellfire");
+    for (int i = 0; i < 30 && tl[tank].alive; i++) run(0.5f);
+    CHECK(!tl[tank].alive, "the Hellfire kills the tank at 3.2 km");
+    /* the pilot's rockets: O fires a pair */
+    weapons_select(WPN_ROCKETS);
+    int rk = weapons_count(WPN_ROCKETS);
+    press(BTN_CIRCLE);
+    run(0.3f);
+    CHECK(weapons_count(WPN_ROCKETS) == rk - 2, "O fires a pair of Hydras (%d)", weapons_count(WPN_ROCKETS));
+    gunner_order(GO_HOLD);
+    weapons_set_armed(0);
 }
 
 /* the F/A-18E and the supercarrier: the main menu's Carrier row, the catapult, the wires */
@@ -505,6 +575,48 @@ static int look_tap(int act)
         }
     look(by, bp);
     return tap_action(act);
+}
+
+/* the Apache's back seat: the panel, the collective and consoles, the master arm, the screens */
+static void apache_cockpit_test(void)
+{
+    Aircraft *a = &G.ac;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(0, -0.2f);
+    run(0.5f);
+    snap("325_apache_panel");
+    look(-0.8f, -0.65f);
+    run(0.3f);
+    snap("326_apache_left");
+    look(0.8f, -0.65f);
+    run(0.3f);
+    snap("327_apache_right");
+    look(0, 0.1f);
+    run(0.3f);
+    snap("328_apache_ahead");
+    look(0, -0.2f);
+    run(0.2f);
+    int arm = weapons_armed();
+    CHECK(tap_action(ACT_MASTER_ARM), "the Apache's master arm switch is on view");
+    run(0.2f);
+    CHECK(weapons_armed() != arm, "tapping master arm turns it (%d)", weapons_armed());
+    if (weapons_armed() != arm) game_action(ACT_MASTER_ARM, 0);
+    CHECK(tap_action(ACT_PANEL0 + SW_FIRE_APU), "the APU fire button is on view");
+    CHECK(panels_get(SW_FIRE_APU), "pressing the APU fire button sets it");
+    game_action(ACT_PANEL0 + SW_FIRE_APU, 0);
+    CHECK(tap_action(ACT_MFD_R), "the right screen is on view");
+    run(0.3f);
+    snap("329_apache_eng_page");
+    tap(60, 300);
+    CockpitTag t[96];
+    soft_draw = 1; frame(); soft_draw = 0;
+    int n = cockpit_tags(a, t, 96), coll = 0;
+    look(-0.5f, -0.7f);
+    soft_draw = 1; frame(); soft_draw = 0;
+    n = cockpit_tags(a, t, 96);
+    for (int i = 0; i < n; i++) if (!strcmp(t[i].text, "COLLECTIVE")) coll = 1;
+    CHECK(coll, "the collective is seen looking down to the left");
+    look(0, 0);
 }
 
 /* the switch panels: armament, flight controls, countermeasures, electrics, oxygen, radio, fire handles */
