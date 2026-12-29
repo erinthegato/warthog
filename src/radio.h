@@ -1,10 +1,10 @@
 /* radio.h - the radio menu: you call the tower, your wingman, Magic (the AWACS) and the people on
- * your mission. Tap RADIO while flying, pick who to call, then what to say. Your call goes out on
+ * your mission, and the other friendly flights up today (flyers.c). Tap RADIO while flying, pick who to call, then what to say. Your call goes out on
  * the radio box at once and the answer comes a moment later, worked out from where you are. */
 #ifndef RADIO_H
 #define RADIO_H
 
-enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_COUNT };
+enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_FLIGHTS, RS_COUNT };
 #define RADIO_ITEMS 5          /* calls on one station's page at most */
 
 void radio_reset(void);        /* close the menu and forget answers still to come */

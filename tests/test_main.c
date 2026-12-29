@@ -41,6 +41,7 @@
 #include "../src/exchange.h"
 #include "../src/carrier.h"
 #include "../src/traffic.h"
+#include "../src/flyers.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -4845,6 +4846,205 @@ static void barracks_test(const Airport *ap)
 }
 
 /* the Base Exchange: walk in, buy a helmet and nose art with campaign points, see them on the jet */
+/* a picture of flyer i from your cockpit: the jet sits back metres behind it, side to its right and
+   up above it, flying its way, and you look over at it */
+static void flyer_photo(int i, double side, double back, double up, const char *name)
+{
+    FlyerInfo f;
+    if (!flyers_info(i, &f)) return;
+    float s = sinf(f.hdg), c = cosf(f.hdg);
+    double x = f.x + c * side - s * back, z = f.z - s * side - c * back;
+    fly_at(x, z, f.y + up - world_height(x, z), x + s * 3000, z + c * 3000, fmaxf(f.speed, 60));
+    G.ac.y = f.y + up;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    double d = hypot(side, back);
+    G.look_yaw = 0;   /* straight out through the front glass, over the HUD */
+    G.look_pitch = (float)atan2(-up, d) + 0.1f;   /* the head sits looking a little down over the panel */
+    clear_toasts();
+    frame(); frame();
+    snap(name);
+    G.look_yaw = 0; G.look_pitch = 0;
+}
+
+static void flyers_test(const Airport *ap)
+{
+    campaign_abort();
+    migs_reset();
+    G.set.flyers = 1;
+    G.set.weather = WX_CLEAR;
+    G.env.mode = WX_CLEAR;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    G.mode = M_FLY; G.back_mode = M_FLY;
+    place_jet(ap, -ap->len / 2 + 60, 0, 0);
+    panels_all_normal();
+    flyers_reset();
+    frame(); frame();
+    CHECK(flyers_on(), "the other aircraft should be up at the main base");
+    double bx, bz; float axis;
+    CHECK(flyers_anchor(&bx, &bz, &axis), "the other aircraft should fly from a base");
+
+    static const int kind_of[FLYERS_N] = { FK_AWACS, FK_HORNET, FK_HORNET, FK_BRONCO, FK_HAWK, FK_HAWK, FK_HERC };
+    FlyerInfo f[FLYERS_N], g;
+    for (int i = 0; i < FLYERS_N; i++) {
+        CHECK(flyers_info(i, &f[i]), "flyer %d should be there", i);
+        CHECK(f[i].kind == kind_of[i], "%s should be a %d (%d)", f[i].call, kind_of[i], f[i].kind);
+    }
+    CHECK(f[FL_DUSTOFF1].state == FS_GROUND && f[FL_DUSTOFF1].at_base, "the Black Hawks should start on their pads");
+    {   /* on the pads */
+        double pal, pac;
+        flyers_pad(0, &pal, &pac);
+        double px, pz;
+        airport_point(ap, pal, pac, &px, &pz);
+        float d = (float)world_dist(px, pz, f[FL_DUSTOFF1].x, f[FL_DUSTOFF1].z);
+        CHECK(d < 30, "Dustoff 1 should sit on its pad (%.0f m away)", d);
+        CHECK(fabs(f[FL_DUSTOFF1].y - scene_ground(f[FL_DUSTOFF1].x, f[FL_DUSTOFF1].z)) < 3, "Dustoff 1 should sit on the ground (%.1f m up)",
+              f[FL_DUSTOFF1].y - scene_ground(f[FL_DUSTOFF1].x, f[FL_DUSTOFF1].z));
+        flyers_pad(1, &pal, &pac);
+        traffic_photo_at(ap, pal - 10, pac - 24, pal + 25, pac, 2, "160_flyers_blackhawks_on_pads");
+    }
+
+    /* they all fly their routes */
+    flyers_skip(20);
+    for (int i = 0; i < FLYERS_N; i++) {
+        flyers_info(i, &g);
+        float d = (float)world_dist(g.x, g.z, f[i].x, f[i].z);
+        if (g.kind == FK_HAWK) continue;
+        CHECK(d > 600, "%s should move on its route (%.0f m in 20 s)", g.call, d);
+        double agl = g.y - world_height(g.x, g.z);
+        CHECK(agl > 250, "%s should be well up in the air (%.0f m)", g.call, agl);
+    }
+    flyers_skip(120);
+    flyers_info(FL_MAGIC, &g);
+    printf("  Magic at %.0f m, %.0f km from base\n", g.y, world_dist(g.x, g.z, bx, bz) / 1000);
+    CHECK(g.y > 8000, "Magic should orbit high (%.0f m)", g.y);
+    {
+        FlyerInfo l1, l2;
+        flyers_info(FL_LION1, &l1); flyers_info(FL_LION2, &l2);
+        float d = (float)world_dist(l1.x, l1.z, l2.x, l2.z);
+        printf("  Lion 11 at %.0f m, Lion 12 %.0f m off its wing\n", l1.y, d);
+        CHECK(d < 300 && fabs(l1.y - l2.y) < 100, "Lion 12 should fly on Lion 11's wing (%.0f m, %.0f m up/down)", d, fabs(l1.y - l2.y));
+        CHECK(l1.speed > 150, "the Hornets should fly fast (%.0f m/s)", l1.speed);
+    }
+    flyers_info(FL_NAIL, &g);
+    {
+        double agl = g.y - world_height(g.x, g.z);
+        float d = (float)world_dist(g.x, g.z, bx, bz);
+        printf("  Nail 21 %.0f km out, %.0f m above the ground\n", d / 1000, agl);
+        CHECK(d > 7000, "Nail 21 should circle out near the front (%.0f km)", d / 1000);
+        CHECK(agl > 700 && agl < 2200, "Nail 21 should circle low (%.0f m)", agl);
+        CHECK(g.speed < 110, "the Bronco should fly slowly (%.0f m/s)", g.speed);
+    }
+    flyer_photo(FL_LION1, 6, 45, -9, "161_flyers_hornets");
+    flyer_photo(FL_MAGIC, 10, 110, -25, "162_flyers_awacs");
+    flyer_photo(FL_NAIL, 4, 30, -6, "163_flyers_bronco");
+    flyer_photo(FL_HERKY, 8, 75, -16, "164_flyers_c130");
+    /* at night: their lights */
+    G.env.time = env_day(&G.env) * 86400.0 + 22.5 * 3600.0;
+    flyer_photo(FL_LION1, 6, 45, -9, "166_flyers_hornets_night");
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+
+    /* a Black Hawk round trip: lift off, fly to the landing zone, land, come back */
+    {
+        flyers_reset();
+        place_jet(ap, -ap->len / 2 + 60, 0, 0);
+        frame(); frame();
+        int seen[6] = {0}, lz = 0, home = 0, low = 1, apart = 0;
+        float t = 0;
+        double lz_x = 0, lz_z = 0;
+        for (; t < 1500 && !home; t += 1) {
+            flyers_skip(1);
+            flyers_info(FL_DUSTOFF1, &g);
+            if (!seen[g.state]) printf("    %4.0f s: Dustoff 1 state %d, %.0f m up, %.1f km from base\n", t, g.state, g.y - world_height(g.x, g.z), world_dist(g.x, g.z, bx, bz) / 1000);
+            seen[g.state] = 1;
+            if (g.state == FS_CRUISE) {
+                double agl = g.y - world_height(g.x, g.z);
+                if (agl > 250) low = 0;
+                FlyerInfo w;
+                flyers_info(FL_DUSTOFF2, &w);
+                if (world_dist(g.x, g.z, w.x, w.z) > 200) apart = 1;
+                if (seen[FS_CRUISE] && !lz && world_dist(g.x, g.z, bx, bz) > 6000 && !seen[5]) {
+                    seen[5] = 1;
+                    flyer_photo(FL_DUSTOFF1, 4, 35, -3, "165_flyers_blackhawks_flying");
+                }
+            }
+            if (g.state == FS_GROUND && !g.at_base && !lz) { lz = 1; lz_x = g.x; lz_z = g.z; }
+            if (g.state == FS_GROUND && g.at_base && lz) home = 1;
+        }
+        printf("  Dustoff round trip: %.0f s, landing zone %.1f km from base\n", t, world_dist(lz_x, lz_z, bx, bz) / 1000);
+        CHECK(seen[FS_LIFT] && seen[FS_CRUISE] && seen[FS_LAND], "the Black Hawks should lift off, fly and land");
+        CHECK(lz, "the Black Hawks should set down at their landing zone");
+        CHECK(lz && world_dist(lz_x, lz_z, bx, bz) > 5000, "the landing zone should be out toward the front");
+        CHECK(home, "the Black Hawks should come home to their pads (%.0f s)", t);
+        CHECK(low, "the Black Hawks should fly low");
+        CHECK(!apart, "Dustoff 2 should stay with Dustoff 1");
+        if (home) {
+            double pal, pac, px, pz;
+            flyers_pad(0, &pal, &pac);
+            airport_point(ap, pal, pac, &px, &pz);
+            flyers_info(FL_DUSTOFF1, &g);
+            CHECK(world_dist(px, pz, g.x, g.z) < 30, "Dustoff 1 should land back on its pad (%.0f m off)", world_dist(px, pz, g.x, g.z));
+        }
+    }
+
+    /* the radio */
+    {
+        double x, z;
+        airport_point(ap, 8000, 0, &x, &z);
+        double tx, tz;
+        airport_point(ap, 20000, 0, &tx, &tz);
+        fly_at(x, z, 1500, tx, tz, 150);
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+        panels_all_normal();
+        frame();
+        CHECK(radio_station_ok(RS_FLIGHTS), "you should be able to call the other flights");
+        CHECK(radio_send(RS_FLIGHTS, 0), "the who-else-is-up call should go out");
+        run(2.6f);
+        CHECK(radio_said("Magic", "Lion 11"), "Magic should say where Lion flight is (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+        run(3);
+        CHECK(radio_said("Magic", "Dustoff"), "Magic should say where the Black Hawks are");
+
+        /* Nail 21 finds a truck 3 km off and marks it */
+        int k = weapons_add_target_ex(TGT_TRUCK, G.ac.x + 2000, G.ac.z + 2200, 0, 0, 7);
+        CHECK(k >= 0 && radio_send(RS_FLIGHTS, 1), "the spotter call should go out");
+        run(4);
+        CHECK(k >= 0 && weapons_target(k)->marked, "Nail 21 should mark the truck");
+        CHECK(radio_said("Nail 21", "smoke is down"), "Nail 21 should say the smoke is down (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+        weapons_clear_group(7);
+        weapons_clear_smoke();
+
+        /* Lion flight covers you and shoots down a MiG */
+        CHECK(radio_send(RS_FLIGHTS, 2), "the cover call should go out");
+        run(3);
+        flyers_info(FL_LION1, &g);
+        CHECK(g.state == FS_COVER && flyers_cover() == 2, "Lion flight should come to cover you (state %d)", g.state);
+        CHECK(radio_said("Lion 11", "on the way"), "Lion 11 should answer (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+        CHECK(!radio_send(RS_FLIGHTS, 2), "you can't ask for cover twice");
+        float h = (float)atan2(tx - x, tz - z);
+        flyers_place(FL_LION1, G.ac.x - sinf(h) * 3000, G.ac.y + 1000, G.ac.z - cosf(h) * 3000, h);
+        migs_reset();
+        migs_test_place(0, G.ac.x + sinf(h) * 6000, G.ac.y + 500, G.ac.z + cosf(h) * 6000, h + 3.14159f, 1);
+        int kills = flyers_lion_kills();
+        for (int i = 0; i < 60 * 25 && migs_info(0, NULL, NULL) != 6; i++) frame();
+        printf("  Lion flight: %d MiG down, %.0f s of cover left\n", flyers_lion_kills() - kills, flyers_cover_left());
+        CHECK(migs_info(0, NULL, NULL) == 6 && flyers_lion_kills() == kills + 1, "Lion flight should shoot down the MiG (state %d)", migs_info(0, NULL, NULL));
+        CHECK(radio_said("Lion 11", "Fox two"), "Lion 11 should call the shot");
+        migs_reset();
+        flyers_skip(300);
+        flyers_info(FL_LION1, &g);
+        CHECK(g.state == FS_FLY && flyers_cover_left() <= 0, "Lion flight should go back to its patrol after a few minutes (state %d)", g.state);
+    }
+
+
+    /* the setting */
+    G.set.flyers = 0;
+    frame();
+    CHECK(!flyers_on() && !flyers_info(0, &g), "turning Other aircraft off should clear the sky");
+    G.set.flyers = 1;
+    G.env.time = env_day(&G.env) * 86400.0 + 14.0 * 3600.0;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    campaign_abort();
+}
+
 static void exchange_test(const Airport *ap)
 {
     const float FWD = 1.5708f;
@@ -5064,6 +5264,13 @@ int main(int argc, char **argv)
         Airport sap;
         world_start_airport(&sap);
         rooms_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "flyers")) {
+        Airport sap;
+        world_start_airport(&sap);
+        flyers_test(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -5595,6 +5802,7 @@ int main(int argc, char **argv)
     weather_test(&ap);
     crew_test(&ap);
     traffic_test(&ap);
+    flyers_test(&ap);
     rooms_test(&ap);
     tanker_test(&ap);
     strip_test(&ap);

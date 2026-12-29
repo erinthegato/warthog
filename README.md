@@ -63,6 +63,18 @@ The main base is alive. Five other A-10s (Hawg 31, Hawg 32, Tusk 41, Tusk 42, Bo
 
 Trucks drive round the base (a pickup to the base square, the fuel bowser, a cargo truck to the hangar and a patrol jeep on the far side of the runway), and people walk between the buildings. Everyone stops for you: a jet waits at the hold line while you are on the runway or landing, and one on final goes around. Settings > Gameplay > Base traffic turns it all off.
 
+## Other aircraft in the sky
+
+You are not alone up there. Seven friendly aircraft fly their own sorties while you play:
+
+- **Magic:** an E-3 AWACS with its turning radar dish, flying a long loop high up behind the base.
+- **Lion 11 and Lion 12:** two F/A-18 Hornets on fighter patrol between the base and the front.
+- **Nail 21:** an OV-10 Bronco spotter circling just behind the front.
+- **Dustoff 1 and Dustoff 2:** two UH-60 Black Hawks. They sit on the new helipads on the main base's apron, lift off, fly low to a landing zone behind the front, land, wait and fly home again.
+- **Herky 61:** a C-130 on a slow loop behind the base.
+
+At night they show their wingtip lights and strobes. You can talk to them: RADIO > Other flights. Magic tells you who is up and where, Nail 21 finds the nearest enemy within 12 km and marks it with white smoke, and Lion flight flies over to keep the MiGs off you for a few minutes. Settings > Gameplay > Other aircraft turns them all off.
+
 ## Walk into the buildings
 
 The ops building, the mess hall at the main base and the hangar at the airfield have insides now. Walk up to the door and in:

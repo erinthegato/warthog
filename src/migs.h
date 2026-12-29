@@ -33,6 +33,7 @@ int migs_active(void);                 /* MiGs in the air at all, leaving or not
 int migs_kills(void);                  /* MiGs you shot down since migs_kills_reset */
 void migs_kills_reset(void);
 /* where MiG i is (p: x, y, z) and how fast it moves; its state (0 off). For the tests */
+int migs_friend_kill(int i, const char *by);   /* Lion flight shot it down (not your kill); 0 if it wasn't flying */
 int migs_info(int i, double *p, float *v);
 /* the tests: put MiG i here, flying on heading hdg, in a state (1 inbound, 2 attacking, 3 running out, 5 leaving) */
 void migs_test_place(int i, double x, double y, double z, float hdg, int state);

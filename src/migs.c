@@ -386,6 +386,20 @@ static void mig_down(Mig *m, const char *by)
     say(kills > 1 ? "Splash another MiG! Good shooting, Warthog." : "Splash one MiG! Good kill, Warthog.");
 }
 
+/* a friendly fighter (Lion flight) shot it down: not one of your kills */
+int migs_friend_kill(int i, const char *by)
+{
+    if (i < 0 || i >= MAX_MIGS || !live(&mig[i])) return 0;
+    Mig *m = &mig[i];
+    m->state = MG_DOWN;
+    m->state_t = 0;
+    replay_event(RE_KILL, RK_MIG, m->x, m->y, m->z);
+    weapons_fx(FX_FLASH, m->x, m->y, m->z, 10);
+    play_at(SND_EXPLODE, m->x, m->y, m->z, 1.0f, 12000);
+    toast(RGB(140, 240, 160), "%s shot down by %s", m->helo ? "Enemy helicopter" : "MiG", by);
+    return 1;
+}
+
 static void mig_hit(Mig *m, float d, const char *by)
 {
     if (!live(m) || d <= 0) return;
