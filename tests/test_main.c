@@ -2941,16 +2941,17 @@ static void gull_f18_test(void)
     CHECK(world_map() == MAP_COAST && a->type == PLANE_A10 && h && f, "a new war on Gull Coast parks the Apache and the Super Hornet beside the A-10");
     if (!f || !h) { game_title_map(map0); return; }
     CHECK(world_dist(f->x, f->z, h->x, h->z) > 28 && world_dist(f->x, f->z, a->x, a->z) > 28, "each with room to its neighbours");
-    /* the three of them, from out in front */
+    /* the three of them in a row */
     game_start_walk();
     run(0.5f);
     {
         double mx = (a->x + f->x) / 2, mz = (a->z + f->z) / 2;
-        G.walk_x = mx + sinf(a->heading) * 45 + cosf(a->heading) * 8;
-        G.walk_z = mz + cosf(a->heading) * 45 - sinf(a->heading) * 8;
+        const float fd = 25, sd = -50;   /* in front and off to the A-10's side, looking down the row */
+        G.walk_x = mx + sinf(a->heading) * fd + cosf(a->heading) * sd;
+        G.walk_z = mz + cosf(a->heading) * fd - sinf(a->heading) * sd;
         G.walk_yaw = (float)atan2(mx - G.walk_x, mz - G.walk_z);
         G.look_pitch = 0.05f;
-        run(0.3f);
+        run(5.0f);   /* let the earlier messages fade */
         snap("354_gull_point_three_aircraft");
     }
     /* walk to the Hornet */
