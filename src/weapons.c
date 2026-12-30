@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "weapons.h"
+#include "towns.h"
 #include "game.h"
 #include "a10_data.h"
 #include "f18_data.h"
@@ -265,6 +266,7 @@ int weapons_find_site(double *px, double *pz, double radius)
         double x = cx + sin(ang) * dist, z = cz + cos(ang) * dist;
         Airport other;
         if (world_is_water(x, z) || airport_at(x, z, &other)) continue;
+        if (town_near(x, z, 450, NULL)) continue;   /* out in the open, not in a town's streets */
         double h[5] = {world_height(x, z), world_height(x + 250, z), world_height(x - 250, z), world_height(x, z + 250), world_height(x, z - 250)};
         double lo = h[0], hi = h[0];
         int wet = 0;
@@ -290,6 +292,7 @@ static void find_range(void)
         double x = ap.x + sin(ang) * dist, z = ap.z + cos(ang) * dist;
         Airport other;
         if (world_is_water(x, z) || airport_at(x, z, &other)) continue;
+        if (town_near(x, z, 600, NULL)) continue;
         double h[5] = {world_height(x, z), world_height(x + 200, z), world_height(x - 200, z), world_height(x, z + 200), world_height(x, z - 200)};
         double lo = h[0], hi = h[0];
         int wet = 0;

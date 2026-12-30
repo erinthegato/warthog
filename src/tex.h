@@ -27,6 +27,8 @@ enum {
     T_CABIN_WIN,   /* cabin wall with a see-through window in the middle */
     T_HOUSES,      /* town blocks seen from above */
     T_FIELDS,      /* farm fields seen from above */
+    T_ROAD,        /* a two-lane road: asphalt, pale edges, dashed white middle line (32 across x 32 along) */
+    T_BLOCK,       /* city blocks: concrete with rows of windows, one floor every 16 pixels */
     T_A10_SKIN,    /* the A-10's paint (only if the model is textured): see tex_a10_skin() */
     T_COUNT
 };
