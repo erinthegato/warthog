@@ -39,6 +39,8 @@ int migs_info(int i, double *p, float *v);
 void migs_test_place(int i, double x, double y, double z, float hdg, int state);
 void migs_test_flares(int i, int n);
 const char *migs_msg(void);            /* a new radio call about the MiGs, or NULL */
+const char *migs_callsign(void);       /* what Magic calls you: Warthog (A-10), Rhino (F/A-18E), Gunfighter (Apache) */
+int migs_sees(int i);                  /* MiG i has you in sight (always, unless you fly the Apache) */
 
 /* your gun: a batch of n rounds flying from p0 to p1 this step. Returns 1 if it hit a MiG */
 int migs_gun_hit(const double *p0, const double *p1, int n);

@@ -344,6 +344,7 @@ int game_load(void)
     int r = read_save(&d);
     if (!r) return 0;
     G.practice = PR_NONE;
+    G.master_caution = 0;   /* a light left on from the last flight doesn't carry over */
     carrier_reset();
     G.seed = d.seed;
     world_set_map(d.map);
@@ -447,6 +448,7 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
 void game_new(void)
 {
     G.practice = PR_NONE;
+    G.master_caution = 0;
     carrier_reset();
     G.seed = 0x5EED0000u ^ (uint32_t)(G.time_real * 1000.0f) ^ hash32((uint32_t)(G.time_real * 7919.0f));
     world_set_map(G.set.map);
@@ -520,6 +522,7 @@ void game_practice(int kind)
     int map = kind == PR_CARRIER ? MAP_COAST : G.set.map;   /* the carrier needs the sea: Gull Coast */
     uint32_t seed = read_save(&d) && d.map == map ? d.seed : 0x5EED2027u;
     G.practice = kind;
+    G.master_caution = 0;
     G.seed = seed;
     world_set_map(map);
     world_set_seed(G.seed);

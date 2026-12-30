@@ -1459,30 +1459,42 @@ void campaign_update(float dt)
         C.wing_called = 1;
         radio("Warthog 2", "Warthog 2, %s, is up, joining on your right wing. Tap WING to send me after targets.", roster_get(C.wing_pilot)->call);
     }
-    /* enemy fighters come in from their side */
-    if (C.state == CS_ACTIVE && !C.mig_called && C.mig_at >= 0 && C.sortie_secs > C.mig_at && !a->crashed && a->agl > 150 &&
-        G.ac.type == PLANE_A10 && G.mode == M_FLY) {
+    /* enemy fighters come in from their side: at a jet once it is up, at the Apache once it is off the ground */
+    int heli = G.ac.type == PLANE_AH64;
+    int up = heli ? C.airborne && a->agl > 8 : a->agl > 150;
+    if (C.state == CS_ACTIVE && !C.mig_called && C.mig_at >= 0 && C.sortie_secs > C.mig_at && !a->crashed && up &&
+        G.mode == M_FLY) {
         C.mig_called = 1;
         int n = C.m.threat >= 1 ? 2 : 1;
         float h = C.m.axis + rnd2() * 0.6f;
         double x = a->x + sinf(h) * 22000, z = a->z + cosf(h) * 22000;
         if (migs_spawn(n, x, z, h + 3.14159f)) {
-            if (n == 2) radio(AWACS, "Warthog, Magic. Two bandits, MiGs, %s of you, 22 km and closing fast! Choose your AIM-9s.", campaign_dir_word(h));
-            else radio(AWACS, "Warthog, Magic. A bandit, a MiG, %s of you, 22 km and closing fast! Choose your AIM-9s.", campaign_dir_word(h));
+            const char *cs = migs_callsign();
+            if (heli)
+                radio(AWACS, "%s, Magic. %s, %s of you, 22 km, hunting helicopters! Get low and keep a hill between you; down there they can't see you from far.",
+                      cs, n == 2 ? "Two bandits, MiGs" : "A bandit, a MiG", campaign_dir_word(h));
+            else if (n == 2) radio(AWACS, "%s, Magic. Two bandits, MiGs, %s of you, 22 km and closing fast! Choose your AIM-9s.", cs, campaign_dir_word(h));
+            else radio(AWACS, "%s, Magic. A bandit, a MiG, %s of you, 22 km and closing fast! Choose your AIM-9s.", cs, campaign_dir_word(h));
         }
     }
     /* enemy attack helicopters come over the battle from their side, low */
     if (C.state == CS_ACTIVE && !C.ehelo_called && C.ehelo_at >= 0 && C.sortie_secs > C.ehelo_at && !a->crashed &&
-        G.ac.type == PLANE_A10 && G.mode == M_FLY && C.airborne) {
+        G.mode == M_FLY && C.airborne) {
         C.ehelo_called = 1;
         double tx = C.m.type == MIS_ESCORT ? C.hx : C.m.x, tz = C.m.type == MIS_ESCORT ? C.hz : C.m.z;
         float h = C.m.axis + rnd2() * 0.5f;
         double x = tx + sinf(h) * 7000, z = tz + cosf(h) * 7000;
         int n = C.m.threat >= 1 || G.set.enemy >= 2 ? 2 : 1;
-        if (migs_spawn_helos(n, x, z, tx, tz))
-            radio(AWACS, n == 2 ? "Warthog, Magic. Two enemy attack helicopters, low, coming in from the %s toward %s. Your gun or AIM-9s will take them."
-                                : "Warthog, Magic. An enemy attack helicopter, low, coming in from the %s toward %s. Your gun or AIM-9s will take it.",
-                  campaign_dir_word(h), C.m.grid);
+        if (migs_spawn_helos(n, x, z, tx, tz)) {
+            if (heli)
+                radio(AWACS, n == 2 ? "%s, Magic. Two enemy attack helicopters, low, coming in from the %s toward %s. Weapons free your gunner; his 30 mm will take them."
+                                    : "%s, Magic. An enemy attack helicopter, low, coming in from the %s toward %s. Weapons free your gunner; his 30 mm will take it.",
+                      migs_callsign(), campaign_dir_word(h), C.m.grid);
+            else
+                radio(AWACS, n == 2 ? "Warthog, Magic. Two enemy attack helicopters, low, coming in from the %s toward %s. Your gun or AIM-9s will take them."
+                                    : "Warthog, Magic. An enemy attack helicopter, low, coming in from the %s toward %s. Your gun or AIM-9s will take it.",
+                      campaign_dir_word(h), C.m.grid);
+        }
     }
     if (weapons_sam_moved() && C.state == CS_ACTIVE)
         radio(AWACS, "Warthog, Magic. That SAM launcher just packed up and is moving. Look for it again.");

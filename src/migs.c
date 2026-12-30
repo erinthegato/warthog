@@ -18,6 +18,7 @@
 #include "mesh.h"
 #include "model.h"
 #include "replay.h"
+#include "carrier.h"
 
 #define MIG_SPEED 235.0f        /* m/s cruising in (about 460 knots) */
 #define MIG_TURN 0.27f          /* most it turns, radians a second (about 6 G at its speed) */
@@ -48,6 +49,10 @@ typedef struct {
     float v[3], hdg, pitch, bank;
     float hp, state_t, fight_t, life, gun_cool, mis_cool, shot_t, flare_t, hit_t;
     float home_hdg;
+    /* hunting a helicopter: it has to be seen before it can be shot at */
+    int sees;                   /* the pilot has the Apache in sight now */
+    float spot_t, gci_t, hunt_t;        /* the next look, the next steer from their ground radar */
+    double lx, ly, lz;          /* where they last knew it was */
 } Mig;
 
 typedef struct {
@@ -63,6 +68,10 @@ static char msg[100];
 static int msg_new;
 static Mesh m_mig, m_aim9, m_hind, m_hind_rotor, m_hind_tail;
 static int built;
+static int said_spot;           /* "they've seen you" said for this lot of MiGs */
+static int said_home;           /* "low on fuel, heading home" said for this lot */
+static float raid_t = -1;       /* the carrier's MiG raids: seconds to the next one (-1 not counting) */
+static int raid_told, raids;
 
 static uint32_t g_rng = 0x51f15e7u;
 static float frand(void) { g_rng = g_rng * 1664525u + 1013904223u; return (g_rng >> 8) * (1.0f / 16777216.0f); }
@@ -76,6 +85,14 @@ static float wrap_pi(float a)
 }
 
 static void say(const char *s) { snprintf(msg, sizeof msg, "%s", s); msg_new = 1; }
+
+const char *migs_callsign(void)
+{
+    return G.ac.type == PLANE_F18 ? "Rhino" : G.ac.type == PLANE_AH64 ? "Gunfighter" : "Warthog";
+}
+
+/* you are in the Apache: the MiGs hunt a low, slow helicopter, not a jet */
+static int heli_target(void) { return G.ac.type == PLANE_AH64; }
 const char *migs_msg(void) { if (!msg_new) return NULL; msg_new = 0; return msg; }
 
 static float view_dist(double x, double y, double z)
@@ -97,7 +114,8 @@ static int live(const Mig *m) { return m->state != MG_OFF && m->state != MG_DOWN
 static int jet_flying(void)
 {
     const Aircraft *a = &G.ac;
-    return !a->crashed && !a->on_ground && (G.mode == M_FLY || G.mode == M_PAUSE) && G.ac.type == PLANE_A10;
+    return !a->crashed && !a->on_ground && (G.mode == M_FLY || G.mode == M_PAUSE) &&
+           (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64);
 }
 
 /* nothing but sky between two points */
@@ -207,6 +225,11 @@ void migs_reset(void)
     memset(aim9, 0, sizeof aim9);
     seek = 0; seek_mig = -1;
     msg_new = 0;
+    said_spot = 0;
+    said_home = 0;
+    raid_t = -1;
+    raid_told = 0;
+    raids = 0;
 }
 
 void migs_kills_reset(void) { kills = 0; }
@@ -215,6 +238,7 @@ int migs_kills(void) { return kills; }
 int migs_spawn(int n, double x, double z, float hdg)
 {
     int made = 0;
+    said_home = 0;
     double ground = scene_ground(x, z);
     double alt = fmax(G.ac.y + 700, ground + 1500);
     for (int i = 0; i < MAX_MIGS && made < n; i++) {
@@ -236,6 +260,9 @@ int migs_spawn(int n, double x, double z, float hdg)
         m->flares = MIG_FLARES;
         m->mis_cool = 6 + made * 5;    /* the pair don't both fire at once */
         m->jink = made & 1 ? 1 : -1;   /* the second one swings out to its own side, the first to the other */
+        /* their ground radar sends them where you are now */
+        m->lx = G.ac.x; m->ly = G.ac.y; m->lz = G.ac.z;
+        m->gci_t = 20;
         made++;
     }
     return made;
@@ -277,6 +304,7 @@ int migs_helos_alive(void)
 }
 int migs_is_helo(int i) { return i >= 0 && i < MAX_MIGS && mig[i].helo; }
 int migs_state(int i) { return i >= 0 && i < MAX_MIGS ? mig[i].state : 0; }
+int migs_sees(int i) { return i >= 0 && i < MAX_MIGS && live(&mig[i]) && (mig[i].helo ? mig[i].see > 0 : mig[i].sees); }
 int migs_test_rounds(int i) { return i >= 0 && i < MAX_MIGS ? mig[i].rounds : 0; }
 
 int migs_practice(void)
@@ -285,8 +313,45 @@ int migs_practice(void)
     float h = atan2f(a->rot[6], a->rot[8]) + srand1() * 0.5f;
     double x = a->x + sinf(h) * 14000, z = a->z + cosf(h) * 14000;
     int n = migs_spawn(2, x, z, h + 3.14159f);
-    if (n) say("Two MiGs, dead ahead, 14 km and coming at you! Triangle to the AIM-9s.");
+    if (n) say(heli_target() ? "Two MiGs, dead ahead, 14 km and hunting you! Get low, behind a hill. Your gunner can hit one that comes round low."
+                             : "Two MiGs, dead ahead, 14 km and coming at you! Triangle to the AIM-9s.");
     return n;
+}
+
+/* the carrier's Super Hornet: once you are out past 12 km from the ship, MiGs come out to meet you
+   every few minutes (sooner and more of them on Hard). Close to the ship it stays quiet for deck practice */
+#define RAID_KM 12000.0
+static void carrier_raids(float dt)
+{
+    const Aircraft *a = &G.ac;
+    if (G.practice != PR_CARRIER || a->type != PLANE_F18 || !carrier_active() || !jet_flying() || G.mode != M_FLY) return;
+    double cx, cz;
+    float ch;
+    carrier_pos(&cx, &cz, &ch);
+    double dx = a->x - cx, dz = a->z - cz, d = sqrt(dx * dx + dz * dz);
+    if (!raid_told && a->agl > 150) {
+        raid_told = 1;
+        say("Rhino, Magic. Kessar Pact MiGs are about. Past 12 km from the ship, expect company. Close in, it's quiet.");
+    }
+    if (d < RAID_KM || a->agl < 150 || migs_active()) return;
+    if (raid_t < 0) raid_t = (raids ? game_enemy(240, 150, 90) : game_enemy(90, 60, 40)) + frand() * 60;
+    raid_t -= dt;
+    if (raid_t > 0) return;
+    raid_t = -1;
+    /* they come from further out, away from the ship */
+    float h = atan2f((float)dx, (float)dz) + srand1() * 0.9f;
+    double x = a->x + sinf(h) * 24000, z = a->z + cosf(h) * 24000;
+    int want = (int)game_enemy(1, 2, 2);
+    int n = migs_spawn(want, x, z, h + 3.14159f);
+    if (!n) return;
+    raids++;
+    static const char *DIR[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
+    float hd = h;
+    while (hd < 0) hd += 6.2831853f;
+    char line[100];
+    snprintf(line, sizeof line, n == 2 ? "Rhino, Magic. Two bandits, MiGs, %s of you, 24 km, hot! Select AIM-9."
+                                       : "Rhino, Magic. A bandit, a MiG, %s of you, 24 km, hot! Select AIM-9.", DIR[(int)(hd / 0.785398f + 0.5f) % 8]);
+    say(line);
 }
 
 int migs_alive(void)
@@ -377,13 +442,16 @@ static void mig_down(Mig *m, const char *by)
     weapons_fx(FX_FLASH, m->x, m->y, m->z, 10);
     play_at(SND_EXPLODE, m->x, m->y, m->z, 1.0f, 12000);
     kills++;
+    char line[80];
     if (m->helo) {
         toast(RGB(140, 240, 160), "Enemy helicopter shot down by your %s!", by);
-        say("Enemy helicopter down! Good kill, Warthog.");
+        snprintf(line, sizeof line, "Enemy helicopter down! Good kill, %s.", migs_callsign());
+        say(line);
         return;
     }
     toast(RGB(140, 240, 160), "MiG shot down by your %s!", by);
-    say(kills > 1 ? "Splash another MiG! Good shooting, Warthog." : "Splash one MiG! Good kill, Warthog.");
+    snprintf(line, sizeof line, kills > 1 ? "Splash another MiG! Good shooting, %s." : "Splash one MiG! Good kill, %s.", migs_callsign());
+    say(line);
 }
 
 /* a friendly fighter (Lion flight) shot it down: not one of your kills */
@@ -488,7 +556,32 @@ static void update_mig(int i, float dt)
     int fly = jet_flying();
     /* you landed, crashed or got out: they go home */
     if (!fly && m->state != MG_LEAVE) { m->state = MG_LEAVE; m->state_t = 0; }
-    double rx = a->x - m->x, ry = a->y - m->y, rz = a->z - m->z;
+    /* against the Apache they have to find you first. Their ground radar steers them to you while
+       you are up high; low among the hills only their own eyes can pick you out, and not from far */
+    int heli = heli_target();
+    if (heli) {
+        m->spot_t -= dt;
+        m->gci_t -= dt;
+        if (m->spot_t <= 0) {
+            m->spot_t = 0.5f;
+            double ex = a->x - m->x, ey = a->y - m->y, ez = a->z - m->z;
+            float d = (float)sqrt(ex * ex + ey * ey + ez * ez);
+            float range = a->agl > 150 ? 9000 : a->agl > 40 ? game_enemy(4000, 5000, 6000) : game_enemy(2200, 3000, 3800);
+            if (a->agl < 15 && ac_speed(a) < 15) range *= 0.6f;   /* hovering low, behind cover */
+            if (m->sees) range *= 2;   /* once they have you, they keep watching you further out (a hill still hides you) */
+            int saw = fly && d < range && m->state != MG_LEAVE && clear_line(m->x, m->y, m->z, a->x, a->y + 1, a->z);
+            if (saw && !said_spot) { said_spot = 1; say("The MiGs have spotted you! Get lower and put a hill between you and them."); }
+            m->sees = saw;
+        }
+        if (m->sees || (m->gci_t <= 0 && a->agl > 60)) { m->lx = a->x; m->ly = a->y; m->lz = a->z; }
+        if (m->sees && m->hunt_t > 25) m->hunt_t = 25;   /* lose you again and they search close in, not from the start */
+        if (m->gci_t <= 0) m->gci_t = 20;
+    } else m->sees = 1;
+    /* where they go for: you, or where they last knew you were */
+    double px = m->sees ? a->x : m->lx, py = m->sees ? a->y : m->ly, pz = m->sees ? a->z : m->lz;
+    float tv[3] = {0, 0, 0};
+    if (m->sees) memcpy(tv, a->vel, sizeof tv);
+    double rx = px - m->x, ry = py - m->y, rz = pz - m->z;
     float dist = (float)sqrt(rx * rx + ry * ry + rz * rz);
     float sp = len3(m->v);
     float fwd[3] = {m->v[0] / (sp + 1e-3f), m->v[1] / (sp + 1e-3f), m->v[2] / (sp + 1e-3f)};
@@ -498,7 +591,7 @@ static void update_mig(int i, float dt)
     float spd = MIG_SPEED, turn = MIG_TURN * game_enemy(0.85f, 1, 1.1f);
     if (m->state != MG_INBOUND && m->state != MG_LEAVE) m->fight_t += dt;
     /* you sit on its tail, nose on it: it breaks hard to one side and may throw out flares first */
-    if ((m->state == MG_ATTACK || m->state == MG_EXTEND) && fly && dist < 2500 && dist > 150) {
+    if (!heli && (m->state == MG_ATTACK || m->state == MG_EXTEND) && fly && dist < 2500 && dist > 150) {
         float nose = (float)((-rx * a->rot[6] - ry * a->rot[7] - rz * a->rot[8]) / (dist + 1e-3f));
         float tail = -(fwd[0] * to[0] + fwd[1] * to[1] + fwd[2] * to[2]);   /* 1: you are straight behind it */
         if (nose > 0.95f && tail > 0.3f && frand() < dt * game_enemy(0.3f, 0.9f, 1.6f)) {
@@ -515,12 +608,12 @@ static void update_mig(int i, float dt)
         (m->fight_t > MIG_FIGHT_SECS || (m->missiles == 0 && m->rounds <= 0))) {
         m->state = MG_LEAVE;
         m->state_t = 0;
-        say("The MiGs are low on fuel and heading home.");
+        if (!said_home) { said_home = 1; say("The MiGs are low on fuel and heading home."); }   /* once for the pair */
     }
     switch (m->state) {
     case MG_INBOUND: {
-        /* straight at you, a little above */
-        double ty = fmax(a->y + 400, scene_ground(a->x, a->z) + 500);
+        /* straight at you, a little above (at a helicopter, high enough to look down into the valleys) */
+        double ty = heli ? scene_ground(px, pz) + 900 : fmax(a->y + 400, scene_ground(a->x, a->z) + 500);
         want[0] = (float)rx; want[1] = (float)(ty - m->y) * 0.6f; want[2] = (float)rz;
         /* the pair split, each swinging out to one side, to come at you from two directions */
         if (dist > 9000) {
@@ -533,16 +626,31 @@ static void update_mig(int i, float dt)
         break;
     }
     case MG_ATTACK: {
+        if (heli && !m->sees) {
+            /* lost you: circle where they last saw you, looking down; the longer they search, the tighter
+               and lower they come (2.5 km round at 750 m, down to 1 km round at 400 m after about 45 s) */
+            m->hunt_t += dt;
+            float rad = fmaxf(1000, 2500 - m->hunt_t * 33), up = fmaxf(400, 750 - m->hunt_t * 8);
+            double ox = m->lx - m->x, oz = m->lz - m->z;
+            float od = (float)sqrt(ox * ox + oz * oz) + 1, side = m->jink < 0 ? -1.0f : 1.0f, pull = (od - rad) / 1500;
+            want[0] = (float)(-oz / od) * side + (float)(ox / od) * pull;
+            want[2] = (float)(ox / od) * side + (float)(oz / od) * pull;
+            double ty = scene_ground(m->lx, m->lz) + up;
+            want[1] = fmaxf(-0.3f, fminf(0.3f, (float)(ty - m->y) / 1000.0f));
+            spd = 210;
+            m->burst = 0;
+            break;
+        }
         /* lead pursuit: point where you will be */
         float tgo = dist / (dist < 2500 ? 820.0f + sp : 600.0f + sp);
-        float lead[3] = {(float)rx + a->vel[0] * tgo, (float)ry + a->vel[1] * tgo + 4.9f * tgo * tgo, (float)rz + a->vel[2] * tgo};
+        float lead[3] = {(float)rx + tv[0] * tgo, (float)ry + tv[1] * tgo + 4.9f * tgo * tgo, (float)rz + tv[2] * tgo};
         memcpy(want, lead, sizeof want);
         spd = dist > 3000 ? 245 : fmaxf(185, ac_speed(a) + 50);
         float ll = len3(lead);
         float aim_off = ll > 1 ? acosf(fmaxf(-1, fminf(1, (fwd[0] * lead[0] + fwd[1] * lead[1] + fwd[2] * lead[2]) / ll))) : 3;
         int see = clear_line(m->x, m->y, m->z, a->x, a->y, a->z);
-        /* a heat-seeker from a few km, nose roughly on you */
-        if (m->missiles > 0 && m->mis_cool <= 0 && dist > 1200 && dist < 4500 && off < 0.5f && see) {
+        /* a heat-seeker from a few km, nose roughly on you (a helicopter's cooled exhaust lets it get closer first) */
+        if (m->missiles > 0 && m->mis_cool <= 0 && dist > 1200 && dist < (heli ? 3500 : 4500) && off < 0.5f && see) {
             float mv[3];
             for (int k = 0; k < 3; k++) mv[k] = m->v[k] + fwd[k] * 30;
             weapons_air_missile(m->x + fwd[0] * 6, m->y - 1, m->z + fwd[2] * 6, mv);
@@ -561,7 +669,8 @@ static void update_mig(int i, float dt)
         }
         /* about to fly into you, or past you: run out and come back */
         float behind = fwd[0] * to[0] + fwd[1] * to[1] + fwd[2] * to[2];
-        if (dist < 380 || (dist < 1400 && behind < 0) || (m->state_t > 40 && dist < 2000)) { m->state = MG_EXTEND; m->state_t = 0; m->burst = 0; }
+        /* diving on a helicopter near the ground it pulls off sooner */
+        if (dist < (heli ? 650 : 380) || (dist < 1400 && behind < 0) || (m->state_t > 40 && dist < 2000)) { m->state = MG_EXTEND; m->state_t = 0; m->burst = 0; }
         break;
     }
     case MG_EXTEND: {
@@ -840,6 +949,7 @@ static void update_aim9(float dt)
 void migs_update(float dt)
 {
     if (dt <= 0) return;
+    carrier_raids(dt);
     for (int i = 0; i < MAX_MIGS; i++) if (mig[i].state != MG_OFF) update_mig(i, dt);
     update_aim9(dt);
     /* the seeker looks while the AIM-9 is chosen, armed and in the air */
@@ -950,7 +1060,7 @@ void migs_replay_draw(const RObj *o, float time)
 void migs_hud(int cockpit)
 {
     const Aircraft *a = &G.ac;
-    if (a->crashed || G.ac.type != PLANE_A10) return;
+    if (a->crashed) return;
     char buf[48];
     float sx, sy, lab_x[MAX_MIGS], lab_y[MAX_MIGS];
     int n = 0;
@@ -980,7 +1090,7 @@ void migs_hud(int cockpit)
         gfx_text_c(SCREEN_W / 2, cockpit ? 178 : 92, cockpit ? 13 : 15, ((int)(G.time_real * 2) & 1) ? BANDIT : RGBA(255, 160, 140, 235), buf);
     }
     /* the gun's air-to-air pipper: where the rounds will be at the range of the MiG near the nose */
-    if (weapons_armed() && weapons_gun_rounds() > 0 && jet_flying()) {
+    if (weapons_armed() && weapons_gun_rounds() > 0 && jet_flying() && !heli_target()) {   /* the Apache's gun is the gunner's turret */
         int best = -1;
         float best_ang = 0.45f;
         double bd = 0;
