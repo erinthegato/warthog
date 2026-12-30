@@ -487,21 +487,72 @@ static const unsigned char AH_LOADOUTS[NUM_LOADOUTS][AC_STATIONS] = {
 static const int AH_PYLON[] = {STORE_NONE, STORE_HF4, STORE_M261, -1};
 static const int AH_NONE[] = {STORE_NONE, -1};
 
+/* the F/A-18E's eleven stations: AIM-9s on the wing tips, three pylons under each wing (the inner
+ * ones plumbed for tanks), the targeting pod on the left of the body and a tank or bombs on the
+ * centre line. Same order of ready-made loadouts as the A-10's. */
+#define A9 STORE_AIM9X2
+#define MV STORE_AGM65
+#define GB STORE_GBU12
+#define MK STORE_MK82
+#define RK STORE_LAU68
+#define FT STORE_FUEL
+#define TP STORE_TGP
+#define N_ STORE_NONE
+static const char *F18_LOADOUT_NAME[NUM_LOADOUTS] = {"Standard", "Tank hunter", "Bombs", "Laser bombs", "Rockets",
+    "Air to air: 8 AIM-9s", "Deep strike (fuel tanks)"};
+static const unsigned char F18_LOADOUTS[NUM_LOADOUTS][AC_STATIONS] = {
+    {A9, MV, GB, FT, TP, N_, N_, FT, GB, MV, A9},
+    {A9, MV, MV, FT, TP, N_, N_, FT, MV, MV, A9},
+    {A9, MK, MK, MK, TP, FT, N_, MK, MK, MK, A9},
+    {A9, GB, GB, FT, TP, N_, N_, FT, GB, GB, A9},
+    {A9, RK, RK, FT, TP, N_, N_, FT, RK, RK, A9},
+    {A9, A9, N_, FT, TP, FT, N_, FT, N_, A9, A9},
+    {A9, GB, MK, FT, TP, FT, N_, FT, MK, GB, A9},
+};
+#undef A9
+#undef MV
+#undef GB
+#undef MK
+#undef RK
+#undef FT
+#undef TP
+#undef N_
+static const int F18_TIP[] = {STORE_NONE, STORE_AIM9X2, -1};
+static const int F18_OUTER[] = {STORE_NONE, STORE_AIM9X2, STORE_AGM65, STORE_MK82, STORE_GBU12, STORE_LAU68, -1};
+static const int F18_MID[] = {STORE_NONE, STORE_AGM65, STORE_MK82, STORE_GBU12, STORE_LAU68, STORE_FUEL, -1};
+static const int F18_INNER[] = {STORE_NONE, STORE_FUEL, STORE_MK82, STORE_GBU12, STORE_AGM65, -1};
+static const int F18_BODY[] = {STORE_NONE, STORE_TGP, -1};
+static const int F18_CENTER[] = {STORE_NONE, STORE_FUEL, STORE_MK82, STORE_GBU12, -1};
+static const int F18_NONE[] = {STORE_NONE, -1};
+
+static int f18(void) { return G.ac.type == PLANE_F18; }
+
 const char *loadout_name(int i)
 {
     if (i < 0 || i >= NUM_LOADOUTS) return "";
-    return apache() ? AH_LOADOUT_NAME[i] : LOADOUT_NAME[i];
+    return apache() ? AH_LOADOUT_NAME[i] : f18() ? F18_LOADOUT_NAME[i] : LOADOUT_NAME[i];
 }
 
 void loadout_apply(Aircraft *a, int i)
 {
     if (i < 0 || i >= NUM_LOADOUTS) return;
-    memcpy(a->stores, a->type == PLANE_AH64 ? AH_LOADOUTS[i] : LOADOUTS[i], sizeof a->stores);
+    memcpy(a->stores, a->type == PLANE_AH64 ? AH_LOADOUTS[i] : a->type == PLANE_F18 ? F18_LOADOUTS[i] : LOADOUTS[i], sizeof a->stores);
 }
 
 const int *loadout_station_stores(int s)
 {
     if (apache()) return s == 1 || s == 3 || s == 7 || s == 9 ? AH_PYLON : AH_NONE;
+    if (f18()) {
+        switch (s) {
+        case 0: case 10: return F18_TIP;
+        case 1: case 9: return F18_OUTER;
+        case 2: case 8: return F18_MID;
+        case 3: case 7: return F18_INNER;
+        case 4: return F18_BODY;
+        case 5: return F18_CENTER;
+        default: return F18_NONE;
+        }
+    }
     switch (s) {
     case 0: case 10: return ST_TIP;
     case 1: case 9: return ST_OUTER;

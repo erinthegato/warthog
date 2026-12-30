@@ -1054,7 +1054,7 @@ static int pause_items(Item *it)
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
-    if (at && G.back_mode == M_FLY && G.ac.on_ground && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_AH64)) ADD(P_LOADOUT, "Load weapons", 1);
+    if (at && G.back_mode == M_FLY && G.ac.on_ground && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64)) ADD(P_LOADOUT, "Load weapons", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && crew_jet_hurt() && !(crew_jobs() & CREW_FIX)) ADD(P_FIX, "Fix the jet", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
     if ((G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) && !G.ac.crashed && !eject_active()) ADD(P_WALK, "Back to the cockpit", 1);
@@ -2145,6 +2145,12 @@ static const char *station_where(int i)
         static const char *h[AC_STATIONS] = {"-", "left outer pylon", "-", "left inner pylon", "-", "-",
                                              "-", "right inner pylon", "-", "right outer pylon", "-"};
         return h[i];
+    }
+    if (G.ac.type == PLANE_F18) {
+        static const char *f[AC_STATIONS] = {"left wing tip", "left outer pylon", "left middle pylon", "left inner pylon",
+                                             "left of body", "centre line", "right of body", "right inner pylon",
+                                             "right middle pylon", "right outer pylon", "right wing tip"};
+        return f[i];
     }
     return w[i];
 }

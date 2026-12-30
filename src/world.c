@@ -193,9 +193,18 @@ AirportSpot airport_spot_hq_door(const Airport *a)
     return s;
 }
 
+AirportSpot airport_spot_ramp(const Airport *a)
+{
+    /* the flight line: on the apron near the runway's start, behind the taxi lane and clear of
+     * the fuel hut, the bowser's route and the parking row; the jet faces the runway */
+    double ac = a->width / 2 + 75, far = airport_apron_far(a) - 25;
+    AirportSpot s = {-a->len / 2 + 45, ac < far ? ac : far};
+    return s;
+}
+
 AirportSpot airport_spot_car(const Airport *a)
 {
-    /* on the apron edge by the runway start, a short walk from a jet parked at the threshold */
+    /* on the apron edge by the runway start, a short walk from the flight line */
     AirportSpot s = {-a->len / 2 + 20, a->width / 2 + 21};
     return s;
 }

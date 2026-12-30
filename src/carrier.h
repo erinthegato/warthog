@@ -27,6 +27,11 @@ int carrier_ground(double x, double z, double *h);
 
 /* put the jet on catapult 1, its launch bar down, ready to go */
 void carrier_spawn(Aircraft *a);
+/* the jet parked cold and dark on the deck behind catapult 1, nose to the bow (taxi onto the
+ * catapult and it hooks up by itself) */
+void carrier_spawn_deck(Aircraft *a);
+/* on the deck and free to taxi: how far it is to catapult 1 (m); 0 if not */
+int carrier_cat_distance(const Aircraft *a, float *dist);
 /* after each step of the flight model: the catapult and the wires */
 void carrier_step(Aircraft *a, float dt);
 void carrier_launch(Aircraft *a);             /* the LAUNCH button: fire the catapult (full power first) */

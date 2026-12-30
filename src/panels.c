@@ -68,6 +68,21 @@ void panels_cold(void)
     G.nvg = 0;
 }
 
+void panels_cold_type(int type)
+{
+    if (type == PLANE_A10) { panels_cold(); return; }
+    /* the F/A-18E and the Apache: only the switches their cockpits have go off; the rest (the A-10's
+     * own panels) stay where they go for flying, so nothing is left that can't be switched back on */
+    panels_all_normal();
+    G.nvg = 0;
+    static const int ELEC[] = {SW_GEN_L, SW_GEN_APU, SW_GEN_R, SW_BATT, SW_INV};
+    for (int i = 0; i < (int)(sizeof ELEC / sizeof ELEC[0]); i++) P.v[ELEC[i]] = 0;
+    if (type == PLANE_AH64) {
+        /* the Apache also has the flight control, countermeasure, oxygen, radio and helmet panels */
+        for (int i = SW_ANTISKID; i <= SW_HMCS; i++) if (i != SW_NVG) P.v[i] = 0;
+    }
+}
+
 void panels_all_normal(void)
 {
     if (!P.init) panels_reset();

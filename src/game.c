@@ -353,7 +353,7 @@ int game_load(void)
     env_init(&G.env, d.env_time);
     G.env.mode = G.set.weather;
     G.money = d.money; G.points = d.points; G.deliveries = d.deliveries;
-    G.unlocked = d.unlocked | 1u | (1u << PLANE_AH64);   /* the Apache is in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
+    G.unlocked = d.unlocked | 1u | (1u << PLANE_F18) | (1u << PLANE_AH64);   /* the Hornet and the Apache are in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
     G.tc_idx = 0;
     G.mode = M_FLY;
     G.board_n = 0;
@@ -428,13 +428,19 @@ static float wrap_angle(float a)
 
 /* ------------------------------------------------------------------ starting, crashing */
 
-/* planes start at the start of the runway, pointing down it, ready to go */
-static void place_at_airport(const Airport *ap, int type, float fuel_frac)
+/* planes start at the start of the runway, pointing down it, ready to go (training lessons), or on
+ * the ramp beside it, facing the runway (go_cold then makes them cold and dark) */
+static void place_at(const Airport *ap, int type, float fuel_frac, int ramp)
 {
     const PlaneSpec *s = &PLANES[type];
     double x, z;
-    airport_point(ap, -ap->len / 2 + fmax(25.0, s->length * 0.8), 0, &x, &z);
-    ac_init(&G.ac, type, x, z, ap->hdg);
+    float hdg = ap->hdg;
+    if (ramp) {
+        AirportSpot r = airport_spot_ramp(ap);
+        airport_point(ap, r.along, r.across, &x, &z);
+        hdg = wrap_angle(ap->hdg - PI_F / 2);
+    } else airport_point(ap, -ap->len / 2 + fmax(25.0, s->length * 0.8), 0, &x, &z);
+    ac_init(&G.ac, type, x, z, hdg);
     G.ac.fuel = s->fuel_max * fuel_frac;
     G.ac.payload = 0;
     G.ac.throttle = s->heli && G.set.assist == 0 ? 0.5f : 0;   /* the Apache's collective: easy flying rests it in the middle (hold), else down */
@@ -443,6 +449,27 @@ static void place_at_airport(const Airport *ap, int type, float fuel_frac)
     weapons_set_armed(0);
     weapons_rearm();
     reset_view();
+    G.chase_hdg = G.ac.heading;
+}
+
+static void place_at_airport(const Airport *ap, int type, float fuel_frac) { place_at(ap, type, fuel_frac, 0); }
+
+/* cold and dark: engines, APU and the cockpit's switches off, canopy open, parking brake on */
+static void go_cold(void)
+{
+    Aircraft *a = &G.ac;
+    ac_cold(a);
+    panels_cold_type(a->type);
+    if (PLANES[a->type].heli && G.set.assist == 0) a->throttle = 0.5f;   /* easy flying: the collective rests at hold */
+    a->park_brake = 1;
+    G.autostart = 0;
+}
+
+/* a fresh aircraft waiting cold and dark on the ramp at that airport */
+static void place_cold_on_ramp(const Airport *ap, int type, float fuel_frac)
+{
+    place_at(ap, type, fuel_frac, 1);
+    go_cold();
 }
 
 void game_new(void)
@@ -455,7 +482,7 @@ void game_new(void)
     world_set_seed(G.seed);
     Airport ap;
     world_start_airport(&ap);
-    place_at_airport(&ap, PLANE_A10, 0.8f);
+    place_at(&ap, PLANE_A10, 0.8f, 1);    /* on the ramp: go_cold below, once the panels are reset */
     weapons_reset();
     eject_reset();
     campaign_new();
@@ -466,16 +493,13 @@ void game_new(void)
     traffic_reset();
     flyers_reset();
     tanker_reset();
-    ac_cold(&G.ac);              /* everything off: you start the jet yourself */
-    panels_cold();               /* cold and dark: every switch off, battery too */
-    G.ac.park_brake = 1;
-    G.autostart = 0;
+    go_cold();                   /* cold and dark on the ramp: every switch off, battery too; you start it */
     env_init(&G.env, 8.0 * 3600.0);
     G.env.mode = G.set.weather;
     G.money = 600;
     G.points = 0;
     G.deliveries = 0;
-    G.unlocked = 1 | (1u << PLANE_AH64);
+    G.unlocked = 1 | (1u << PLANE_F18) | (1u << PLANE_AH64);
     memset(&G.job, 0, sizeof G.job);
     G.tc_idx = 0;
     G.board_n = 0;
@@ -497,12 +521,7 @@ void game_new_war(void)
     weapons_reset();
     campaign_next_war();
     weapons_repair();
-    if (G.ac.on_ground && !G.ac.crashed) {   /* a new war: the jet starts cold and dark */
-        ac_cold(&G.ac);
-        panels_cold();
-        G.ac.park_brake = 1;
-        G.autostart = 0;
-    }
+    if (G.ac.on_ground && !G.ac.crashed) go_cold();   /* a new war: the jet starts cold and dark */
     crew_reset();
     traffic_reset();
     flyers_reset();
@@ -529,7 +548,8 @@ void game_practice(int kind)
     Airport ap;
     world_start_airport(&ap);
     carrier_reset();
-    place_at_airport(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
+    place_at(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f,
+             kind == PR_CARRIER || kind == PR_APACHE);   /* the Apache and the Hornet wait on the ramp */
     weapons_reset();
     eject_reset();
     campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
@@ -566,19 +586,18 @@ void game_practice(int kind)
         G.chase_hdg = ap.hdg;
         toast(RGB(200, 230, 255), "Free flight from %s. Fly anywhere: nothing is saved.", ap.name);
     } else if (kind == PR_APACHE) {
-        /* the Apache on the runway's end with the rotor turning; the war's front is quiet */
-        G.chase_hdg = G.ac.heading;
-        toast(RGB(200, 230, 255), G.set.assist == 0 ? "Apache, rotor turning. Hold D-pad up to lift off; let go to hover."
-                                                     : "Apache, rotor turning. D-pad up raises the collective: lift off gently.");
+        /* the Apache cold and dark on the ramp; the war's front is quiet */
+        go_cold();
+        toast(RGB(200, 230, 255), "The Apache is cold and dark on the ramp: battery on (right console), then start it up.");
     } else if (kind == PR_CARRIER) {
-        /* the Super Hornet on the carrier's catapult, out at sea off the main base */
-        if (carrier_place(ap.x, ap.z)) {
-            carrier_spawn(&G.ac);
-            G.chase_hdg = G.ac.heading;
-            toast(RGB(200, 230, 255), "On the carrier's catapult. Full power (D-pad up), then LAUNCH.");
-        } else {
-            toast(RGB(255, 210, 120), "No open sea near this base: the F/A-18E starts on the runway");
-        }
+        /* the Super Hornet cold on the carrier's deck, out at sea off the main base */
+        if (carrier_place(ap.x, ap.z)) carrier_spawn_deck(&G.ac);
+        go_cold();
+        G.chase_hdg = G.ac.heading;
+        if (carrier_active())
+            toast(RGB(200, 230, 255), "Cold and dark on the carrier's deck. Start up, then taxi onto catapult 1 ahead.");
+        else
+            toast(RGB(255, 210, 120), "No open sea near this base: the F/A-18E waits on the ramp");
     } else {
         G.mode = M_TRAIN;
         G.cursor2 = 0;
@@ -590,23 +609,26 @@ void game_recover(void)
     Airport ap;
     if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
     if (G.practice == PR_CARRIER) {
-        /* a new Super Hornet, back on the catapult */
-        place_at_airport(&ap, PLANE_F18, 0.8f);
+        /* a new Super Hornet, cold on the deck */
+        place_at(&ap, PLANE_F18, 0.8f, 1);
         replay_end();
         eject_reset();
         radio_reset();
         tanker_reset();
-        if (carrier_active()) carrier_spawn(&G.ac);
-        G.ac.canopy_open = 0;
-        G.ac.canopy = 0;
-        G.autostart = 0;
+        if (carrier_active()) carrier_spawn_deck(&G.ac);
+        go_cold();
+        G.chase_hdg = G.ac.heading;
         G.tc_idx = 0;
         G.mode = M_FLY;
-        if (carrier_active()) toast(RGB(255, 200, 150), "A new Super Hornet is on the catapult.");
+        if (carrier_active()) toast(RGB(255, 200, 150), "A new Super Hornet waits cold on the deck.");
         else toast(RGB(255, 200, 150), "A new Super Hornet is waiting at %s.", ap.name);
         return;
     }
-    place_at_airport(&ap, G.practice == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f);
+    /* the same type you were flying, if it is yours to fly; else the A-10 */
+    int type = G.practice == PR_APACHE ? PLANE_AH64 : G.ac.type;
+    if (type < 0 || type >= NUM_PLANES || (!G.practice && !(G.unlocked & (1u << type)))) type = PLANE_A10;
+    if (G.practice && G.practice != PR_APACHE) type = PLANE_A10;
+    place_cold_on_ramp(&ap, type, 0.8f);
     replay_end();
     eject_reset();
     training_stop();
@@ -615,13 +637,26 @@ void game_recover(void)
     traffic_reset();
     flyers_reset();
     tanker_reset();
-    G.ac.canopy_open = 0;
-    G.ac.canopy = 0;
-    G.autostart = 0;
-    toast(RGB(255, 200, 150), G.practice == PR_APACHE ? "A new Apache is waiting at %s, rotor turning." : "A new jet is waiting at %s, engines running.", ap.name);
+    toast(RGB(255, 200, 150), "A new %s waits cold and dark on the ramp at %s.",
+          type == PLANE_AH64 ? "Apache" : type == PLANE_F18 ? "Super Hornet" : "jet", ap.name);
     G.tc_idx = 0;
     G.mode = M_FLY;
     game_save();
+}
+
+/* on the home runway's start, engines (or rotor) running and every switch set for flying: how a
+ * flight began before the cold starts (the tests use it to skip the start-up) */
+void game_place_ready(int type)
+{
+    Airport ap;
+    if (!airport_by_id(G.home_cell, &ap)) world_start_airport(&ap);
+    place_at_airport(&ap, type, 0.8f);
+    panels_all_normal();
+    G.ac.canopy_open = 0;
+    G.ac.canopy = 0;
+    G.autostart = 0;
+    G.tc_idx = 0;
+    G.mode = M_FLY;
 }
 
 void game_place_at_base(int cold)
@@ -632,6 +667,7 @@ void game_place_at_base(int cold)
     eject_reset();
     G.ac.canopy_open = 0;
     G.ac.canopy = 0;
+    panels_all_normal();   /* a lesson starts with every switch set for flying */
     if (cold) { ac_cold(&G.ac); G.ac.park_brake = 1; }
     G.autostart = 0;
     G.tc_idx = 0;
@@ -799,10 +835,10 @@ int game_switch_plane(int type)
     }
     float frac = G.ac.fuel / PLANES[G.ac.type].fuel_max;
     float payload = G.ac.payload;
-    place_at_airport(&ap, type, frac);
+    place_cold_on_ramp(&ap, type, frac);
     G.ac.payload = payload;
     nav_to_job();
-    toast(RGB(150, 255, 170), "Now flying the %s.", PLANES[type].name);
+    toast(RGB(150, 255, 170), "The %s waits cold and dark on the ramp.", PLANES[type].name);
     if (G.mode == M_WALK || G.back_mode == M_WALK) game_start_walk();
     game_save();
     return 1;
@@ -1069,7 +1105,7 @@ void game_autostart(void)
     G.autostart = 1;
     G.autostart_t = 0;
     /* the switches: power, screens, navigator, oxygen and the rest where they go for flying, the fire handles in */
-    if (a->type == PLANE_A10) panels_all_normal();
+    panels_all_normal();
     toast(RGB(150, 255, 170), "Starting the engines for you. Watch the switches.");
 }
 
@@ -1904,12 +1940,7 @@ void game_sleep(void)
     int rest = campaign_sleep();
     /* overnight the jet goes cold and dark, wherever it was left with its engines running */
     Aircraft *a = &G.ac;
-    if (a->on_ground && !a->crashed && ac_stopped(a)) {
-        ac_cold(a);
-        panels_cold();
-        a->park_brake = 1;
-        G.autostart = 0;
-    }
+    if (a->on_ground && !a->crashed && ac_stopped(a)) go_cold();
     for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;
     G.day_card_t = 4.5f;
     G.day_card_day = !G.practice && CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1;

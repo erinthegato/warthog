@@ -68,6 +68,12 @@ static void frame(void)
 }
 
 static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame(); }
+
+/* a new jet after a loss, then straight onto the runway with its engines running, as flights began
+ * before the cold starts (cold_start_test checks the cold one on the ramp) */
+static void new_jet(void) { game_recover(); game_place_ready(G.ac.type); }
+static float wrapf(float a);
+static void clear_toasts(void) { for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0; }
 static void press(unsigned b) { in.pressed |= b; in.held |= b; frame(); in.held &= ~b; frame(); }
 static void hold(unsigned b, float secs) { in.pressed |= b; in.held |= b; run(secs); in.held &= ~b; }
 static void tap(float x, float y) { in.tapped = 1; in.touching = 1; in.tx = x; in.ty = y; frame(); in.touching = 0; frame(); }
@@ -234,13 +240,40 @@ static void apache_test(void)
     int r = ui_title_row("Apache (AH-64D)");
     CHECK(r >= 0, "the main menu should have an Apache row");
     if (r < 0) return;
+    clear_toasts();
     tap(SCREEN_W / 2, 156 + r * 34 + 17);
     run(0.5f);
     Aircraft *a = &G.ac;
     CHECK(G.mode == M_FLY && G.practice == PR_APACHE && a->type == PLANE_AH64, "Apache should put you in the AH-64D (mode %d type %d)", G.mode, a->type);
     if (a->type != PLANE_AH64) return;
     printf("  start: eng %d %d n %.2f %.2f, Nr %.2f, assist %d, lever %.2f\n", a->eng_state[0], a->eng_state[1], a->eng_n[0], a->eng_n[1], heli_nr(), a->assist, a->throttle);
-    CHECK(a->on_ground && heli_nr() > 0.98f, "the Apache starts on the ground, rotor turning");
+    {
+        /* cold and dark on the ramp beside the runway, facing it */
+        Airport hb;
+        world_start_airport(&hb);
+        AirportSpot rs = airport_spot_ramp(&hb);
+        double along, across;
+        airport_local(&hb, a->x, a->z, &along, &across);
+        CHECK(a->on_ground && fabs(along - rs.along) < 2 && fabs(across - rs.across) < 2, "the Apache waits on the ramp (%.0f, %.0f)", along, across);
+        CHECK(fabsf(wrapf(a->heading - (float)(hb.hdg - M_PI / 2))) < 0.05f, "it faces the runway");
+        CHECK(a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF && heli_nr() < 0.02f && !panels_dc(a) && a->canopy_open,
+              "the Apache starts cold and dark: engines off, rotor still, no power (Nr %.2f)", heli_nr());
+        G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+        run(1);
+        snap("319_apache_cold_ramp");
+        /* the start-up button: battery, APU, both engines, then the rotor comes up to speed */
+        game_action(ACT_ENGINE, 0);
+        float t = 0;
+        while (t < 180 && !(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && heli_nr() > 0.98f && !G.autostart)) { frame(); t += 1.0f / 60; }
+        printf("  Apache start-up: %.0f s, Nr %.2f, still on the ramp %s\n", t, heli_nr(), a->on_ground ? "yes" : "no");
+        CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && heli_nr() > 0.98f, "START brings both engines up and the rotor to speed (%.0f s)", t);
+        CHECK(a->on_ground && ac_speed(a) < 0.5f, "the Apache stays put on the ramp while it starts");
+        snap("319b_apache_started");
+        /* the rest from the runway, as before */
+        game_place_ready(PLANE_AH64);
+        run(0.5f);
+    }
+    CHECK(a->on_ground && heli_nr() > 0.98f, "the Apache is on the ground, rotor turning");
     G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
     run(1);
     snap("320_apache_chase");
@@ -342,6 +375,7 @@ static void carrier_test(void)
     int cr = ui_title_row("Carrier (F/A-18E)");
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
+    clear_toasts();
     tap(SCREEN_W / 2, 156 + cr * 34 + 17);
     run(0.5f);
     Aircraft *a = &G.ac;
@@ -352,9 +386,45 @@ static void carrier_test(void)
     double cx, cz; float ch;
     carrier_pos(&cx, &cz, &ch);
     printf("  ship at %.0f, %.0f heading %.0f deg, sea floor %.0f m\n", cx, cz, ch * 57.3f, world_height(cx, cz));
-    CHECK(carrier_cat() == CAT_HOLD && a->on_ground, "the jet starts hooked to the catapult");
+    CHECK(carrier_cat() == CAT_NONE && a->on_ground && carrier_on_deck(a->x, a->z), "the jet starts parked on the deck, off the catapult");
     CHECK(fabs(a->y - (CARRIER_DECK_Y + PLANES[PLANE_F18].gear_h)) < 0.5, "the jet sits on the deck (%.1f m)", a->y);
-    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN, "the engines are running on the catapult");
+    CHECK(a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF && !panels_dc(a) && a->park_brake,
+          "the Super Hornet starts cold and dark: engines off, no power, parking brake on");
+    float cd = 0;
+    CHECK(carrier_cat_distance(a, &cd) && cd > 20 && cd < 80, "catapult 1 is a short taxi ahead (%.0f m)", cd);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(1);
+    snap("299_carrier_cold_deck");
+    /* start up with the battery and generators, then taxi onto the shuttle */
+    game_action(ACT_ENGINE, 0);
+    float t = 0;
+    while (t < 180 && (G.autostart || a->eng_state[0] != SYS_RUN || a->eng_state[1] != SYS_RUN)) { frame(); t += 1.0f / 60; }
+    printf("  Super Hornet start-up: %.0f s\n", t);
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && panels_dc(a), "START brings both engines up on the deck (%.0f s)", t);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.3f);
+    snap("299b_carrier_taxi_hint");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+    if (a->park_brake) game_action(ACT_PARK, 0);
+    for (t = 0; t < 90 && carrier_cat() != CAT_HOLD && !a->crashed; t += 1.0f / 60) {
+        double tx, tz;
+        float sh;
+        carrier_pos(&tx, &tz, &sh);
+        tx += cosf(sh) * 8 + sinf(sh) * 52;      /* catapult 1's shuttle, in the ship's frame (8, 52) */
+        tz += -sinf(sh) * 8 + cosf(sh) * 52;
+        float herr = wrapf((float)world_bearing(a->x, a->z, tx, tz) - a->heading);
+        float sp = ac_speed(a);
+        in.held &= ~(BTN_L | BTN_R | BTN_CROSS);
+        if (herr < -0.03f) in.held |= BTN_L;
+        if (herr > 0.03f) in.held |= BTN_R;
+        if (sp > 4) in.held |= BTN_CROSS;
+        a->throttle = sp < 3 ? 0.3f : 0.0f;
+        frame();
+    }
+    in.held &= ~(BTN_L | BTN_R | BTN_CROSS);
+    printf("  taxied onto the catapult in %.0f s\n", t);
+    CHECK(carrier_cat() == CAT_HOLD && a->on_ground, "taxiing onto catapult 1 hooks the jet up");
+    CHECK(carrier_on_deck(a->x, a->z) && !a->crashed, "the jet is still on the deck");
     CHECK(world_is_water(cx + 2000, cz) && !world_is_water(cx, cz), "the deck is not water; the sea around it is");
     G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
     run(1);
@@ -1326,6 +1396,7 @@ static void weapons_test(const Airport *ap)
     {
         G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
         a->throttle = 1;
+        listen("drain_queued_sounds", 4);   /* the strafing's explosions still waiting to be heard */
         int rounds0 = weapons_gun_rounds();
         float lvl[3];
         static const int vols[3] = {10, 5, 0};
@@ -1681,6 +1752,7 @@ static void park_at(const Airport *ap)
     double x, z;
     airport_point(ap, -ap->len / 2 + 40, 0, &x, &z);
     ac_init(a, PLANE_A10, x, z, ap->hdg);
+    panels_all_normal();   /* a jet ready to fly: power on, switches set */
     a->park_brake = 1; a->throttle = 0;
     run(1.0f);
 }
@@ -2696,10 +2768,107 @@ static void threat_test(const Airport *ap)
     CHECK(a->eng_state[0] == SYS_RUN || a->eng_state[0] == SYS_OFF, "engines in a sane state");
 }
 
+static int radio_said(const char *who, const char *text);
+/* ---- every flyable aircraft starts cold and dark on the ramp; the F/A-18E flies campaign sorties ---- */
+static void cold_ramp_test(const Airport *ap)
+{
+    printf("cold and dark on the ramp\n");
+    Aircraft *a = &G.ac;
+    G.env.time = env_day(&G.env) * 86400.0 + 10.0 * 3600.0;
+    game_new();
+    run(0.5f);
+    AirportSpot rs = airport_spot_ramp(ap);
+    double along, across;
+    airport_local(ap, a->x, a->z, &along, &across);
+    printf("  A-10 at %.0f m along, %.0f m across (ramp spot %.0f, %.0f), heading %.0f deg (runway %.0f)\n",
+           along, across, rs.along, rs.across, a->heading * 57.3f, ap->hdg * 57.3f);
+    CHECK(a->type == PLANE_A10 && a->on_ground && fabs(along - rs.along) < 2 && fabs(across - rs.across) < 2,
+          "a new campaign's A-10 waits on the ramp beside the runway, not on it (%.0f, %.0f)", along, across);
+    CHECK(fabsf(wrapf(a->heading - (float)(ap->hdg - M_PI / 2))) < 0.05f, "nose toward the runway");
+    CHECK(fabs(across) > ap->width / 2 + 30, "well clear of the runway and the taxi lane (%.0f m out)", across);
+    CHECK(a->eng_state[0] == SYS_OFF && !panels_dc(a) && a->canopy_open && a->park_brake, "cold and dark");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading + 0.6f;
+    run(1);
+    snap("500_ramp_cold_a10");
+    /* start up and taxi straight off the ramp: nothing in the way */
+    game_action(ACT_ENGINE, 0);
+    for (int i = 0; i < 60 * 120 && G.autostart; i++) frame();
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN, "START brings the A-10's engines up on the ramp");
+    if (a->park_brake) game_action(ACT_PARK, 0);
+    double x0 = a->x, z0 = a->z;
+    for (int i = 0; i < 60 * 20 && world_dist(a->x, a->z, x0, z0) < 30; i++) { a->throttle = ac_speed(a) < 3 ? 0.6f : 0.2f; frame(); }
+    a->throttle = 0;
+    in.held |= BTN_CROSS; run(3); in.held &= ~BTN_CROSS;
+    double moved = world_dist(a->x, a->z, x0, z0);
+    airport_local(ap, a->x, a->z, &along, &across);
+    printf("  taxied %.0f m off the ramp, now %.0f m from the centre line\n", moved, across);
+    CHECK(!a->crashed && moved > 25 && across > ap->width / 2, "the A-10 taxis off the ramp toward the runway without hitting anything (%.0f m)", moved);
+    CHECK(across < rs.across - 20, "taxiing forward heads toward the runway");
+
+    /* the Super Hornet: from the pause menu's aircraft list, cold on the same ramp */
+    a->throttle = 0; a->park_brake = 1;
+    run(0.5f);
+    CHECK(game_switch_plane(PLANE_F18), "the F/A-18E can be picked at the main base");
+    run(0.5f);
+    airport_local(ap, a->x, a->z, &along, &across);
+    CHECK(a->type == PLANE_F18 && a->on_ground && fabs(along - rs.along) < 2 && fabs(across - rs.across) < 2,
+          "the Super Hornet waits on the ramp too (%.0f, %.0f)", along, across);
+    CHECK(a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF && !panels_dc(a) && !panels_get(SW_BATT), "and it is cold and dark");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading + 0.6f;
+    run(1);
+    snap("501_ramp_cold_f18");
+    /* its battery and generator switches sit on the right console */
+    int spring0 = G.set.look_spring;
+    G.set.look_spring = 0;   /* the look stays where it is put */
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    look(1.45f, -0.8f);
+    run(0.3f);
+    snap("502_f18_elec_panel_cold");
+    CHECK(tap_tag("BATT"), "the Super Hornet has a BATT switch to tap");
+    CHECK(panels_get(SW_BATT) && panels_dc(a), "the battery switch gives it power");
+    run(0.3f);
+    look(0, 0);
+    game_action(ACT_ENGINE, 0);
+    float t = 0;
+    for (; t < 120 && G.autostart; t += 1.0f / 60) frame();
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && panels_ac(a), "START brings both F404s up with the generators on (%.0f s)", t);
+    look(1.45f, -0.8f);
+    run(0.3f);
+    snap("503_f18_elec_panel_on");
+    look(0, 0);
+    G.set.look_spring = spring0;
+
+    /* a campaign sortie in the Super Hornet */
+    CHECK(campaign_at_base(), "the Super Hornet is at home at the main base");
+    CHECK(strstr(loadout_name(5), "AIM-9") != NULL, "it has an air to air loadout (%s)", loadout_name(5));
+    loadout_apply(a, 5);
+    weapons_reload();
+    CHECK(weapons_count(WPN_AIM9) == 8, "air to air loads the AIM-9s (%d, %s)", weapons_count(WPN_AIM9), loadout_name(5));
+    loadout_apply(a, 0);
+    weapons_reload();
+    campaign_set_offer(1, MIS_CAS);
+    campaign_pick(1);
+    campaign_start();
+    CHECK(CAMP.state == CS_ACTIVE && a->type == PLANE_F18, "a close air support sortie starts in the F/A-18E (state %d)", CAMP.state);
+    campaign_say("Warthog 1", "Warthog 1, ready for tasking");
+    printf("  radio: %s: %s\n", CAMP.radio[0].who, CAMP.radio[0].text);
+    CHECK(radio_said("Rhino 1", "Rhino 1, ready"), "on the radio the Super Hornet is Rhino 1, not Warthog 1 (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.5f);
+    snap("504_f18_campaign_radio");
+    campaign_abort();
+    run(0.2f);
+    /* back to the A-10 for whatever comes next */
+    game_switch_plane(PLANE_A10);
+    run(0.3f);
+}
+
 /* ---- v0.33: belly landings with the gear up, and the ejection seat ---- */
 static void leave_debrief(void)
 {
     for (int i = 0; i < 6 && G.mode != M_FLY; i++) { press(BTN_CROSS); run(0.3f); }
+    /* the new jet waits cold on the ramp; the checks after this fly it, so start it */
+    if (G.mode == M_FLY && G.ac.on_ground && G.ac.eng_state[0] == SYS_OFF) game_place_ready(G.ac.type);
 }
 
 static void eject_test(const Airport *ap)
@@ -2745,7 +2914,7 @@ static void eject_test(const Airport *ap)
     run(1.0f);
     G.look_yaw = 0; G.walk_yaw = wrap_angle_t(world_bearing(G.walk_x, G.walk_z, a->x, a->z)); run(0.2f);
     snap("99_belly_wreck_walk");
-    game_recover(); run(0.5f);
+    new_jet(); run(0.5f);
     leave_debrief();
     CHECK(G.mode == M_FLY && !a->crashed, "a new jet at the base after the crash landing (mode %d)", G.mode);
 
@@ -2824,12 +2993,14 @@ static void eject_test(const Airport *ap)
             in.ly = -1; frame();
         }
         in.ly = 0; run(0.1f);
+        printf("  walked to the helicopter: %.1f m left, mode %d\n", world_dist(G.walk_x, G.walk_z, hx, hz), G.mode);
     }
     CHECK(G.walk_target == WT_HELO, "walking to the helicopter should offer to climb aboard (target %d '%s')", G.walk_target, G.walk_prompt);
     press(BTN_CROSS); run(0.5f);
-    leave_debrief();
+    for (int i = 0; i < 6 && G.mode != M_FLY; i++) { press(BTN_CROSS); run(0.3f); }
     CHECK(G.mode == M_FLY && !a->crashed && !eject_active(), "climbing aboard flies you home to a new jet (mode %d)", G.mode);
-    CHECK(a->eng_state[0] == SYS_RUN, "the new jet is running");
+    CHECK(a->on_ground && a->eng_state[0] == SYS_OFF && a->canopy_open, "the new jet waits cold and dark on the ramp");
+    game_place_ready(a->type);
 }
 
 /* ---- enemy fighters: MiGs come in, shoot at you, and you shoot them down (v0.36) ---- */
@@ -2842,7 +3013,6 @@ static void point_jet_at(double x, double y, double z, float speed)
     for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * speed;
 }
 
-static void clear_toasts(void) { for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0; }
 
 /* MiGs on the F/A-18E and the Apache (v0.86): raids on the Super Hornet past 12 km from the ship; for the
  * Apache, MiGs that have to find a low helicopter first, a gunner who calls bandits and shoots helicopters */
@@ -2900,6 +3070,7 @@ static void mig_f18_test(void)
     int cr = ui_title_row("Carrier (F/A-18E)");
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
+    clear_toasts();
     tap(SCREEN_W / 2, 156 + cr * 34 + 17);
     run(0.5f);
     CHECK(a->type == PLANE_F18 && carrier_active(), "Carrier puts you in the Super Hornet at sea (type %d)", a->type);
@@ -2989,10 +3160,13 @@ static void mig_apache_test(void)
     int r = ui_title_row("Apache (AH-64D)");
     CHECK(r >= 0, "the main menu should have an Apache row");
     if (r < 0) return;
+    clear_toasts();
     tap(SCREEN_W / 2, 156 + r * 34 + 17);
     run(0.5f);
     CHECK(a->type == PLANE_AH64, "Apache puts you in the AH-64D (type %d)", a->type);
     if (a->type != PLANE_AH64) return;
+    game_place_ready(PLANE_AH64);   /* skip the start-up (apache_test checks it) */
+    run(0.5f);
     hold(BTN_UP, 2.5f);
     run(6);
     CHECK(!a->on_ground && !a->crashed, "the Apache is hovering");
@@ -4004,7 +4178,7 @@ static void radio_test(const Airport *ap)
     a->crashed = CRASH_DEAD;
     run(0.1f);
     CHECK(!radio_open(), "a crash closes the radio menu");
-    game_recover();
+    new_jet();
     run(0.5f);
     CHECK(!radio_open() && radio_waiting() == 0, "a new jet starts with the radio menu closed");
 }
@@ -4203,7 +4377,7 @@ static void training_test(void)
     Aircraft *a = &G.ac;
     printf("training lessons\n");
     training_reset_progress();
-    game_recover();
+    new_jet();
     clear_toasts();
     G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     look(0, 0);
@@ -4330,7 +4504,7 @@ static void training_test(void)
     CHECK(training_active(), "the stopped box shows for a while");
     run(9);
     CHECK(!training_active(), "losing the jet ends the lesson");
-    game_recover();
+    new_jet();
     migs_reset();
     run(0.5f);
     training_start(1);
@@ -4384,7 +4558,7 @@ static void tanker_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
     printf("air refueling\n");
-    game_recover();
+    new_jet();
     migs_reset();
     weapons_set_armed(0);
     clear_toasts();
@@ -4521,7 +4695,7 @@ static void tanker_test(const Airport *ap)
     /* (set before every frame: the jet's own physics can lift it off again within a frame) */
     for (int i = 0; i < 6 && tanker_state() != TK_OFF; i++) { a->on_ground = 1; frame(); }
     CHECK(tanker_state() == TK_OFF, "Shell 1 goes home once you are down");
-    game_recover();
+    new_jet();
     run(0.3f);
 }
 
@@ -4538,7 +4712,7 @@ static void replay_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
     printf("mission replay\n");
-    game_recover();
+    new_jet();
     migs_reset();
     clear_toasts();
     CHECK(!replay_recording(), "nothing is written down before a sortie");
@@ -4694,7 +4868,7 @@ static void replay_test(const Airport *ap)
     replay_end();
     CHECK(replay_step() > 0.19f && replay_frames() <= 18000 && fabsf(replay_length() - 2500) < 1.0f,
           "a 42-minute sortie still fits (%.0f s, %d frames, %.1f s apart)", replay_length(), replay_frames(), replay_step());
-    game_recover();
+    new_jet();
     run(0.3f);
 }
 
@@ -4702,7 +4876,7 @@ static void strip_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
     printf("forward strip\n");
-    game_recover();
+    new_jet();
     migs_reset();
     weapons_set_armed(0);
     clear_toasts();
@@ -4863,7 +5037,7 @@ static void strip_test(const Airport *ap)
     CAMP.strip_x += 4000;
     campaign_load();
     CHECK(CAMP.strip_on && fob_on() && world_dist(ox, oz, CAMP.strip_x, CAMP.strip_z) < 10, "the strip is kept in the save");
-    game_recover();
+    new_jet();
     run(0.3f);
 }
 
@@ -6575,6 +6749,13 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "cold")) {
+        Airport sap;
+        world_start_airport(&sap);
+        cold_ramp_test(&sap);
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
         /* a quick run of just the ejection and crash landing checks */
         Airport sap;
@@ -7216,10 +7397,11 @@ int main(int argc, char **argv)
     listen("crash", 2);
     CHECK(G.mode == M_CRASH, "a dive should end in a crash");
     press(BTN_CROSS); run(0.5f);
-    CHECK(G.mode == M_FLY && !a->crashed && a->eng_state[0] == SYS_RUN, "recover after a crash with a hot jet");
+    CHECK(G.mode == M_FLY && !a->crashed && a->on_ground && a->eng_state[0] == SYS_OFF, "after a crash a new jet waits cold and dark on the ramp");
     snap("51_recovered");
     save_files_test();
     map_test();
+    cold_ramp_test(&ap);
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
