@@ -13,11 +13,13 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
 
+# The jobs run on Odie's own Windows PC (a GitHub Actions runner in WSL2 Ubuntu with Docker), labels
+# self-hosted + linux. To go back to GitHub's machines, change runs-on back to ubuntu-latest.
 jobs:
   # the version this build gets: the latest release plus one (v0.1 -> v0.2).
   # The Vita app version follows it: v0.2 -> 00.02
   version:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       app: ${{ steps.v.outputs.app }}
@@ -39,7 +41,7 @@ jobs:
 
   vita:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     container: vitasdk/vitasdk:latest
     steps:
       - name: Tools
@@ -66,7 +68,7 @@ jobs:
 
   # the same game code on Linux: a robot pilot flies every plane and the test saves screenshots
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v5
       - name: Robot test flight
@@ -85,7 +87,7 @@ jobs:
       - name: Screenshots to PNG
         if: always()
         run: |
-          python3 -m pip install --quiet pillow
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --user pillow || python3 -m pip install --quiet --user --break-system-packages pillow
           python3 -c "import glob; from PIL import Image; [Image.open(f).save(f[:-4] + '.png') for f in glob.glob('shots/*.ppm')]"
           rm -f shots/*.ppm
       - uses: actions/upload-artifact@v6
@@ -98,7 +100,7 @@ jobs:
   release:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.vita.result == 'success' && needs.test.result == 'success' }}
     needs: [version, vita, test]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     permissions:
       contents: write
     steps:
@@ -138,7 +140,7 @@ jobs:
   preview:
     if: ${{ !cancelled() && github.ref != 'refs/heads/main' && github.event_name == 'push' && needs.vita.result == 'success' }}
     needs: [vita]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     permissions:
       contents: write
     steps:

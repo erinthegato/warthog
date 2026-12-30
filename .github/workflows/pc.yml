@@ -19,9 +19,11 @@ concurrency:
 env:
   SDL2_VER: 2.30.10
 
+# The jobs run on Odie's own Windows PC (a GitHub Actions runner in WSL2 Ubuntu with Docker), labels
+# self-hosted + linux. To go back to GitHub's machines, change runs-on back to ubuntu-latest.
 jobs:
   version:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       num: ${{ steps.v.outputs.num }}
@@ -41,12 +43,14 @@ jobs:
 
   windows:
     needs: version
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v5
       - name: Tools
         # only the 64-bit C compiler, and no manual-page rebuild: the full mingw-w64 install takes 15 minutes
+        # (on Odie's own PC they are installed once by hand, so this is skipped there)
         run: |
+          command -v x86_64-w64-mingw32-gcc >/dev/null && exit 0
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
       - name: SDL2 for Windows
@@ -82,11 +86,13 @@ jobs:
 
   # the same PC code on Linux, in a virtual screen: plays a few scenes and saves 1920x1080 screenshots
   screenshots:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v5
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+        run: |
+          dpkg -s libsdl2-dev xvfb libgl1-mesa-dri >/dev/null 2>&1 && exit 0   # already installed on Odie's PC
+          sudo apt-get update && sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
       - name: Build and play
         run: |
           make -C pc
@@ -96,7 +102,7 @@ jobs:
           grep -q "stick test: bank" pc_run.log
       - name: Check and convert the screenshots
         run: |
-          python3 -m pip install --quiet pillow
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --user pillow || python3 -m pip install --quiet --user --break-system-packages pillow
           python3 - <<'PY'
           import glob, sys
           from PIL import Image, ImageStat
@@ -120,7 +126,7 @@ jobs:
   release:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.windows.result == 'success' && needs.screenshots.result == 'success' }}
     needs: [version, windows, screenshots]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     permissions:
       contents: write
     steps:
