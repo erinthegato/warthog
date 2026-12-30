@@ -481,6 +481,51 @@ static void build_ah64(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P, con
     }
 }
 
+/* the Apache for far away (past FAR_MODEL_DIST): the rotors, wings, turret and tail as they are, the
+ * body as a few tubes and boxes (a few hundred triangles instead of two thousand), now that one can
+ * stand parked on the ramp beside the A-10 you fly */
+static void build_ah64_far(PlaneModel *pm, const PlaneSpec *s)
+{
+    build_ah64(pm, s, AH64_PARTS, &AH64_ROTOR, &AH64_TROTOR);
+    u32 body = s->col_body, dark = shade_col(body, 0.75f), glass = RGB(40, 50, 62), tyre = RGB(30, 30, 30);
+    mesh_free(&pm->fus);  mesh_init(&pm->fus, NULL, 0);
+    mesh_free(&pm->fus_in); mesh_init(&pm->fus_in, NULL, 0);
+    mesh_free(&pm->fus_empty); mesh_init(&pm->fus_empty, NULL, 0);
+    mesh_free(&pm->glass); mesh_init(&pm->glass, NULL, 0);
+    mesh_free(&pm->gear); mesh_init(&pm->gear, NULL, 0);
+    /* nose sensors, the two cockpits, the engine bay, the tail boom */
+    static const float z[8] = {5.4f, 4.4f, 2.5f, 0.0f, -2.0f, -4.0f, -8.6f, -9.7f};
+    static const float y[8] = {-0.3f, -0.1f, 0.1f, 0.25f, 0.3f, 0.6f, 0.8f, 1.0f};
+    static const float rx[8] = {0.15f, 0.5f, 0.6f, 0.85f, 0.8f, 0.35f, 0.22f, 0.1f};
+    static const float ry[8] = {0.15f, 0.55f, 0.85f, 1.0f, 0.9f, 0.45f, 0.3f, 0.2f};
+    mesh_tube(&pm->fus, 8, z, y, rx, ry, 6, 0, body, NULL, 1);
+    mesh_box(&pm->fus, 0, 0.75f, 2.6f, 0.42f, 0.38f, 1.4f, glass);            /* the canopies */
+    mesh_box(&pm->fus, -1.0f, 0.75f, -0.6f, 0.32f, 0.34f, 1.2f, dark);         /* the engines */
+    mesh_box(&pm->fus, 1.0f, 0.75f, -0.6f, 0.32f, 0.34f, 1.2f, dark);
+    mesh_box(&pm->fus, 0, 1.45f, 0, 0.15f, 0.3f, 0.15f, dark);                 /* the mast */
+    float fin[4][3] = {{0, 0.8f, -8.3f}, {0, 2.3f, -9.3f}, {0, 2.3f, -10.0f}, {0, 0.9f, -9.7f}};
+    float ft[3] = {0.1f, 0, 0};
+    mesh_slab(&pm->fus, fin, ft, body);
+    for (int sd = -1; sd <= 1; sd += 2) {   /* the main wheels */
+        mesh_box(&pm->gear, sd * 1.05f, -1.1f, 2.4f, 0.06f, 0.55f, 0.06f, dark);
+        mesh_box(&pm->gear, sd * 1.12f, -1.6f, 2.4f, 0.12f, 0.3f, 0.3f, tyre);
+    }
+    mesh_box(&pm->gear, 0, -0.75f, -8.9f, 0.05f, 0.35f, 0.05f, dark);          /* the tail wheel */
+    mesh_box(&pm->gear, 0, -1.0f, -9.0f, 0.08f, 0.17f, 0.17f, tyre);
+    /* the rotors as plain blades (they turn about the same hubs), no pylons or stores out there */
+    u32 blade = RGB(34, 36, 34);
+    mesh_free(&pm->rotor); mesh_init(&pm->rotor, NULL, R3D_TWO_SIDED);
+    const float hy = AH64_ROTOR_HUB[1] + 0.15f;
+    mesh_box(&pm->rotor, 0, hy, 0, 5.3f, 0.03f, 0.25f, blade);
+    mesh_box(&pm->rotor, 0, hy, 0, 0.25f, 0.03f, 5.3f, blade);
+    mesh_free(&pm->trotor); mesh_init(&pm->trotor, NULL, R3D_TWO_SIDED);
+    const float *t = AH64_TROTOR_HUB;
+    mesh_box(&pm->trotor, t[0] - 0.05f, t[1], t[2], 0.03f, 1.3f, 0.12f, blade);
+    mesh_box(&pm->trotor, t[0] - 0.05f, t[1], t[2], 0.03f, 0.12f, 1.3f, blade);
+    mesh_free(&pm->pylons); mesh_init(&pm->pylons, NULL, 0);
+    pm->has_stores = 0;
+}
+
 static void build(PlaneModel *pm, int type)
 {
     const PlaneSpec *s = &PLANES[type];
@@ -516,7 +561,12 @@ static void build(PlaneModel *pm, int type)
         build_cabin(hm, s);
         hm->built = 1;
 #endif
-        return;   /* far away it is drawn as it is: only the player flies one */
+        PlaneModel *fm = &g_far[type];
+        init_meshes(fm);
+        build_ah64_far(fm, s);
+        build_cabin(fm, s);
+        fm->built = 1;
+        return;
     }
     if (type == PLANE_F18) {
         build_a10_blender(pm, s, F18_PARTS, F18_HINGES, F18_LIGHTS);
@@ -1063,6 +1113,7 @@ static const Aircraft *g_empty_ac;
 static void draw_f18_ladder(const Xform *xf);
 static void draw_ah_steps(const Xform *xf);
 void model_set_empty_seat(const Aircraft *a) { g_empty_ac = a; }
+const Aircraft *model_empty_seat(void) { return g_empty_ac; }
 void model_set_turret(float az, float el) { g_turret_az = az; g_turret_el = el; }
 
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time)

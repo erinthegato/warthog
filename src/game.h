@@ -93,6 +93,7 @@ enum {
 
 /* what X would use while walking (G.walk_target) */
 enum { WT_NONE, WT_PLANE, WT_FUEL, WT_TERMINAL, WT_HANGAR, WT_TALK, WT_CAR, WT_HQ, WT_HELO,
+       WT_OTHER,   /* the other aircraft parked on the ramp at the main base: fly it instead */
        WT_MAPTABLE, WT_MEAL, WT_NEWS, WT_CHIEF, WT_RECORD, WT_BED, WT_STORE };   /* the last seven: inside the rooms (rooms.c) */
 
 /* the steps of boarding (G.board_phase) */
@@ -209,6 +210,12 @@ void game_back_to_cockpit(void);
 void game_sleep(void);                       /* the bed in your barracks room: end the day and save */
 void game_open_store(void);                  /* the Base Exchange counter: the shop screen */
 int game_wake(void);                         /* start the day in your barracks room, if you can; 1 if you did */
+/* at the main base the aircraft you're not flying (the Apache beside your A-10, the A-10 beside your
+ * Apache, and on Gull Coast the Super Hornet too) wait cold on the ramp next to yours; NULL past the last */
+const Aircraft *game_parked_n(int i);
+const Aircraft *game_parked(void);   /* the first of them */
+void game_draw_parked(void);
+int game_take_parked(void);   /* swap: fly the parked one, leave yours in its place (0: none) */
 void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
 /* how long this aircraft's boarding takes: the climb, the walk along the F-18's LEX before the
  * cockpit, and all of stepping in (the walk included); and whether a ladder comes down first */

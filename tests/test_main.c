@@ -2854,6 +2854,134 @@ static void board_types_test(void)
     memset(view_test_board_outside, 0, sizeof view_test_board_outside);
 }
 
+/* the campaign: the A-10 and the Apache both wait on the flight line; walk to the other one to fly it */
+static void two_aircraft_test(const Airport *ap)
+{
+    printf("the A-10 and the Apache on the ramp\n");
+    Aircraft *a = &G.ac;
+    G.env.time = env_day(&G.env) * 86400.0 + 9.5 * 3600.0;
+    game_new();
+    run(0.5f);
+    const Aircraft *o = game_parked();
+    CHECK(o && o->type == PLANE_AH64 && a->type == PLANE_A10, "a new campaign parks the Apache beside the A-10");
+    if (!o) return;
+    double d = world_dist(o->x, o->z, a->x, a->z);
+    double along, across, al0, ac0;
+    airport_local(ap, o->x, o->z, &along, &across);
+    airport_local(ap, a->x, a->z, &al0, &ac0);
+    printf("  Apache %.0f m from the A-10 (%.0f m along, %.0f m across; the A-10 %.0f, %.0f)\n", d, along, across, al0, ac0);
+    CHECK(d > 28 && d < 45, "clear of the A-10's wings, but close by (%.0f m)", d);
+    CHECK(fabs(across) > ap->width / 2 + 30, "well off the runway (%.0f m out)", across);
+    CHECK(o->eng_state[0] == SYS_OFF && o->park_brake, "the Apache is cold and dark");
+    /* walk out in front of the two of them and look back */
+    game_start_walk();
+    run(0.5f);
+    {
+        double mx = (a->x + o->x) / 2, mz = (a->z + o->z) / 2;
+        G.walk_x = mx + sinf(a->heading) * 30 + cosf(a->heading) * 6;
+        G.walk_z = mz + cosf(a->heading) * 30 - sinf(a->heading) * 6;
+        G.walk_yaw = (float)atan2(mx - G.walk_x, mz - G.walk_z);
+        G.look_pitch = 0.05f;
+        run(0.3f);
+        snap("353_ramp_a10_and_apache");
+    }
+    /* walk over to the Apache: X flies it instead */
+    float sh = sinf(o->heading), ch = cosf(o->heading);
+    G.walk_x = o->x + ch * 5.0; G.walk_z = o->z - sh * 5.0;
+    run(0.4f);
+    CHECK(G.walk_target == WT_OTHER && strstr(G.walk_prompt, "Apache") != NULL, "beside the Apache: '%s'", G.walk_prompt);
+    snap("353b_walk_to_apache");
+    double ox = o->x, oz = o->z, ax = a->x, az = a->z;
+    press(BTN_CROSS);
+    run(0.2f);
+    CHECK(a->type == PLANE_AH64 && G.mode == M_BOARD, "X takes the Apache and starts boarding it (type %d mode %d)", a->type, G.mode);
+    CHECK(world_dist(a->x, a->z, ox, oz) < 1, "the Apache stays where it was parked");
+    o = game_parked();
+    CHECK(o && o->type == PLANE_A10 && world_dist(o->x, o->z, ax, az) < 1, "the A-10 stays parked on its spot");
+    for (int i = 0; i < 60 * 20 && G.mode == M_BOARD; i++) frame();
+    CHECK(G.mode == M_FLY && G.cam_shown == CAM_COCKPIT, "in the Apache's back seat (mode %d)", G.mode);
+    CHECK(a->eng_state[0] == SYS_OFF && a->park_brake, "the Apache is cold, ready to start");
+    /* walk back and take the A-10 again */
+    game_start_walk();
+    run(0.5f);
+    o = game_parked();
+    G.walk_x = o->x + cosf(o->heading) * -5.0; G.walk_z = o->z + sinf(o->heading) * 5.0;
+    run(0.4f);
+    CHECK(G.walk_target == WT_OTHER && strstr(G.walk_prompt, "A-10") != NULL, "beside the A-10: '%s'", G.walk_prompt);
+    press(BTN_CROSS);
+    run(0.2f);
+    CHECK(a->type == PLANE_A10 && G.mode == M_BOARD && game_parked() && game_parked()->type == PLANE_AH64, "and back to the A-10");
+    press(BTN_CIRCLE);
+    run(0.5f);
+    /* a save and load brings the Apache back beside it */
+    game_save();
+    CHECK(game_load(), "the game loads");
+    run(0.3f);
+    CHECK(game_parked() && game_parked()->type == PLANE_AH64, "after loading the Apache is parked beside the A-10 again");
+}
+
+/* Gull Coast: the Super Hornet waits at Gull Point beside the A-10 and the Apache; walk to it, board
+ * it and fly it off the coast base's runway */
+static void gull_f18_test(void)
+{
+    printf("the Super Hornet at Gull Point\n");
+    Aircraft *a = &G.ac;
+    int map0 = G.set.map;
+    game_title_map(MAP_COAST);
+    G.env.time = env_day(&G.env) * 86400.0 + 9.5 * 3600.0;
+    game_new();
+    run(0.5f);
+    Airport ap;
+    world_start_airport(&ap);
+    const Aircraft *h = NULL, *f = NULL;
+    for (int i = 0; game_parked_n(i); i++) {
+        if (game_parked_n(i)->type == PLANE_AH64) h = game_parked_n(i);
+        if (game_parked_n(i)->type == PLANE_F18) f = game_parked_n(i);
+    }
+    CHECK(world_map() == MAP_COAST && a->type == PLANE_A10 && h && f, "a new war on Gull Coast parks the Apache and the Super Hornet beside the A-10");
+    if (!f || !h) { game_title_map(map0); return; }
+    CHECK(world_dist(f->x, f->z, h->x, h->z) > 28 && world_dist(f->x, f->z, a->x, a->z) > 28, "each with room to its neighbours");
+    /* the three of them, from out in front */
+    game_start_walk();
+    run(0.5f);
+    {
+        double mx = (a->x + f->x) / 2, mz = (a->z + f->z) / 2;
+        G.walk_x = mx + sinf(a->heading) * 45 + cosf(a->heading) * 8;
+        G.walk_z = mz + cosf(a->heading) * 45 - sinf(a->heading) * 8;
+        G.walk_yaw = (float)atan2(mx - G.walk_x, mz - G.walk_z);
+        G.look_pitch = 0.05f;
+        run(0.3f);
+        snap("354_gull_point_three_aircraft");
+    }
+    /* walk to the Hornet */
+    double fx = f->x, fz = f->z;
+    G.walk_x = fx + cosf(f->heading) * -5.0; G.walk_z = fz + sinf(f->heading) * 5.0;
+    run(0.4f);
+    CHECK(G.walk_target == WT_OTHER && strstr(G.walk_prompt, "Super Hornet") != NULL, "beside the Super Hornet: '%s'", G.walk_prompt);
+    press(BTN_CROSS);
+    run(0.2f);
+    CHECK(a->type == PLANE_F18 && G.mode == M_BOARD && world_dist(a->x, a->z, fx, fz) < 1, "X takes the Super Hornet and starts up its ladder");
+    for (int i = 0; i < 60 * 20 && G.mode == M_BOARD; i++) frame();
+    CHECK(G.mode == M_FLY && a->type == PLANE_F18 && a->eng_state[0] == SYS_OFF, "in the Hornet's cockpit, cold and ready to start (mode %d)", G.mode);
+    snap("354b_gull_point_f18_cockpit");
+    /* and it flies from Gull Point */
+    game_place_ready(PLANE_F18);
+    run(0.3f);
+    a->park_brake = 0; a->throttle = 1; a->flaps = 1;
+    for (int i = 0; i < 60 * 60 && a->on_ground && !a->crashed; i++) {
+        in.ly = a->ias > PLANES[PLANE_F18].vr ? 0.6f : 0;
+        in.lx = 0;
+        frame();
+    }
+    in.ly = 0;
+    for (int i = 0; i < 60 * 8 && !a->crashed; i++) { steer(0.15f, 0); frame(); }
+    in.ly = in.lx = 0;
+    printf("  Hornet from Gull Point: %.0f m above the runway at %.0f knots\n", a->y - ap.elev, KT(a->ias));
+    CHECK(!a->on_ground && !a->crashed && a->y - ap.elev > 30, "the Super Hornet takes off from Gull Point (%.0f m up)", a->y - ap.elev);
+    G.mode = M_TITLE;
+    game_title_map(map0);
+}
+
 static void cold_ramp_test(const Airport *ap)
 {
     printf("cold and dark on the ramp\n");
@@ -7148,6 +7276,14 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "two")) {
+        Airport sap;
+        world_start_airport(&sap);
+        two_aircraft_test(&sap);
+        gull_f18_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
         /* a quick run of just the ejection and crash landing checks */
         Airport sap;
@@ -7797,6 +7933,8 @@ int main(int argc, char **argv)
     cold_ramp_test(&ap);
     pits_survey();
     board_types_test();
+    two_aircraft_test(&ap);
+    gull_f18_test();
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);

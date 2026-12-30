@@ -627,6 +627,7 @@ void view_draw(void)
     if (rp) replay_draw();              /* what flew then: bombs, missiles, MiGs, the blasts */
     if (m != M_TITLE && !rp) eject_draw();     /* the seat, the chute and the rescue helicopter */
     if (m != M_TITLE) traffic_draw();   /* other jets, trucks and people at the main base */
+    if (m != M_TITLE && !rp) game_draw_parked();   /* the A-10 or the Apache you're not flying, on the ramp */
     if (m != M_TITLE) flyers_draw();    /* other friendly aircraft in the sky */
     if (m != M_TITLE) crew_draw();      /* the fuel truck, the weapons cart and their crew */
     if (m != M_TITLE && !rp) tanker_draw();    /* Shell 1 and its boom */
@@ -692,7 +693,11 @@ void view_draw(void)
             model_draw_pilot(&xf, &pp);
         } else if (m == M_BOARD) model_draw_harness(&xf, game_strap_t());
     } else {
+        /* on foot or in the car the other aircraft on the ramp is often close too: yours in full
+           detail only once you're near it (60 fps on the Vita) */
+        if (m == M_WALK || m == M_DRIVE) model_set_far_dist(30.0f);
         model_draw_plane(a, &xf, 0, G.time_real);
+        model_set_far_dist(0);
         model_draw_nose_art(a, &xf);   /* from the Base Exchange: only on your own jet */
         damage_draw_plane(a, &xf, 0);
         model_draw_lights(a, &xf, G.time_real);
