@@ -1761,6 +1761,121 @@ static void beam(Cockpit *ck, const float *a, const float *b, float h, u32 col)
     mesh_slab(g_into ? g_into : &ck->fixed, p, d, col);
 }
 
+static void fpt(const Cockpit *ck, int fr, float x, float y, float z, float *o);
+/* ---------------------------------------------------------------- curved parts (the F/A-18E's)
+ * Smooth shading makes these read as round: each corner's normal is the surface's at that point,
+ * not the flat face's */
+
+/* a surface through a grid of nu x nv points (P[i * nv + j], in plane space), facing away from inside */
+static void surf(Cockpit *ck, int nu, int nv, float (*P)[3], const float *inside, u32 col)
+{
+    Mesh *m = g_into ? g_into : &ck->fixed;
+    int base = m->nv;
+    for (int i = 0; i < nu; i++)
+        for (int j = 0; j < nv; j++) {
+            const float *a = P[(i > 0 ? i - 1 : i) * nv + j], *b = P[(i < nu - 1 ? i + 1 : i) * nv + j];
+            const float *c = P[i * nv + (j > 0 ? j - 1 : j)], *d = P[i * nv + (j < nv - 1 ? j + 1 : j)];
+            float du[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, dv[3] = {d[0] - c[0], d[1] - c[1], d[2] - c[2]}, n[3];
+            v3_cross(n, du, dv);
+            const float *q = P[i * nv + j];
+            float out[3] = {q[0] - inside[0], q[1] - inside[1], q[2] - inside[2]};
+            if (v3_dot(n, out) < 0) { n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2]; }
+            v3_norm(n);
+            mesh_vert(m, q[0], q[1], q[2], n, 0, 0, col);
+        }
+    for (int i = 0; i + 1 < nu; i++)
+        for (int j = 0; j + 1 < nv; j++) {
+            int k0 = base + i * nv + j, k1 = k0 + nv, k2 = k1 + 1, k3 = k0 + 1;
+            const float *a = m->v[k0].p, *b = m->v[k1].p, *c = m->v[k2].p;
+            float t1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, t2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]}, tn[3];
+            v3_cross(tn, t1, t2);
+            float vn[3] = {m->v[k0].n[0] + m->v[k2].n[0], m->v[k0].n[1] + m->v[k2].n[1], m->v[k0].n[2] + m->v[k2].n[2]};
+            if (v3_dot(tn, vn) > 0) { mesh_tri(m, k0, k1, k2); mesh_tri(m, k0, k2, k3); }
+            else { mesh_tri(m, k0, k2, k1); mesh_tri(m, k0, k3, k2); }
+        }
+}
+
+/* a round tube of radius r through n points (a curved frame or rail) */
+#define TUBE_SIDES 6
+static void tube_path(Cockpit *ck, const float (*pts)[3], int n, float r, u32 col)
+{
+    static float P[40 * (TUBE_SIDES + 1)][3];
+    if (n > 40) n = 40;
+    for (int i = 0; i < n; i++) {
+        const float *a = pts[i > 0 ? i - 1 : i], *b = pts[i < n - 1 ? i + 1 : i];
+        float t[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, s0[3] = {0, 1, 0}, u[3], v[3];
+        if (fabsf(t[1]) > fabsf(t[0]) + fabsf(t[2])) { s0[0] = 1; s0[1] = 0; }
+        v3_cross(u, t, s0); v3_norm(u);
+        v3_cross(v, t, u); v3_norm(v);
+        for (int k = 0; k <= TUBE_SIDES; k++) {
+            float an = k * 2 * PI_F / TUBE_SIDES, ca = cosf(an) * r, sa = sinf(an) * r;
+            for (int q = 0; q < 3; q++) P[i * (TUBE_SIDES + 1) + k][q] = pts[i][q] + u[q] * ca + v[q] * sa;
+        }
+    }
+    /* each ring faces away from its own middle: done one ring pair at a time */
+    for (int i = 0; i + 1 < n; i++) {
+        float mid[3] = {(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2, (pts[i][2] + pts[i + 1][2]) / 2};
+        surf(ck, 2, TUBE_SIDES + 1, &P[i * (TUBE_SIDES + 1)], mid, col);
+    }
+}
+
+/* n points on a round arch from a to b through top (a half ellipse, a little full at the shoulders) */
+static void arch(const float *a, const float *b, const float *top, int n, float (*o)[3])
+{
+    for (int i = 0; i < n; i++) {
+        float th = PI_F * i / (n - 1), c = cosf(th), sn = powf(sinf(th), 0.8f);
+        for (int q = 0; q < 3; q++) {
+            float m = (a[q] + b[q]) / 2;
+            o[i][q] = m + (a[q] - b[q]) / 2 * c + (top[q] - m) * sn;
+        }
+    }
+}
+
+/* the Hornet's glareshield: a rounded hood over the panel, its lip curving back at the sides */
+static void build_f18_hood(Cockpit *ck, float hw)
+{
+    enum { NU = 15, NV = 7 };
+    float P[NU * NV][3];
+    /* the hood's section, front (at the windscreen) to the lip and under it, as (z, y) in the panel's frame */
+    static const float SEC[NV][2] = {{0.02f, 0.15f}, {0.015f, 0.172f}, {-0.03f, 0.184f}, {-0.075f, 0.18f},
+                                     {-0.105f, 0.168f}, {-0.117f, 0.152f}, {-0.1f, 0.143f}};
+    for (int i = 0; i < NU; i++) {
+        float x = (hw + 0.01f) * (2.0f * i / (NU - 1) - 1), f = x / (hw + 0.01f), f2 = f * f;
+        for (int j = 0; j < NV; j++) {
+            float z = SEC[j][0], y = SEC[j][1];
+            if (j >= 2) z += 0.07f * f2 * (j - 1) / (NV - 2);   /* the lip curves back toward the sides */
+            y += 0.012f * (1 - f2) - 0.008f * f2;              /* and the top is highest in the middle */
+            fpt(ck, FR_PANEL, x, y, z, P[i * NV + j]);
+        }
+    }
+    float in[3];
+    fpt(ck, FR_PANEL, 0, 0.12f, -0.02f, in);
+    surf(ck, NU, NV, P, in, RGB(18, 19, 20));
+}
+
+/* the Hornet's side walls: curving out from the floor and back in to the sill (tumblehome), with a
+ * round rail along the top */
+static void build_f18_walls(Cockpit *ck, float cw, float ysill, float yfl, float zb, float zf)
+{
+    enum { NZ = 6, NY = 7 };
+    float P[NZ * NY][3];
+    for (int side = -1; side <= 1; side += 2) {
+        for (int i = 0; i < NZ; i++) {
+            float z = zb + (zf - zb) * i / (NZ - 1);
+            for (int j = 0; j < NY; j++) {
+                float t = (float)j / (NY - 1), y = yfl + (ysill - yfl) * t;
+                float bulge = sinf(t * PI_F * 0.85f);             /* widest a little below the sill */
+                float x = side * (cw * 0.86f + cw * 0.15f * bulge);
+                P[i * NY + j][0] = x; P[i * NY + j][1] = y; P[i * NY + j][2] = z;
+            }
+        }
+        float out[3] = {side * 5.0f, (ysill + yfl) / 2, (zb + zf) / 2};
+        surf(ck, NZ, NY, P, out, RGB(70, 76, 78));
+        float rail[2][3] = {{side * cw * 0.97f, ysill, zb}, {side * cw * 0.97f, ysill, zf}};
+        tube_path(ck, rail, 2, 0.035f, RGB(40, 42, 44));
+    }
+}
+
 /* an instrument face: a square (w x h) on a frame at (cx, cy), facing the pilot, cz in front of
  * the frame's plane (negative is toward the pilot) */
 static void face_at(Cockpit *ck, int fr, int inst, float cx, float cy, float cz, float w, float h)
@@ -2043,8 +2158,11 @@ static void build(Cockpit *ck, int type)
 
     /* panel, glareshield (deep and black, like the real one), and below the panel so no gap shows */
     fbox(ck, FR_PANEL, 0, -0.025f, 0.015f, hw, 0.175f, 0.015f, panel);
-    fbox(ck, FR_PANEL, 0, 0.16f, -0.05f, hw + 0.01f, 0.01f, 0.065f, dark);
-    fbox(ck, FR_PANEL, 0, 0.151f, -0.112f, hw + 0.01f, 0.004f, 0.004f, RGB(30, 31, 32));   /* its front lip */
+    if (f18) build_f18_hood(ck, hw);
+    else {
+        fbox(ck, FR_PANEL, 0, 0.16f, -0.05f, hw + 0.01f, 0.01f, 0.065f, dark);
+        fbox(ck, FR_PANEL, 0, 0.151f, -0.112f, hw + 0.01f, 0.004f, 0.004f, RGB(30, 31, 32));   /* its front lip */
+    }
     fbox(ck, FR_PANEL, 0, -0.42f, 0.1f, hw, 0.22f, 0.1f, RGB(32, 34, 36));
     /* raised frames round the two displays */
     for (int side = -1; side <= 1; side += 2) {
@@ -2057,7 +2175,8 @@ static void build(Cockpit *ck, int type)
     }
     /* walls, floor, consoles */
     float zb = E[2] - 0.8f, zf = E[2] + 0.75f, ysill = E[1] - (ah ? 0.26f : 0.17f), yfl = E[1] - 0.95f;
-    for (int side = -1; side <= 1; side += 2) {
+    if (f18) build_f18_walls(ck, cw, ysill, yfl, zb, zf);
+    for (int side = -1; side <= 1 && !f18; side += 2) {
         fbox(ck, FR_PLANE, side * cw, (yfl + ysill) / 2, (zb + zf) / 2, 0.03f, (ysill - yfl) / 2, (zf - zb) / 2, wall);
         float a[3] = {side * cw * 0.97f, ysill, zb}, b[3] = {side * cw * 0.97f, ysill, zf};
         beam(ck, a, b, 0.04f, frame);
@@ -2066,6 +2185,14 @@ static void build(Cockpit *ck, int type)
     /* long side consoles, from beside the panel back past the seat */
     fbox(ck, FR_PEDESTAL, 0, -0.12f, -0.2f, 0.09f, 0.12f, 0.42f, RGB(50, 54, 56));
     fbox(ck, FR_RPED, 0, -0.12f, -0.2f, 0.09f, 0.12f, 0.42f, RGB(50, 54, 56));
+    if (f18)   /* round edges along the consoles' tops */
+        for (int s2 = 0; s2 < 2; s2++)
+            for (int e = -1; e <= 1; e += 2) {
+                float ed[2][3];
+                fpt(ck, s2 ? FR_RPED : FR_PEDESTAL, e * 0.09f, -0.004f, -0.62f, ed[0]);
+                fpt(ck, s2 ? FR_RPED : FR_PEDESTAL, e * 0.09f, -0.004f, 0.22f, ed[1]);
+                tube_path(ck, (const float (*)[3])ed, 2, 0.014f, RGB(50, 54, 56));
+            }
     /* centre pedestal under the panel, between the knees, with its keypad */
     fbox(ck, FR_PANEL, 0, -0.33f, -0.04f, 0.075f, 0.13f, 0.04f, RGB(38, 40, 42));
     if (!f18 && !ah) face_at(ck, FR_PANEL, I_CDU, 0, -0.31f, -0.08f, 0.13f, 0.13f);
@@ -2075,17 +2202,32 @@ static void build(Cockpit *ck, int type)
         float a[3], b[3], c[3], d[3];
         fpt(ck, FR_PANEL, -hw * 0.96f, 0.18f, -0.12f, a);
         fpt(ck, FR_PANEL, hw * 0.96f, 0.18f, -0.12f, b);
+        float f18w[15][3];
         c[0] = -0.3f; c[1] = E[1] + 0.25f; c[2] = E[2] + 0.3f;
         d[0] = 0.3f; d[1] = c[1]; d[2] = c[2];
-        beam(ck, a, c, 0.042f, frame);
-        beam(ck, b, d, 0.042f, frame);
-        beam(ck, c, d, 0.036f, frame);
+        if (f18) {
+            /* the Hornet's windscreen: one round arch from glareshield to glareshield */
+            float top[3] = {0, E[1] + 0.34f, E[2] + 0.46f}, w[15][3];
+            float wa[3] = {-cw * 0.95f, ysill + 0.035f, E[2] + 0.2f}, wb[3] = {cw * 0.95f, ysill + 0.035f, E[2] + 0.2f};
+            arch(wa, wb, top, 15, w);
+            tube_path(ck, (const float (*)[3])w, 15, 0.02f, frame);
+            memcpy(c, w[5], 12); memcpy(d, w[9], 12);   /* (for the glass) */
+            memcpy(f18w, w, sizeof f18w);
+        } else {
+            beam(ck, a, c, 0.042f, frame);
+            beam(ck, b, d, 0.042f, frame);
+            beam(ck, c, d, 0.036f, frame);
+        }
         /* the glass inside those frames: the windscreen, then the small side panels between its posts
          * and the canopy's front bow (corners: bottom front, bottom back / right, top back, top front) */
         {
             CockpitGlass *g = &ck->glass;
             float ra[3] = {-cw * 0.97f, ysill + 0.035f, E[2] + 0.29f}, rb[3] = {cw * 0.97f, ysill + 0.035f, E[2] + 0.29f};
             float ca[3] = {-0.3f, c[1] + 0.03f, E[2] + 0.27f}, cb[3] = {0.3f, c[1] + 0.03f, E[2] + 0.27f};
+            if (f18) {   /* the side glass runs from the glareshield's corners out to the arch's feet */
+                memcpy(ra, f18w[0], 12); memcpy(ca, f18w[2], 12);
+                memcpy(rb, f18w[14], 12); memcpy(cb, f18w[12], 12);
+            }
             memcpy(g->p[0][0], a, 12); memcpy(g->p[0][1], b, 12); memcpy(g->p[0][2], d, 12); memcpy(g->p[0][3], c, 12);
             memcpy(g->p[1][0], a, 12); memcpy(g->p[1][1], ra, 12); memcpy(g->p[1][2], ca, 12); memcpy(g->p[1][3], c, 12);
             memcpy(g->p[2][0], b, 12); memcpy(g->p[2][1], rb, 12); memcpy(g->p[2][2], cb, 12); memcpy(g->p[2][3], d, 12);
@@ -2101,11 +2243,22 @@ static void build(Cockpit *ck, int type)
             if (ck->hinge[2] > E[2] - 0.6f) ck->hinge[2] = E[2] - 1.2f;   /* keep it behind the seat */
             mesh_init(&ck->canopy, NULL, 0);
             g_into = &ck->canopy;
-            float zf2 = E[2] + 0.27f, zr = E[2] - 0.45f, zh = ck->hinge[2] + 0.12f, yr = ysill + 0.035f;
+            float zf2 = E[2] + (f18 ? 0.17f : 0.27f), zr = E[2] - 0.45f, zh = ck->hinge[2] + 0.12f, yr = ysill + 0.035f;
             float fb[4][3] = {{-cw * 0.97f, yr, zf2 + 0.02f}, {-0.3f, c[1] + 0.03f, zf2}, {0.3f, c[1] + 0.03f, zf2}, {cw * 0.97f, yr, zf2 + 0.02f}};
-            for (int i = 0; i < 3; i++) beam(ck, fb[i], fb[i + 1], 0.03f, frame);
             float p[4][3] = {{-cw * 0.97f, yr, zr}, {-0.26f, E[1] + 0.3f, zr}, {0.26f, E[1] + 0.3f, zr}, {cw * 0.97f, yr, zr}};
-            for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+            if (f18) {
+                /* the bubble canopy: its front and back bows are round arches over the head */
+                float w[15][3], t1[3] = {0, E[1] + 0.355f, E[2] + 0.44f}, t2[3] = {0, E[1] + 0.33f, zr};
+                arch(fb[0], fb[3], t1, 15, w);
+                tube_path(ck, (const float (*)[3])w, 15, 0.02f, frame);
+                memcpy(fb[1], w[5], 12); memcpy(fb[2], w[9], 12);
+                arch(p[0], p[3], t2, 15, w);
+                tube_path(ck, (const float (*)[3])w, 15, 0.03f, frame);
+                memcpy(p[1], w[5], 12); memcpy(p[2], w[9], 12);
+            } else {
+                for (int i = 0; i < 3; i++) beam(ck, fb[i], fb[i + 1], 0.03f, frame);
+                for (int i = 0; i < 3; i++) beam(ck, p[i], p[i + 1], 0.04f, frame);
+            }
             /* the canopy's glass: three panels (left side, top, right side) from the front bow to the bow
              * behind the seat, in the canopy's own space so they swing up with it */
             for (int i = 0; i < 3; i++) {
@@ -2118,7 +2271,8 @@ static void build(Cockpit *ck, int type)
             for (int side = -1; side <= 1; side += 2) {
                 /* the rail along the sill, and the frame's foot going back to the hinge */
                 float r0[3] = {side * cw * 0.97f, yr, zf2 + 0.02f}, r1[3] = {side * cw * 0.97f, yr, zh};
-                beam(ck, r0, r1, 0.025f, RGB(52, 54, 56));
+                if (f18) { float rl[2][3]; memcpy(rl[0], r0, 12); memcpy(rl[1], r1, 12); tube_path(ck, (const float (*)[3])rl, 2, 0.022f, RGB(52, 54, 56)); }
+                else beam(ck, r0, r1, 0.025f, RGB(52, 54, 56));
                 /* a handle on the inside of the left rail to pull it down with */
                 if (side < 0) fbox(ck, FR_PLANE, -cw * 0.9f, yr + 0.02f, E[2] + 0.05f, 0.012f, 0.03f, 0.06f, RGB(30, 30, 30));
             }
@@ -2142,9 +2296,23 @@ static void build(Cockpit *ck, int type)
         t0[0] = h0[0]; t0[2] = h0[2] - 0.035f;
         t0[1] = E[1] + (t0[2] - E[2]) * 0.141f;        /* tan 8 degrees: just above the heading tape */
         t1[0] = h1[0]; t1[1] = t0[1]; t1[2] = t0[2];
-        beam(ck, h0, t0, 0.012f, RGB(24, 25, 26));
-        beam(ck, h1, t1, 0.012f, RGB(24, 25, 26));
-        beam(ck, t0, t1, 0.01f, RGB(24, 25, 26));
+        if (f18) {
+            /* one thin round frame with rounded top corners */
+            float hp[10][3];
+            for (int i = 0; i < 5; i++) {   /* up the left post, round the corner */
+                float k = i / 4.0f, an = k * PI_F / 2, r = 0.04f;
+                hp[i][0] = t0[0] + r * (1 - cosf(an)); hp[i][2] = t0[2];
+                hp[i][1] = t0[1] - r * (1 - sinf(an));
+                hp[9 - i][0] = -hp[i][0]; hp[9 - i][1] = hp[i][1]; hp[9 - i][2] = hp[i][2];
+            }
+            float fr[12][3];
+            memcpy(fr[0], h0, 12); memcpy(&fr[1], hp, sizeof hp); memcpy(fr[11], h1, 12);
+            tube_path(ck, (const float (*)[3])fr, 12, 0.008f, RGB(24, 25, 26));
+        } else {
+            beam(ck, h0, t0, 0.012f, RGB(24, 25, 26));
+            beam(ck, h1, t1, 0.012f, RGB(24, 25, 26));
+            beam(ck, t0, t1, 0.01f, RGB(24, 25, 26));
+        }
         fbox(ck, FR_PLANE, 0, hb[1], hb[2] + 0.01f, hx + 0.015f, 0.012f, 0.035f, RGB(26, 27, 28));
         /* the keypad block in front of the HUD, and a small standby gauge on each side */
         if (!f18) fbox(ck, FR_PANEL, 0, 0.19f, -0.09f, 0.08f, 0.02f, 0.025f, RGB(26, 27, 28));
