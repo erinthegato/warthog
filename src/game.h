@@ -210,6 +210,10 @@ void game_sleep(void);                       /* the bed in your barracks room: e
 void game_open_store(void);                  /* the Base Exchange counter: the shop screen */
 int game_wake(void);                         /* start the day in your barracks room, if you can; 1 if you did */
 void game_start_board(void);                 /* walk to the ladder, climb up and strap in */
+/* how long this aircraft's boarding takes: the climb, the walk along the F-18's LEX before the
+ * cockpit, and all of stepping in (the walk included); and whether a ladder comes down first */
+void game_board_times(float *climb, float *walk, float *stepin);
+int game_board_has_ladder(void);
 float game_strap_t(void);                    /* 0..1 through strapping in */
 float game_tc(void);
 void game_tc_next(void);
@@ -258,6 +262,7 @@ void view_update(const Input *in, float dt);   /* move the cameras */
 void view_draw(void);                        /* draw the 3D picture for this frame */
 void view_cockpit_input(const Input *in, float dt); /* touching the cockpit */
 int view_in_cockpit(void);
+extern float view_test_board_outside[3];   /* tests: watch the boarding from here (plane space; all 0: from your eyes) */
 
 /* ui.c */
 void ui_hud(void);

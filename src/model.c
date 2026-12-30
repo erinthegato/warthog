@@ -422,6 +422,7 @@ static void init_meshes(PlaneModel *pm)
     mesh_init(&pm->trotor, NULL, R3D_TWO_SIDED);
     mesh_init(&pm->rotor_disc, NULL, R3D_HALF | R3D_TWO_SIDED | R3D_NO_ZWRITE);
     mesh_init(&pm->fus_in, NULL, 0);
+    mesh_init(&pm->fus_empty, NULL, 0);
 }
 
 /* the Apache: the Blender model, its rotors, and a faint disc where the blades blur */
@@ -461,6 +462,22 @@ static void build_ah64(PlaneModel *pm, const PlaneSpec *s, const A10Mesh *P, con
         float mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, mz = (a[2] + b[2] + c[2]) / 3;
         if (fabsf(mx) < 0.62f && my > -0.35f && my < 1.5f && mz > 0.8f && mz < AH64_BACK_PIT_Z) continue;
         mesh_tri(fi, f->idx[i], f->idx[i + 1], f->idx[i + 2]);
+    }
+    /* and with the back seat empty: all but the pilot's flight suit, helmet and sight */
+    Mesh *fe = &pm->fus_empty;
+    for (int i = 0; i < f->nv; i++) {
+        const MVert *v = &f->v[i];
+        int k = mesh_vert(fe, v->p[0], v->p[1], v->p[2], v->n, v->u, v->v, RGB(v->c[0], v->c[1], v->c[2]));
+        fe->v[k].glow = v->glow;
+    }
+    for (int i = 0; i + 2 < f->ni; i += 3) {
+        const MVert *va = &f->v[f->idx[i]];
+        const float *a = va->p, *b = f->v[f->idx[i + 1]].p, *c = f->v[f->idx[i + 2]].p;
+        float mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, mz = (a[2] + b[2] + c[2]) / 3;
+        unsigned col = (unsigned)va->c[0] << 16 | (unsigned)va->c[1] << 8 | va->c[2];
+        int crew = col == 0x666147 || col == 0x525442 || col == 0x292b24;
+        if (crew && fabsf(mx) < 0.3f && my > 0.1f && my < 1.2f && mz > 1.4f && mz < 2.2f) continue;
+        mesh_tri(fe, f->idx[i], f->idx[i + 1], f->idx[i + 2]);
     }
 }
 
@@ -1042,6 +1059,10 @@ static void draw_ladder(const Xform *xf);
 static float g_gun_spin;
 void model_set_gun_spin(float a) { g_gun_spin = a; }
 static float g_turret_az, g_turret_el;
+static const Aircraft *g_empty_ac;
+static void draw_f18_ladder(const Xform *xf);
+static void draw_ah_steps(const Xform *xf);
+void model_set_empty_seat(const Aircraft *a) { g_empty_ac = a; }
 void model_set_turret(float az, float el) { g_turret_az = az; g_turret_el = el; }
 
 void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time)
@@ -1064,7 +1085,9 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
 #endif
     /* (from the Apache's back seat the front cockpit, the nose and the turret are in view) */
     if (!inside || a->type == PLANE_AH64) {
-        mesh_draw(inside && pm->fus_in.ni ? &pm->fus_in : &pm->fus, xf);
+        const Mesh *fm = inside && pm->fus_in.ni ? &pm->fus_in : &pm->fus;
+        if (!inside && a == g_empty_ac && pm->fus_empty.ni) fm = &pm->fus_empty;
+        mesh_draw(fm, xf);
         if (!inside) mesh_draw(&pm->glass, xf);
         Xform t;
         if (pm->gun.nv && a->type == PLANE_AH64) {
@@ -1104,6 +1127,8 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
             mesh_draw(&pm->hook, &t);
         }
         if (near && a->type == PLANE_A10) draw_ladder(xf);
+        if (near && a->type == PLANE_F18) draw_f18_ladder(xf);
+        if (near && a->type == PLANE_AH64 && a->on_ground) draw_ah_steps(xf);
     }
     mesh_draw(&pm->wing, xf);
     draw_stores(pm, a, xf, hi);
@@ -1416,6 +1441,107 @@ static void draw_ladder(const Xform *xf)
         lad_xf(&s, xf, p, tilt);
         mesh_draw(&g_lad_sec[i], &s);
     }
+}
+
+/* The F/A-18E's ladder folds down from under the left LEX, just behind the cockpit: you climb onto
+ * the LEX and walk forward to the cockpit. The Apache's pilot climbs footholds on the right side of
+ * the fuselage, under the back seat's door. (Plane space, metres.) */
+static const float F18_LAD_TOP[3] = {-1.42f, 0.04f, 2.15f};
+static const float F18_LAD_FOOT[3] = {-1.70f, -1.97f, 2.15f};
+static const float AH_STEP_FOOT[3] = {0.72f, -1.93f, 1.6f};
+static const float AH_STEP_TOP[3] = {0.66f, -0.08f, 1.6f};
+static Mesh g_f18_lad, g_ah_steps;
+static int g_f18_lad_built, g_ah_steps_built;
+
+static void route_line(BoardRoute *r, const float *foot, const float *top, float side)
+{
+    memset(r, 0, sizeof *r);
+    float d[3] = {top[0] - foot[0], top[1] - foot[1], 0};
+    r->len = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    for (int i = 0; i < 3; i++) { r->foot[i] = foot[i]; r->up[i] = d[i] / r->len; }
+    /* out: square to up, away from the plane */
+    r->out[0] = side * r->up[1]; r->out[1] = -side * r->up[0]; r->out[2] = 0;
+    r->side = side;
+}
+
+void model_board_route(int type, BoardRoute *r)
+{
+    if (type == PLANE_F18) {
+        route_line(r, F18_LAD_FOOT, F18_LAD_TOP, -1);
+        r->len -= 0.3f;   /* the feet on the top rung but one */
+        r->lowered = 1;
+        /* up onto the LEX, along it, then onto the spine beside the cockpit */
+        r->nwalk = 2;
+        r->walk[0][0] = -1.12f; r->walk[0][1] = 0.12f; r->walk[0][2] = 2.25f;
+        r->walk[1][0] = -0.86f; r->walk[1][1] = 0.3f; r->walk[1][2] = 2.75f;
+        return;
+    }
+    if (type == PLANE_AH64) {
+        route_line(r, AH_STEP_FOOT, AH_STEP_TOP, 1);
+        return;
+    }
+    if (!g_lad_built) build_ladder();
+    memset(r, 0, sizeof *r);
+    for (int i = 0; i < 3; i++) { r->foot[i] = g_lad_foot[i]; r->up[i] = g_lad_up[i]; r->out[i] = g_lad_out[i]; }
+    r->len = g_lad_len - 0.62f;   /* the feet on the top rung but one */
+    r->side = -1;
+    r->lowered = 1;
+}
+
+static void build_f18_ladder(void)
+{
+    /* in its own space: x along the plane (rail to rail), y up the ladder (0 at the top), z out */
+    float d[2] = {F18_LAD_TOP[0] - F18_LAD_FOOT[0], F18_LAD_TOP[1] - F18_LAD_FOOT[1]};
+    float L = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    u32 rail = RGB(150, 154, 156), rung = RGB(64, 66, 66), pad = RGB(36, 36, 36);
+    Mesh *m = &g_f18_lad;
+    mesh_init(m, NULL, 0);
+    for (int e = -1; e <= 1; e += 2) {
+        mesh_box(m, e * 0.17f, -L / 2, 0, 0.014f, L / 2, 0.02f, rail);
+        mesh_box(m, e * 0.17f, -L + 0.02f, 0, 0.025f, 0.02f, 0.04f, pad);   /* rubber feet */
+    }
+    for (float y = -0.3f; y > -L + 0.1f; y -= 0.3f) mesh_box(m, 0, y, 0, 0.17f, 0.014f, 0.022f, rung);
+    /* the hinge block it swings from, up in the LEX */
+    mesh_box(m, 0, 0.02f, -0.04f, 0.2f, 0.025f, 0.05f, RGB(90, 94, 96));
+    g_f18_lad_built = 1;
+}
+
+/* the F-18's ladder: folded flat under the LEX, it swings down until its feet reach the ground */
+static void draw_f18_ladder(const Xform *xf)
+{
+    if (g_ladder <= 0.001f) return;
+    if (!g_f18_lad_built) build_f18_ladder();
+    float d[2] = {F18_LAD_TOP[0] - F18_LAD_FOOT[0], F18_LAD_TOP[1] - F18_LAD_FOOT[1]};
+    float tilt = atan2f(d[0], d[1]);
+    Xform s, sw;
+    lad_xf(&s, xf, F18_LAD_TOP, tilt);
+    /* folded, it lies along the LEX pointing back; it swings down about its top */
+    xf_local(&sw, &s, 0, 0, 0, 2, -(1 - smooth01(g_ladder)) * 1.5707963f);
+    mesh_draw(&g_f18_lad, &sw);
+}
+
+static void build_ah_steps(void)
+{
+    Mesh *m = &g_ah_steps;
+    mesh_init(m, NULL, 0);
+    u32 step = RGB(70, 72, 66), grip = RGB(40, 42, 40);
+    /* three footholds up the side, where the feet go, sticking out of the skin */
+    for (int i = 0; i < 3; i++) {
+        float s = 0.45f + i * 0.5f, k = s / 1.85f;
+        float x = AH_STEP_FOOT[0] + (AH_STEP_TOP[0] - AH_STEP_FOOT[0]) * k - 0.1f;
+        float y = AH_STEP_FOOT[1] + (AH_STEP_TOP[1] - AH_STEP_FOOT[1]) * k;
+        mesh_box(m, x, y - 0.02f, AH_STEP_FOOT[2], 0.07f, 0.012f, 0.09f, step);
+    }
+    /* a grab handle beside the door, and one under its sill */
+    mesh_box(m, 0.55f, 0.85f, 1.38f, 0.02f, 0.14f, 0.015f, grip);
+    mesh_box(m, 0.56f, 0.34f, 1.85f, 0.02f, 0.015f, 0.14f, grip);
+    g_ah_steps_built = 1;
+}
+
+static void draw_ah_steps(const Xform *xf)
+{
+    if (!g_ah_steps_built) build_ah_steps();
+    mesh_draw(&g_ah_steps, xf);
 }
 
 /* ---- the pilot ---- */

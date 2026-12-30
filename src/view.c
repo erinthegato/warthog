@@ -193,6 +193,8 @@ static void cam_drive(float dt)
 }
 
 /* boarding, seen from your own eyes the whole way: open the ladder, climb, step in, strap in */
+float view_test_board_outside[3];
+
 static void cam_board(const Aircraft *a)
 {
     static float look_y;
@@ -217,8 +219,22 @@ static void cam_board(const Aircraft *a)
         return;
     }
     look_y = 0;
+    if (view_test_board_outside[0] != 0 || view_test_board_outside[2] != 0) {
+        /* (the tests' pictures of the climb, from beside the plane) */
+        const float *o = view_test_board_outside;
+        double ex, ey, ez, tx, ty, tz;
+        ac_to_world(a, o[0], o[1], o[2], &ex, &ey, &ez);
+        ac_to_world(a, p->pos[0], p->pos[1] + 0.9f, p->pos[2], &tx, &ty, &tz);
+        float upv[3] = {0, 1, 0};
+        cam_look_at(ex, ey, ez, tx, ty, tz, upv, 1.0f);
+        return;
+    }
     /* from your own eyes: the head follows the body, and looks where each step needs */
     float k, head = 0, fwd = PILOT_EYE_FWD;
+    float t_climb, t_walk, t_step;
+    game_board_times(&t_climb, &t_walk, &t_step);
+    /* the part of stepping in that is over the cockpit's side (after the F-18's walk along the LEX) */
+    float kin = fminf(1.0f, fmaxf(0.0f, (G.board_t - t_walk) / fmaxf(0.1f, t_step - t_walk)));
     switch (G.board_phase) {
     case B_APPROACH:
         /* look up toward the ladder door as you get close */
@@ -231,13 +247,14 @@ static void cam_board(const Aircraft *a)
         break;
     case B_CLIMB:
         /* up the ladder, past your hands */
-        k = fminf(1.0f, G.board_t / 3.4f);
+        k = fminf(1.0f, G.board_t / t_climb);
         head = 0.35f + 0.25f * smoothf(k / 0.2f) - 0.8f * smoothf((k - 0.6f) / 0.4f);
         fwd = 0.08f;   /* your face is close to the ladder */
         break;
     case B_STEPIN:
         /* down into the cockpit, then up to the panel */
-        k = fminf(1.0f, G.board_t / 1.9f);
+        if (G.board_t < t_walk) { head = -0.45f; break; }   /* watch your feet on the LEX */
+        k = kin;
         head = -0.2f - 0.6f * smoothf(k / 0.4f) + 0.5f * smoothf((k - 0.7f) / 0.3f);
         break;
     }
@@ -248,7 +265,7 @@ static void cam_board(const Aircraft *a)
         /* the last moment lines up with the seat's view, so strapping in follows on smoothly */
         float ce[3];
         cockpit_eye(a->type, ce);
-        float u = smoothf((G.board_t / 1.9f - 0.6f) / 0.4f);
+        float u = smoothf((kin - 0.6f) / 0.4f);
         for (int i = 0; i < 3; i++) eye[i] += (ce[i] - eye[i]) * u;
         yaw += (0 - yaw) * u;
         pitch += (-0.3f - pitch) * u;
@@ -258,6 +275,15 @@ static void cam_board(const Aircraft *a)
     xf_local(&v1, &xf, 0, 0, 0, 1, yaw + G.look_yaw);
     xf_local(&v2, &v1, 0, 0, 0, 0, fmaxf(-1.4f, fminf(1.4f, pitch + G.look_pitch)));
     cam_from_xf(&v2, x, y, z, 1.1f, 0.04f);
+}
+
+/* stepping in: over the cockpit's side (and so the cockpit is drawn) */
+static int board_over_pit(void)
+{
+    float t_walk;
+    if (view_test_board_outside[0] != 0 || view_test_board_outside[2] != 0) return 0;
+    game_board_times(NULL, &t_walk, NULL);
+    return G.board_t > t_walk + BOARD_PIT_FROM;
 }
 
 static void cam_chase(const Aircraft *a)
@@ -558,6 +584,8 @@ void view_draw(void)
     Aircraft *a = rp ? replay_plane() : &G.ac;
     int m = g_view_mode;
     const R3DCam *c = &G.view;
+    /* nobody in the Apache's back seat while you're outside it or climbing in */
+    model_set_empty_seat(!rp && (m == M_WALK || m == M_DRIVE || m == M_BOARD) ? &G.ac : NULL);
 
     r3d_opt.affine = G.set.wobble;
     r3d_opt.snap = G.set.jitter;
@@ -624,7 +652,7 @@ void view_draw(void)
         int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
         model_draw_cabin(a, &xf, pax, G.cab_z);
     } else if ((m == M_FLY && G.cam_shown == CAM_COCKPIT && (!a->crashed || a->crashed == CRASH_SLIDE)) || (m == M_BOARD && G.board_phase >= B_STRAP) ||
-               (m == M_BOARD && G.board_phase == B_STEPIN && G.board_t > BOARD_PIT_FROM)) {
+               (m == M_BOARD && G.board_phase == B_STEPIN && board_over_pit())) {
         /* stepping over the sill you look down into the cockpit from above: the whole jet first,
          * then the cockpit's inside over it, then your own arms and legs */
         int stepin = m == M_BOARD && G.board_phase == B_STEPIN;
@@ -660,7 +688,7 @@ void view_draw(void)
         if (!stepin) damage_draw_glass(a, &xf); /* cracks from the hits */
         if (stepin) {
             PilotPose pp = G.pilot;
-            pp.first_person = 1;
+            pp.first_person = view_test_board_outside[0] == 0 && view_test_board_outside[2] == 0;
             model_draw_pilot(&xf, &pp);
         } else if (m == M_BOARD) model_draw_harness(&xf, game_strap_t());
     } else {
@@ -683,7 +711,7 @@ void view_draw(void)
         /* (the Apache's crew are part of its model) */
         if (m == M_BOARD) {
             PilotPose pp = G.pilot;
-            pp.first_person = 1;
+            pp.first_person = view_test_board_outside[0] == 0 && view_test_board_outside[2] == 0;
             model_draw_pilot(&xf, &pp);
         }
         if (m == M_WALK) draw_walker();

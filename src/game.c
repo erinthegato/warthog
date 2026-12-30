@@ -1573,10 +1573,9 @@ void game_start_walk(void)
         /* climb down the ladder on the left side and step away from it, facing away from the
          * plane; the ladder goes back up behind you */
         double x, y, z;
-        float foot[3], up[3], out[3];
-        model_ladder_point(0, foot);
-        model_ladder_dirs(up, out);
-        ac_to_world(a, foot[0] + out[0] * 1.1f, 0, foot[2], &x, &y, &z);
+        BoardRoute r;
+        model_board_route(a->type, &r);
+        ac_to_world(a, r.foot[0] + r.out[0] * 1.1f, 0, r.foot[2], &x, &y, &z);
         if (world_is_water(x, z)) {
             float side = s->fus_h * 0.5f + 1.8f;
             ac_to_world(a, side, 0, s->length * 0.12f, &x, &y, &z);
@@ -1587,7 +1586,7 @@ void game_start_walk(void)
         }
         G.walk_x = x; G.walk_z = z;
         G.walk_y = scene_ground(x, z);
-        G.walk_yaw = a->crashed ? a->heading + PI_F * 0.85f : a->heading - PI_F / 2;
+        G.walk_yaw = a->crashed ? a->heading + PI_F * 0.85f : a->heading + r.side * PI_F / 2;
         G.walk_jump = 0; G.walk_vy = 0;
         G.ladder = 1;
         set_ladder(0);
@@ -1643,13 +1642,14 @@ static void walk_targets(void)
         G.walk_target = WT_PLANE;
         best = dp;
         /* standing at the ladder: open it, or climb it once it is down */
-        float foot[3], up[3], out[3];
+        BoardRoute r;
         double fx, fy, fz;
-        model_ladder_point(0, foot);
-        model_ladder_dirs(up, out);
-        ac_to_world(&G.ac, foot[0] + out[0] * 0.6f, 0, foot[2], &fx, &fy, &fz);
-        if (world_dist(G.walk_x, G.walk_z, fx, fz) < 2.2)
-            snprintf(G.walk_prompt, sizeof G.walk_prompt, G.ladder > 0.5f ? "X: Climb the ladder" : "X: Open the boarding ladder");
+        model_board_route(G.ac.type, &r);
+        ac_to_world(&G.ac, r.foot[0] + r.out[0] * 0.6f, 0, r.foot[2], &fx, &fy, &fz);
+        if (world_dist(G.walk_x, G.walk_z, fx, fz) < 2.2) {
+            if (!r.lowered) snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb up to the door");
+            else snprintf(G.walk_prompt, sizeof G.walk_prompt, G.ladder > 0.5f ? "X: Climb the ladder" : "X: Open the boarding ladder");
+        }
         else
             snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb into the %s", s->name);
     }
@@ -1984,14 +1984,107 @@ static void world_to_plane(const Aircraft *a, double wx, double wy, double wz, f
     for (int i = 0; i < 3; i++) o[i] = (float)(d[0] * a->rot[i * 3] + d[1] * a->rot[i * 3 + 1] + d[2] * a->rot[i * 3 + 2]);
 }
 
+/* the way up into this aircraft (model.c knows where its ladder or footholds are) */
+static const BoardRoute *board_route(void)
+{
+    static BoardRoute r;
+    static int type = -1;
+    if (type != G.ac.type) { model_board_route(G.ac.type, &r); type = G.ac.type; }
+    return &r;
+}
+
+static void route_point(const BoardRoute *r, float s, float *p)
+{
+    for (int i = 0; i < 3; i++) p[i] = r->foot[i] + r->up[i] * s;
+}
+
 /* where you stand at the bottom of the ladder (plane space, on the ground) */
 static void ladder_stand(float *p)
 {
-    float up[3], out[3];
-    model_ladder_point(0, p);
-    model_ladder_dirs(up, out);
-    p[0] += out[0] * 0.9f;   /* a step back, so you can watch the ladder come down */
+    const BoardRoute *r = board_route();
+    memcpy(p, r->foot, sizeof r->foot);
+    p[0] += r->out[0] * 0.9f;   /* a step back, so you can watch the ladder come down */
 }
+
+/* the climb: the A-10's long ladder takes 3.4 s in 9 steps, a shorter one less */
+static float climb_time(void) { return fmaxf(2.2f, CLIMB_TIME * board_route()->len / 2.68f); }
+static int climb_steps(void) { return (int)fmaxf(5.0f, roundf(CLIMB_STEPS * board_route()->len / 2.68f)); }
+
+/* stepping in, from the top of the climb into the seat: key poses with the time to reach each */
+typedef struct { float p[3], yaw, lean, arm[2], leg[2], dur; int walk; } BoardKey;
+
+static int stepin_keys(BoardKey *k)
+{
+    const BoardRoute *r = board_route();
+    float side = r->side, face = -side * PI_F / 2, tilt = asinf(fabsf(r->up[0]));
+    PilotPose seat;
+    if (G.ac.type == PLANE_A10) model_seated_pose(&seat);
+    else {
+        float e[3];
+        ac_eye(G.ac.type, e);
+        model_seated_pose_at(&seat, e);
+    }
+    int n = 0;
+    BoardKey *q = &k[n++];
+    memset(q, 0, sizeof *q);
+    route_point(r, r->len, q->p);
+    q->p[0] += r->out[0] * 0.22f; q->p[2] += r->out[2] * 0.22f;
+    q->yaw = face; q->lean = -tilt;
+    q->arm[0] = q->arm[1] = 2.75f; q->leg[0] = q->leg[1] = 0.45f;
+    /* the F-18: off the ladder onto the LEX, and along it to the cockpit */
+    for (int i = 0; i < r->nwalk; i++) {
+        BoardKey *b = &k[n - 1];
+        q = &k[n++];
+        memset(q, 0, sizeof *q);
+        memcpy(q->p, r->walk[i], sizeof q->p);
+        float dx = q->p[0] - b->p[0], dz = q->p[2] - b->p[2], d = sqrtf(dx * dx + dz * dz);
+        q->yaw = i == 0 ? face * 0.6f : atan2f(dx, dz);
+        q->lean = i == 0 ? -0.4f : -0.15f;
+        q->arm[0] = i == 0 ? 1.4f : 0.25f; q->arm[1] = i == 0 ? 1.1f : 0.25f;
+        q->leg[0] = i == 0 ? 1.0f : 0.15f; q->leg[1] = i == 0 ? 0.3f : 0.15f;
+        q->dur = (i == 0 ? 0.6f : 0.25f) + d / 1.2f;
+        q->walk = i > 0;
+    }
+    /* a foot on the sill, stand in the seat, sit (the A-10's numbers, moved to each seat) */
+    static const float OFF[3][3] = {{0.6f, 1.08f, 0.08f}, {0.1f, 0.8f, 0.11f}, {0, 0, 0}};
+    /* the Apache's door is low under its roof: duck through it and crouch over the seat */
+    static const float OFF_AH[3][3] = {{0.6f, 0.98f, 0.0f}, {0.22f, 0.34f, 0.06f}, {0, 0, 0}};
+    int duck = G.ac.type == PLANE_AH64;
+    float yaw[3] = {face, -side * 0.35f, 0}, lean[3] = {-0.35f, -0.1f, 0.08f};
+    if (duck) { lean[0] = -0.95f; lean[1] = -0.55f; }
+    const float arm[3][2] = {{1.3f, 1.6f}, {0.7f, 0.9f}, {0.75f, 0.75f}};
+    const float leg[3][2] = {{0.2f, 1.1f}, {0.1f, 0.3f}, {1.45f, 1.45f}};
+    const float dur[3] = {0.35f * STEPIN_TIME, 0.35f * STEPIN_TIME, 0.3f * STEPIN_TIME};
+    for (int i = 0; i < 3; i++) {
+        q = &k[n++];
+        memset(q, 0, sizeof *q);
+        const float *o = duck ? OFF_AH[i] : OFF[i];
+        q->p[0] = seat.pos[0] + o[0] * -side;
+        q->p[1] = seat.pos[1] + o[1];
+        q->p[2] = seat.pos[2] + o[2];
+        q->yaw = yaw[i]; q->lean = lean[i];
+        memcpy(q->arm, arm[i], sizeof q->arm);
+        memcpy(q->leg, leg[i], sizeof q->leg);
+        q->dur = dur[i];
+    }
+    return n;
+}
+
+void game_board_times(float *climb, float *walk, float *stepin)
+{
+    BoardKey k[8];
+    int n = stepin_keys(k);
+    float w = 0, t = 0;
+    for (int i = 1; i < n; i++) {
+        t += k[i].dur;
+        if (i <= board_route()->nwalk) w = t;
+    }
+    if (climb) *climb = climb_time();
+    if (walk) *walk = w;
+    if (stepin) *stepin = t;
+}
+
+int game_board_has_ladder(void) { return board_route()->lowered; }
 
 float game_strap_t(void)
 {
@@ -2014,7 +2107,8 @@ void game_start_board(void)
     G.look_yaw = 0;   /* the look up or down you had while walking carries on, then eases back */
     G.autostart = 0;
     a->canopy_open = 1;
-    if (d > 0.05f && d < 5.0f && me[0] < -0.4f) {
+    const BoardRoute *r = board_route();
+    if (d > 0.05f && d < 5.0f && me[0] * r->side > 0.4f) {
         /* walk the last few steps to the ladder */
         G.board_phase = B_APPROACH;
         G.board_len = d / 1.5f + 0.4f;
@@ -2025,7 +2119,7 @@ void game_start_board(void)
         G.board_phase = B_APPROACH;
         G.board_len = 0;
         memcpy(G.board_from, stand, sizeof stand);
-        G.board_from_yaw = PI_F / 2;
+        G.board_from_yaw = -r->side * PI_F / 2;
     }
     G.mode = M_BOARD;
 }
@@ -2071,11 +2165,16 @@ static void board_update(const Input *in, float dt)
     float prev_t = G.board_t;
     G.board_t += dt;
     float t = G.board_t;
-    float stand[3], up[3], out[3];
+    float stand[3];
+    const BoardRoute *r = board_route();
+    const float *out = r->out;
     ladder_stand(stand);
-    model_ladder_dirs(up, out);
-    float tilt = asinf(up[0]);
-    float s_top = model_ladder_length() - 0.62f;   /* feet on the top rung but one */
+    float tilt = asinf(fabsf(r->up[0]));
+    float face = -r->side * PI_F / 2;   /* facing the plane */
+    float s_top = r->len;
+    float ctime = climb_time();
+    int csteps = climb_steps();
+    int up_next = !r->lowered ? B_CLIMB : G.ladder > 0.99f ? B_CLIMB : B_LADDER;
     p->lean = 0;
     p->arm[0] = p->arm[1] = 0;
     p->leg[0] = p->leg[1] = 0;
@@ -2083,7 +2182,7 @@ static void board_update(const Input *in, float dt)
     switch (G.board_phase) {
     case B_APPROACH: {
         float walk = G.board_len - 0.4f;
-        if (G.board_len <= 0) { board_next(G.ladder > 0.99f ? B_CLIMB : B_LADDER); break; }
+        if (G.board_len <= 0) { board_next(up_next); break; }
         float k = walk > 0 ? fminf(1.0f, t / walk) : 1.0f;
         lerpv(p->pos, G.board_from, stand, k);
         float dx = stand[0] - G.board_from[0], dz = stand[2] - G.board_from[2];
@@ -2099,66 +2198,68 @@ static void board_update(const Input *in, float dt)
         } else {
             /* face the plane */
             float tk = ease((t - walk) / 0.4f);
-            p->yaw = go + wrap_angle(PI_F / 2 - go) * tk;
+            p->yaw = go + wrap_angle(face - go) * tk;
         }
-        if (t >= G.board_len) board_next(G.ladder > 0.99f ? B_CLIMB : B_LADDER);
+        if (t >= G.board_len) board_next(up_next);
         break;
     }
     case B_LADDER:
         /* press the button on the side of the nose; the door opens and the ladder comes down */
         memcpy(p->pos, stand, sizeof stand);
-        p->yaw = PI_F / 2;
+        p->yaw = face;
         p->arm[1] = 1.7f * ease(t / 0.3f) * (1 - ease((t - 0.7f) / 0.3f));
         if (t > 0.25f && prev_t <= 0.25f) audio_play(SND_CLICK_BUTTON, 0.5f, 0.8f);
         if (G.ladder >= 1 && t > 1.0f) board_next(B_CLIMB);
         break;
     case B_CLIMB: {
-        float k = fminf(1.0f, t / CLIMB_TIME);
-        float ph = k * CLIMB_STEPS * PI_F;
+        float k = fminf(1.0f, t / ctime);
+        float ph = k * csteps * PI_F;
         /* up one rung at a time: quick lift, short pause */
-        float stepk = k * CLIMB_STEPS, whole = floorf(stepk), part = stepk - whole;
-        float s = (whole + ease(part * 1.4f)) / CLIMB_STEPS * s_top;
+        float stepk = k * csteps, whole = floorf(stepk), part = stepk - whole;
+        float s = (whole + ease(part * 1.4f)) / csteps * s_top;
         float off = 0.9f + (0.3f - 0.9f) * ease(k * 7);   /* step in close to the ladder */
         float base[3];
-        model_ladder_point(s, base);
+        route_point(r, s, base);
         for (int i = 0; i < 3; i++) p->pos[i] = base[i] + out[i] * off;
         p->pos[1] = base[1];
-        p->yaw = PI_F / 2;
+        p->yaw = face;
         p->lean = -tilt;
         float sw = sinf(ph);
         p->arm[0] = 2.75f + 0.3f * sw; p->arm[1] = 2.75f - 0.3f * sw;
         p->leg[0] = 0.45f + 0.45f * sw; p->leg[1] = 0.45f - 0.45f * sw;
-        if ((int)(prev_t / CLIMB_TIME * CLIMB_STEPS) != (int)(t / CLIMB_TIME * CLIMB_STEPS) && k < 1)
-            audio_play(SND_FOOTSTEP, 0.6f, 1.45f);   /* boots on the metal rungs */
-        if (t >= CLIMB_TIME) board_next(B_STEPIN);
+        if ((int)(prev_t / ctime * csteps) != (int)(t / ctime * csteps) && k < 1)
+            audio_play(SND_FOOTSTEP, 0.6f, r->lowered ? 1.45f : 1.15f);   /* boots on the metal rungs */
+        if (t >= ctime) board_next(B_STEPIN);
         break;
     }
     case B_STEPIN: {
-        /* over the side and into the seat: from the ladder, a foot on the sill, stand in the seat, sit */
-        float top[3];
-        model_ladder_point(s_top, top);
-        for (int i = 0; i < 3; i++) top[i] += out[i] * 0.22f;
-        top[1] -= out[1] * 0.22f;
-        static const float KT[4] = {0, 0.35f, 0.7f, 1.0f};
-        float kp[4][3] = {{0}, {-0.6f, 1.6f, 5.25f}, {-0.1f, 1.32f, 5.28f}, {0, 0.52f, 5.17f}};
-        memcpy(kp[0], top, sizeof top);
-        float kyaw[4] = {PI_F / 2, PI_F / 2, 0.35f, 0};
-        float klean[4] = {-tilt, -0.35f, -0.1f, 0.08f};
-        float karm[4][2] = {{2.75f, 2.75f}, {1.3f, 1.6f}, {0.7f, 0.9f}, {0.75f, 0.75f}};
-        float kleg[4][2] = {{0.45f, 0.45f}, {0.2f, 1.1f}, {0.1f, 0.3f}, {1.45f, 1.45f}};
-        float k = fminf(1.0f, t / STEPIN_TIME);
-        int i = k < KT[1] ? 0 : k < KT[2] ? 1 : 2;
-        float u = ease((k - KT[i]) / (KT[i + 1] - KT[i]));
-        lerpv(p->pos, kp[i], kp[i + 1], u);
-        p->yaw = kyaw[i] + (kyaw[i + 1] - kyaw[i]) * u;
-        p->lean = klean[i] + (klean[i + 1] - klean[i]) * u;
+        /* over the side and into the seat: from the top of the climb (along the F-18's LEX),
+         * a foot on the sill, stand in the seat, sit */
+        BoardKey k[8];
+        int n = stepin_keys(k), i = 0;
+        float t0 = 0;
+        while (i < n - 2 && t >= t0 + k[i + 1].dur) { t0 += k[i + 1].dur; i++; }
+        float u = ease((t - t0) / k[i + 1].dur);
+        const BoardKey *a0 = &k[i], *a1 = &k[i + 1];
+        lerpv(p->pos, a0->p, a1->p, u);
+        p->yaw = a0->yaw + wrap_angle(a1->yaw - a0->yaw) * u;
+        p->lean = a0->lean + (a1->lean - a0->lean) * u;
         for (int j = 0; j < 2; j++) {
-            p->arm[j] = karm[i][j] + (karm[i + 1][j] - karm[i][j]) * u;
-            p->leg[j] = kleg[i][j] + (kleg[i + 1][j] - kleg[i][j]) * u;
+            p->arm[j] = a0->arm[j] + (a1->arm[j] - a0->arm[j]) * u;
+            p->leg[j] = a0->leg[j] + (a1->leg[j] - a0->leg[j]) * u;
         }
-        if (k > 0.3f && prev_t / STEPIN_TIME <= 0.3f) audio_play(SND_FOOTSTEP, 0.45f, 1.2f);
-        if (k > 0.95f && prev_t / STEPIN_TIME <= 0.95f) audio_play(SND_FOOTSTEP, 0.35f, 0.8f);
-        if (t >= STEPIN_TIME) board_next(B_STRAP);
+        if (a1->walk) {
+            /* steps along the LEX */
+            float sw = sinf((t - t0) * 7.0f) * 0.45f;
+            p->leg[0] += sw; p->leg[1] -= sw;
+            p->arm[0] -= sw * 0.5f; p->arm[1] += sw * 0.5f;
+        }
+        float total = t0;
+        for (int j = i + 1; j < n; j++) total += k[j].dur;
+        /* a step lands at the end of each part */
+        float tend = t0 + k[i + 1].dur;
+        if (prev_t < tend - 0.1f && t >= tend - 0.1f) audio_play(SND_FOOTSTEP, 0.45f, i + 1 == n - 1 ? 0.8f : 1.2f);
+        if (t >= total) board_next(B_STRAP);
         break;
     }
     case B_STRAP: {

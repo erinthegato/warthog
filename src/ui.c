@@ -844,6 +844,8 @@ static void hud_board(void)
     int ph = G.board_phase;
     if (ph < 0 || ph > B_SETTLE) ph = 0;
     const char *t = STEP[ph];
+    if (!game_board_has_ladder() && ph == B_APPROACH) t = "Walking to the door";
+    if (G.ac.type == PLANE_F18 && ph == B_STEPIN) t = "Along the LEX and into the cockpit";
     float w = gfx_text_width(20, t) + 40;
     /* in the seat you look down at your lap, so the caption moves to the top */
     float y = ph >= B_STRAP ? 14 : SCREEN_H - 70;
