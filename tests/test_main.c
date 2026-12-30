@@ -2773,6 +2773,87 @@ static void threat_test(const Airport *ap)
 
 static int radio_said(const char *who, const char *text);
 /* ---- every flyable aircraft starts cold and dark on the ramp; the F/A-18E flies campaign sorties ---- */
+/* boarding each aircraft: the A-10's ladder, the F-18's ladder under the LEX and the walk along
+ * it, and the Apache's footholds up to its door; seen from beside the plane, then from your eyes */
+static void board_types_test(void)
+{
+    printf("boarding the A-10, the F-18 and the Apache\n");
+    static const int TYPES[3] = {PLANE_A10, PLANE_F18, PLANE_AH64};
+    static const char *NAME[3] = {"a10", "f18", "ah64"};
+    Aircraft *a = &G.ac;
+    G.env.time = env_day(&G.env) * 86400.0 + 10.5 * 3600.0;
+    game_new();
+    run(0.5f);
+    for (int ti = 0; ti < 3; ti++) {
+        int type = TYPES[ti];
+        if (a->type != type) CHECK(game_switch_plane(type), "%s can be picked at the main base", NAME[ti]);
+        run(0.5f);
+        BoardRoute r;
+        model_board_route(type, &r);
+        char nm[64];
+        for (int pass = 0; pass < 2; pass++) {
+            game_start_walk();
+            run(1.2f);
+            CHECK(G.mode == M_WALK && G.walk_target == WT_PLANE && (strstr(G.walk_prompt, "Climb") != NULL || strstr(G.walk_prompt, "ladder") != NULL),
+                  "%s: at the foot of the way up the prompt says so ('%s')", NAME[ti], G.walk_prompt);
+            if (pass == 0) {
+                view_test_board_outside[0] = r.side * 4.6f;
+                view_test_board_outside[1] = 0.9f;
+                view_test_board_outside[2] = r.foot[2] + 4.2f;
+            }
+            game_start_board();
+            CHECK(G.mode == M_BOARD, "%s: boarding starts", NAME[ti]);
+            float t_climb, t_walk, t_step;
+            game_board_times(&t_climb, &t_walk, &t_step);
+            int next = r.lowered ? 0 : 1;   /* the next picture: ladder, climb, LEX, sill, seat */
+            float t = 0, bad = 0;
+            static const char *SHOT[5] = {"ladder", "climb", "lex", "sill", "seat"};
+            while (G.mode == M_BOARD && t < 40) {
+                frame();
+                t += 1.0f / 60;
+                for (int i = 0; i < 3; i++) if (!isfinite(G.pilot.pos[i])) bad = 1;
+                int ph = G.board_phase, take = 0;
+                if (next == 0 && ph == B_LADDER && G.board_t > 0.9f) take = 1;
+                if (next == 1 && ph == B_CLIMB && G.board_t > t_climb * 0.55f) take = 1;
+                if (next == 2 && t_walk <= 0) next = 3;
+                if (next == 2 && ph == B_STEPIN && G.board_t > t_walk * 0.6f) take = 1;
+                if (next == 3 && ph == B_STEPIN && G.board_t > t_walk + (t_step - t_walk) * 0.25f) take = 1;
+                if (next == 4 && ph == B_STEPIN && G.board_t > t_walk + (t_step - t_walk) * 0.8f) take = 1;
+                if (take) {
+                    snprintf(nm, sizeof nm, "352_board_%s_%s_%d%s", NAME[ti], pass == 0 ? "out" : "eyes", next, SHOT[next]);
+                    snap(nm);
+                    next++;
+                }
+                if (pass == 0 && ph >= B_STRAP) break;
+            }
+            CHECK(!bad, "%s: the pilot's path has no holes in it", NAME[ti]);
+            if (pass == 0) {
+                memset(view_test_board_outside, 0, sizeof view_test_board_outside);
+                CHECK(G.mode == M_BOARD && G.board_phase >= B_STRAP, "%s: from the ground to the seat (phase %d after %.1f s)", NAME[ti], G.board_phase, t);
+                PilotPose seat;
+                float e[3];
+                ac_eye(type, e);
+                if (type == PLANE_A10) model_seated_pose(&seat);
+                else model_seated_pose_at(&seat, e);
+                float d = sqrtf((G.pilot.pos[0] - seat.pos[0]) * (G.pilot.pos[0] - seat.pos[0]) +
+                                (G.pilot.pos[1] - seat.pos[1]) * (G.pilot.pos[1] - seat.pos[1]) +
+                                (G.pilot.pos[2] - seat.pos[2]) * (G.pilot.pos[2] - seat.pos[2]));
+                CHECK(d < 0.25f, "%s: stepping in ends in the seat (%.2f m off)", NAME[ti], d);
+                printf("  %s: climb %.1f s, along the LEX %.1f s, step in %.1f s, in the seat after %.1f s\n",
+                       NAME[ti], t_climb, t_walk, t_step, t);
+                press(BTN_CIRCLE);
+                run(0.5f);
+            } else {
+                CHECK(G.mode == M_FLY && G.cam_shown == CAM_COCKPIT, "%s: boarding ends in the cockpit (mode %d, %.1f s)", NAME[ti], G.mode, t);
+                run(1.0f);
+                snprintf(nm, sizeof nm, "352_board_%s_eyes_9seated", NAME[ti]);
+                snap(nm);
+            }
+        }
+    }
+    memset(view_test_board_outside, 0, sizeof view_test_board_outside);
+}
+
 static void cold_ramp_test(const Airport *ap)
 {
     printf("cold and dark on the ramp\n");
@@ -7062,6 +7143,11 @@ int main(int argc, char **argv)
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "board")) {
+        board_types_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "eject")) {
         /* a quick run of just the ejection and crash landing checks */
         Airport sap;
@@ -7710,6 +7796,7 @@ int main(int argc, char **argv)
     towns_test();
     cold_ramp_test(&ap);
     pits_survey();
+    board_types_test();
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);

@@ -21,6 +21,7 @@ typedef struct {
     float gun_hinge[3];
     Mesh hook;         /* the F/A-18E's tailhook (empty on other planes) */
     float hook_hinge[3];
+    Mesh fus_empty;    /* the Apache without its pilot in the back seat (you're outside, or climbing in) */
     Mesh rotor, trotor, rotor_disc, fus_in;   /* the Apache's main and tail rotors, and the main rotor's blur */
     float rotor_hub[3], trotor_hub[3], gun_pivot[3];
     Mesh pylons;       /* the 11 weapon pylons (on the simple model they are part of the wing) */
@@ -71,6 +72,20 @@ void model_set_ladder(float t);
 void model_ladder_point(float s, float *p);
 void model_ladder_dirs(float *up, float *out);
 float model_ladder_length(void);
+
+/* the way up into each aircraft (plane space): a climb from foot, along up, len metres to where the
+ * feet step off (the A-10's and F-18's ladders, the Apache's footholds), facing the plane (out points
+ * away from it); then a few steps across the plane to the cockpit (the F-18's LEX) */
+typedef struct {
+    float foot[3], up[3], out[3], len;
+    float side;               /* -1 the climb is on the left, +1 on the right */
+    int nwalk;
+    float walk[3][3];         /* where the feet go after the climb, before the sill */
+    int lowered;              /* 1: a ladder that comes down first (0: footholds always there) */
+} BoardRoute;
+void model_board_route(int type, BoardRoute *r);
+/* this aircraft is drawn with its pilot's seat empty (the Apache's crew are part of its model) */
+void model_set_empty_seat(const Aircraft *a);
 
 /* the pilot, drawn in the plane's space. pos is the feet (the hips are 0.85 m above),
  * yaw turns about up (0 faces forward, + to the right), lean tips the body (- forward),
