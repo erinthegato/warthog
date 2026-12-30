@@ -6640,6 +6640,87 @@ static void exchange_test(const Airport *ap)
     run(0.2f);
 }
 
+/* the cockpit survey (WARTHOG_ONLY=pits, and part of the full run): in each aircraft, look all round the
+ * cockpit and find any control that something else in the cockpit covers in every view it shows in
+ * (a switch sunk inside its panel, or behind a console's edge). Pictures of each cockpit too. */
+static int pits_hidden(int type, int verbose)
+{
+    enum { MAXC = 400 };
+    static int seen[MAXC], clear[MAXC], act[MAXC], kind[MAXC];
+    memset(seen, 0, sizeof seen); memset(clear, 0, sizeof clear);
+    int n = 0;
+    for (float yaw = -1.5f; yaw <= 1.51f; yaw += 0.25f)
+        for (float pit = -1.1f; pit <= 0.41f; pit += 0.25f) {
+            look(yaw, pit);
+            cockpit_test_no_ctls = 1;
+            soft_draw = 1; frame(); soft_draw = 0;
+            cockpit_test_no_ctls = 0;
+            n = cockpit_ctl_count();
+            if (n > MAXC) n = MAXC;
+            for (int i = 0; i < n; i++) {
+                float sx, sy, d;
+                if (!cockpit_ctl_info(i, &act[i], &kind[i], &sx, &sy, &d)) continue;
+                if (sx < 20 || sy < 20 || sx > SCREEN_W - 20 || sy > SCREEN_H - 20) continue;
+                int px = (int)(sx * R3D_W / SCREEN_W), py = (int)(sy * R3D_H / SCREEN_H), open = 0;
+                for (int oy = -1; oy <= 1; oy++)
+                    for (int ox = -1; ox <= 1; ox++) {
+                        float z = r3d_depth_at(px + ox, py + oy);
+                        if (z < 0) return 0;   /* drawn on the GPU: can't tell */
+                        if (z > d - 0.012f) open = 1;
+                    }
+                seen[i]++;
+                if (open) clear[i]++;
+            }
+        }
+    int bad = 0;
+    for (int i = 0; i < n; i++) {
+        if (kind[i] == 8) continue;   /* K_HOT: a touch area on a screen, not a part */
+        if (seen[i] && !clear[i]) {
+            bad++;
+            if (verbose) printf("  %s: %s (control %d) is covered in all %d views it is in\n", PLANES[type].name, cockpit_action_name(act[i]), i, seen[i]);
+        } else if (!seen[i] && verbose) printf("  %s: %s (control %d) is never on the screen\n", PLANES[type].name, cockpit_action_name(act[i]), i);
+    }
+    return bad;
+}
+
+static void pits_survey(void)
+{
+    static const char *TN[NUM_PLANES] = {"a10", "f18", "ah64"};
+    static const struct { float yaw, pit; const char *what; } V[] = {
+        {0, -0.15f, "front"}, {0, -0.55f, "panel"}, {-0.75f, -0.7f, "left_console"}, {0.75f, -0.7f, "right_console"},
+        {-1.35f, -0.45f, "left_back"}, {1.35f, -0.45f, "right_back"}, {0, 0.35f, "up"}, {0, -0.95f, "low"}};
+    for (int t = 0; t < NUM_PLANES; t++) {
+        game_recover();
+        game_place_ready(t);
+        G.cam = G.cam_shown = CAM_COCKPIT;
+        run(1.0f);
+        for (int v = 0; v < (int)(sizeof V / sizeof V[0]); v++) {
+            look(V[v].yaw, V[v].pit);
+            run(0.05f);
+            char nm[64];
+            snprintf(nm, sizeof nm, "350_pit_%s_%s", TN[t], V[v].what);
+            clear_toasts();
+            snap(nm);
+        }
+        if (getenv("WARTHOG_PITZOOM")) {
+            /* close-ups all round, to look for parts out of line */
+            G.cock_zoom = G.cock_zoom_shown = 2.2f;
+            cockpit_test_no_ctls = getenv("WARTHOG_PITNOCTL") != NULL;   /* (a look at the fixed parts alone) */
+            for (float yaw = -1.4f; yaw <= 1.41f; yaw += 0.35f)
+                for (float pit = -1.0f; pit <= 0.01f; pit += 0.25f) {
+                    look(yaw, pit); clear_toasts(); run(0.05f);
+                    char nm[64];
+                    snprintf(nm, sizeof nm, "351_zoom_%s_%+03d_%+03d", TN[t], (int)(yaw * 100), (int)(pit * 100));
+                    snap(nm);
+                }
+            G.cock_zoom = G.cock_zoom_shown = 1; cockpit_test_no_ctls = 0;
+        }
+        int bad = pits_hidden(t, 1);
+        CHECK(bad == 0, "%s: %d cockpit control(s) are hidden behind other parts", PLANES[t].name, bad);
+    }
+    look(0, 0);
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -6743,6 +6824,11 @@ int main(int argc, char **argv)
     G.set.crew = 0;   /* the older checks want the loadout and fuel done at once; crew_test turns the crew on */
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "apache")) {
         apache_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "pits")) {
+        pits_survey();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -7406,6 +7492,7 @@ int main(int argc, char **argv)
     save_files_test();
     map_test();
     cold_ramp_test(&ap);
+    pits_survey();
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);

@@ -111,6 +111,9 @@ px16 *r3d_pixels(void);
 /* screen position of a world point; returns 0 if it is behind the eye.
  * sx, sy are in 480x272 pixels; depth is metres in front of the eye */
 int r3d_project(double x, double y, double z, float *sx, float *sy, float *depth);
+/* for the tests (drawing on the CPU only): how far in front of the eye the nearest thing drawn at
+ * that pixel (480x272) is, in metres; 1e9 if nothing, -1 if it can't be told */
+float r3d_depth_at(int x, int y);
 /* screen position of a point in the current model's space */
 int r3d_project_model(float x, float y, float z, float *sx, float *sy, float *depth);
 

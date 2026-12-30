@@ -76,6 +76,12 @@ int cockpit_mfd_osb(int osb, int *delta);
 void cockpit_mfd_draw_zoom(const Aircraft *a);
 /* where a control for an action is on the screen (the robot test taps it); 0 if not seen */
 int cockpit_find_action(int action, float *x, float *y);
+/* for the tests: every control of the cockpit drawn last frame (where it was on the screen, sy < 0 if not
+ * seen, and how far in front of the eye in metres); returns how many there are */
+int cockpit_ctl_count(void);
+extern int cockpit_test_no_ctls;   /* the tests: 1 leaves the controls' own parts out of the picture */
+const char *cockpit_action_name(int act);   /* "Gun arm", "Landing gear" */
+int cockpit_ctl_info(int i, int *action, int *kind, float *sx, float *sy, float *depth);
 
 /* the cockpit's glass as four-cornered panels (bilinear patches) in plane space: the windscreen,
  * its two small side panels, then the canopy's left, top and right panels. Corners go p00, p10, p11, p01.
