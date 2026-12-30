@@ -5,6 +5,7 @@
 #include "radio.h"
 #include "audio.h"
 #include "scene.h"
+#include "migs.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,12 +27,15 @@ static struct {
     int last_hits;
     float az, el;
     int was_alive;
+    int air;                    /* the MiG or enemy helicopter his gun is on (migs.c slot), or -1 */
+    int air_called[MAX_MIGS];   /* bandits already called out (cleared when the slot empties) */
 } GN;
 
 void gunner_reset(void)
 {
     memset(&GN, 0, sizeof GN);
     GN.target = -1;
+    GN.air = -1;
     GN.mode = GN_HOLD;
 }
 
@@ -45,11 +49,11 @@ const char *gunner_order_name(int o) { return o >= 0 && o < GO_COUNT ? NAMES[o] 
 
 static int apache(void) { return G.ac.type == PLANE_AH64; }
 
-/* the target as seen from the helicopter: distance, turret angles, and the clock bearing */
-static void bearing(const Target *t, float *dist, float *az, float *el, int *clock)
+/* a point as seen from the helicopter: distance, turret angles, and the clock bearing */
+static void bearing_at(double x, double y, double z, float *dist, float *az, float *el, int *clock)
 {
     const Aircraft *a = &G.ac;
-    double dx = t->x - a->x, dy = t->y + 1.2 - a->y, dz = t->z - a->z;
+    double dx = x - a->x, dy = y - a->y, dz = z - a->z;
     float r = (float)(dx * a->rot[0] + dy * a->rot[1] + dz * a->rot[2]);
     float u = (float)(dx * a->rot[3] + dy * a->rot[4] + dz * a->rot[5]);
     float f = (float)(dx * a->rot[6] + dy * a->rot[7] + dz * a->rot[8]);
@@ -63,6 +67,42 @@ static void bearing(const Target *t, float *dist, float *az, float *el, int *clo
     while (b >= 6.2831853f) b -= 6.2831853f;
     int c = (int)floorf(b / 0.5235988f + 0.5f) % 12;
     *clock = c == 0 ? 12 : c;
+}
+
+static void bearing(const Target *t, float *dist, float *az, float *el, int *clock)
+{
+    bearing_at(t->x, t->y + 1.2, t->z, dist, az, el, clock);
+}
+
+/* nothing but sky or air between the gunner and a point */
+static int clear_to(double x, double y, double z)
+{
+    const Aircraft *a = &G.ac;
+    for (int k = 1; k < 10; k++) {
+        double f = k / 10.0;
+        double px = a->x + (x - a->x) * f, pz = a->z + (z - a->z) * f, py = a->y + (y - a->y) * f;
+        if (scene_ground(px, pz) > py + 1) return 0;
+    }
+    return 1;
+}
+
+static int air_live(int i) { int s = migs_state(i); return s > 0 && s < 6; }   /* flying, even turning for home; not falling */
+
+/* the nearest MiG or enemy helicopter the turret can reach (110 degrees each side, 11 up), or -1 */
+static int nearest_air(float range)
+{
+    int best = -1;
+    float bd = range;
+    for (int i = 0; i < MAX_MIGS; i++) {
+        double p[3];
+        if (!air_live(i) || !migs_info(i, p, NULL)) continue;
+        float d, az, el; int c;
+        bearing_at(p[0], p[1], p[2], &d, &az, &el, &c);
+        if (d > bd || fabsf(az) > AZ_LIM || el > EL_UP + 0.03f || el < EL_DOWN) continue;
+        if (!clear_to(p[0], p[1], p[2])) continue;
+        bd = d; best = i;
+    }
+    return best;
 }
 
 /* can he see it? a few looks at the ground along the way */
@@ -239,6 +279,25 @@ void gunner_update(float dt)
             else GN.target = -1;
             GN.was_alive = GN.target >= 0;
         }
+        /* bandits: he calls each MiG or enemy helicopter once, as soon as it is inside 8 km */
+        for (int i = 0; i < MAX_MIGS; i++) {
+            double p[3];
+            int st = migs_info(i, p, NULL);
+            if (st == 0) { GN.air_called[i] = 0; continue; }
+            if (GN.air_called[i] || !air_live(i) || GN.said_t > 0) continue;
+            float d, az, el; int c;
+            bearing_at(p[0], p[1], p[2], &d, &az, &el, &c);
+            if (d > 8000) continue;
+            GN.air_called[i] = 1;
+            GN.said_t = 4;
+            char dw[32];
+            dist_words(d, dw, sizeof dw);
+            if (migs_is_helo(i)) radio_answer(0.1f, WHO, "Enemy helicopter, %s o'clock, %s! I can take him with the gun.", CLOCK[c], dw);
+            else radio_answer(0.1f, WHO, "Bandit! MiG, %s o'clock %s, %s. Get us low, behind something!", CLOCK[c], el > 0.15f ? "high" : "level", dw);
+            break;
+        }
+        /* weapons free, a MiG or helicopter in the turret's reach comes first: it can shoot back */
+        GN.air = GN.mode == GN_FREE ? nearest_air(GUN_RANGE) : -1;
         /* taking fire */
         int hits = weapons_hits_taken();
         if (hits > GN.last_hits && GN.said_t <= 0) { radio_answer(0.1f, WHO, "We're taking hits! Break, get us low!"); GN.said_t = 5; }
@@ -247,16 +306,32 @@ void gunner_update(float dt)
 
     /* the turret: on his target, or where your helmet looks, or straight ahead */
     float want_az = 0, want_el = -0.05f, dist = 1e9f;
-    if (GN.target >= 0) {
+    if (GN.air >= 0 && !air_live(GN.air)) GN.air = -1;
+    if (GN.air >= 0) {
+        /* lead it: where it will be when the rounds get there, against our own speed */
+        double p[3];
+        float v[3];
+        migs_info(GN.air, p, v);
+        float d0 = (float)sqrt((p[0] - a->x) * (p[0] - a->x) + (p[1] - a->y) * (p[1] - a->y) + (p[2] - a->z) * (p[2] - a->z));
+        float tof = d0 / 700.0f;
         int c;
-        bearing(&list[GN.target], &dist, &want_az, &want_el, &c);
-        /* lead it a little for the rounds' fall: aim higher with distance */
+        bearing_at(p[0] + (v[0] - a->vel[0]) * tof, p[1] + (v[1] - a->vel[1]) * tof, p[2] + (v[2] - a->vel[2]) * tof, &dist, &want_az, &want_el, &c);
         want_el += dist * 0.000012f + dist * dist * 0.0000000035f;
-    } else if (view_in_cockpit()) {
-        want_az = G.look_yaw;
-        want_el = G.look_pitch;
-        if (want_az > AZ_LIM) want_az = AZ_LIM;
-        if (want_az < -AZ_LIM) want_az = -AZ_LIM;
+        if (fabsf(want_az) > AZ_LIM || want_el > EL_UP + 0.05f) GN.air = -1;   /* the lead is past the turret's stops */
+    }
+    if (GN.air < 0) {
+        want_az = 0; want_el = -0.05f; dist = 1e9f;
+        if (GN.target >= 0) {
+            int c;
+            bearing(&list[GN.target], &dist, &want_az, &want_el, &c);
+            /* lead it a little for the rounds' fall: aim higher with distance */
+            want_el += dist * 0.000012f + dist * dist * 0.0000000035f;
+        } else if (view_in_cockpit()) {
+            want_az = G.look_yaw;
+            want_el = G.look_pitch;
+            if (want_az > AZ_LIM) want_az = AZ_LIM;
+            if (want_az < -AZ_LIM) want_az = -AZ_LIM;
+        }
     }
     if (a->on_ground) { want_az = 0; want_el = -0.1f; }   /* stowed on the ground */
     if (want_el > EL_UP) want_el = EL_UP;
@@ -269,7 +344,7 @@ void gunner_update(float dt)
     weapons_set_turret(GN.az, GN.el);
 
     /* shooting: in bursts, when he is allowed to and the turret is on */
-    int may = GN.mode != GN_HOLD && GN.target >= 0 && dist < GUN_RANGE && !a->on_ground && !a->crashed;
+    int may = GN.mode != GN_HOLD && (GN.target >= 0 || GN.air >= 0) && dist < GUN_RANGE && !a->on_ground && !a->crashed;
     if (may && !weapons_armed()) {
         if (GN.safe_said <= 0) { radio_answer(0.2f, WHO, "I've got a shot but master arm is safe."); GN.safe_said = 10; }
         may = 0;
@@ -282,7 +357,7 @@ void gunner_update(float dt)
     } else {
         GN.pause_t -= dt;
         if (on && GN.pause_t <= 0) {
-            GN.burst_t = 1.9f;   /* about 20 rounds */
+            GN.burst_t = GN.air >= 0 ? 1.2f : 1.9f;   /* about 20 rounds; shorter at something flying */
             GN.shot_at_t = 8;
             weapons_gunner_trigger(1);
         }

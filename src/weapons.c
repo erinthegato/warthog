@@ -1470,8 +1470,13 @@ static void update_missiles(float dt)
             coming = 1;
             /* flares or chaff go out by themselves once it is close; each pair may pull it away */
             if (jd < 3000 && m->t > 1 && cms) flare_now = 1;
+            /* a MiG's heat-seeker at the Apache down among the trees: the hot ground and the cooled
+               exhaust can make it lose the helicopter by itself */
+            if (m->mig && m->ir && apache() && a->agl < 30 && m->t > 1 && frand() < dt * 0.15f) {
+                m->decoyed = 1; m->dx = a->x + a->vel[0]; m->dy = a->y - 25; m->dz = a->z + a->vel[2];
+            }
             if ((jd < 3000 && m->t > 1 && TH.flare_t <= 0 && TH.flares > 0 && cms) || (manual && jd < 4000)) {   /* a pair goes out this frame */
-                float chance = m->ir ? 0.22f : 0.15f + (has_ecm() ? 0.12f : 0);
+                float chance = m->ir ? (apache() ? 0.3f : 0.22f) : 0.15f + (has_ecm() ? 0.12f : 0);
                 if (frand() < chance) { m->decoyed = 1; m->dx = a->x; m->dy = a->y - 5; m->dz = a->z; }
             }
             /* a hard turn at the last moment can make it overshoot */

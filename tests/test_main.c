@@ -2844,6 +2844,265 @@ static void point_jet_at(double x, double y, double z, float speed)
 
 static void clear_toasts(void) { for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0; }
 
+/* MiGs on the F/A-18E and the Apache (v0.86): raids on the Super Hornet past 12 km from the ship; for the
+ * Apache, MiGs that have to find a low helicopter first, a gunner who calls bandits and shoots helicopters */
+static int find_pause(const char *what);
+static int toast_has(const char *what);
+static int heard_radio(const char *what)
+{
+    for (int i = 0; i < CAMP_RADIO; i++) if (CAMP.radio[i].t > 0 && strstr(CAMP.radio[i].text, what)) return 1;
+    return 0;
+}
+static double hold_x, hold_z;
+static void hold_jet(double agl, float spd)
+{
+    Aircraft *a = &G.ac;
+    float hdg = atan2f(a->rot[6], a->rot[8]);
+    a->x = hold_x; a->z = hold_z;   /* stays on its spot: only the distance from the ship matters here */
+    a->y = world_height(a->x, a->z) + agl;
+    rot_from_hpb(a->rot, hdg, 0, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * spd;
+}
+static void jet_engines_on(void)
+{
+    Aircraft *a = &G.ac;
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+}
+static int mig_nearest(double *d_out)
+{
+    const Aircraft *a = &G.ac;
+    int best = -1;
+    double bd = 1e18, p[3];
+    for (int i = 0; i < MAX_MIGS; i++) {
+        int st = migs_info(i, p, NULL);
+        if (st <= 0 || st >= 6) continue;
+        double d = sqrt((p[0] - a->x) * (p[0] - a->x) + (p[1] - a->y) * (p[1] - a->y) + (p[2] - a->z) * (p[2] - a->z));
+        if (d < bd) { bd = d; best = i; }
+    }
+    if (d_out) *d_out = bd;
+    return best;
+}
+static int any_sees(void)
+{
+    for (int i = 0; i < MAX_MIGS; i++) if (migs_sees(i)) return 1;
+    return 0;
+}
+
+static void mig_f18_test(void)
+{
+    printf("migs on the F/A-18E\n");
+    Aircraft *a = &G.ac;
+    G.mode = M_TITLE;
+    G.practice = PR_NONE;
+    run(0.2f);
+    int cr = ui_title_row("Carrier (F/A-18E)");
+    CHECK(cr >= 0, "the main menu should have a Carrier row");
+    if (cr < 0) return;
+    tap(SCREEN_W / 2, 156 + cr * 34 + 17);
+    run(0.5f);
+    CHECK(a->type == PLANE_F18 && carrier_active(), "Carrier puts you in the Super Hornet at sea (type %d)", a->type);
+    if (a->type != PLANE_F18 || !carrier_active()) return;
+    CHECK(weapons_count(WPN_AIM9) == 4, "the Super Hornet carries four AIM-9s (%d)", weapons_count(WPN_AIM9));
+    double cx, cz;
+    float ch;
+    carrier_pos(&cx, &cz, &ch);
+    migs_reset();
+    migs_kills_reset();
+    carrier_set_approach(a, 900);   /* off the catapult */
+    jet_engines_on();
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+
+    /* 6 km from the ship: Magic warns you once, and nothing comes */
+    fly_at(cx + 6000, cz, 2500, cx, cz - 30000, 200);
+    hold_x = a->x; hold_z = a->z;
+    int told = 0;
+    for (int i = 0; i < 60 * 150; i++) {
+        hold_jet(2500, 200);
+        frame();
+        if (heard_radio("Past 12 km from the ship")) told = 1;
+    }
+    CHECK(told, "Magic says MiGs come past 12 km from the ship");
+    CHECK(!migs_active(), "close to the ship, no MiGs (%d)", migs_active());
+
+    /* 20 km out: a raid comes inside a couple of minutes */
+    fly_at(cx + 20000, cz, 2500, cx + 20000, cz - 30000, 200);
+    hold_x = a->x; hold_z = a->z;
+    int came = 0, said = 0;
+    for (int i = 0; i < 60 * 130 && !came; i++) {
+        hold_jet(2500, 200);
+        frame();
+        if (heard_radio("bandit") || heard_radio("Bandit")) said = 1;
+        if (migs_alive()) came = i;
+    }
+    for (int i = 0; i < 10; i++) { frame(); if (heard_radio("Select AIM-9")) said = 1; }
+    printf("  raid after %.0f s past 12 km: %d MiG(s)\n", came / 60.0f, migs_alive());
+    CHECK(came && migs_alive() >= 1, "past 12 km from the ship, MiGs come out to meet the Super Hornet");
+    CHECK(said, "Magic calls the raid with a direction and AIM-9");
+
+    /* they show on the HUD and the AIM-9 gets its tone */
+    double d;
+    int t = mig_nearest(&d);
+    CHECK(t >= 0, "a MiG to fight");
+    if (t < 0) return;
+    float hdg = atan2f(a->rot[6], a->rot[8]);
+    float s = sinf(hdg), c = cosf(hdg);
+    migs_test_place(t, a->x + s * 2500, a->y + 150, a->z + c * 2500, hdg, 3);
+    migs_test_flares(t, 0);
+    weapons_set_armed(1);
+    for (int i = 0; i < 10 && weapons_selected() != WPN_AIM9; i++) press(BTN_TRIANGLE);
+    CHECK(weapons_selected() == WPN_AIM9, "Triangle reaches the AIM-9s in the Super Hornet");
+    double mp[3];
+    for (int i = 0; i < 60 * 3 && migs_seeker() != 2; i++) { migs_info(t, mp, NULL); point_jet_at(mp[0], mp[1], mp[2], 200); frame(); }
+    CHECK(migs_seeker() == 2, "the AIM-9 growls on the MiG in the Super Hornet (%d)", migs_seeker());
+    for (int i = 0; i < 150; i++) { migs_info(t, mp, NULL); point_jet_at(mp[0], mp[1], mp[2], 200); frame(); }
+    clear_toasts(); frame();
+    snap("309_f18_aim9_tone");
+    press(BTN_CIRCLE);
+    for (int i = 0; i < 60 * 20 && migs_kills() == 0 && migs_aim9_flying(); i++) frame();
+    CHECK(migs_kills() == 1, "the Super Hornet's AIM-9 shoots the MiG down (kills %d)", migs_kills());
+
+    /* the pause menu's MiG practice is there in the Super Hornet too (once no MiGs are about) */
+    migs_reset();
+    press(BTN_START); run(0.1f);
+    CHECK(G.mode == M_PAUSE && find_pause("MiGs"), "the pause menu offers a MiG practice in the Super Hornet");
+    if (G.mode == M_PAUSE) press(BTN_CIRCLE);
+    run(0.1f);
+    weapons_set_armed(0);
+    migs_reset();
+    G.mode = M_TITLE;
+    G.practice = PR_NONE;
+    run(0.2f);
+}
+
+static void mig_apache_test(void)
+{
+    printf("migs on the Apache\n");
+    Aircraft *a = &G.ac;
+    int assist0 = G.set.assist, enemy0 = G.set.enemy;
+    if (getenv("WARTHOG_ENEMY")) G.set.enemy = atoi(getenv("WARTHOG_ENEMY"));   /* try Easy (0) or Hard (2) by hand */
+    G.set.assist = 0;
+    G.mode = M_TITLE;
+    G.practice = PR_NONE;
+    run(0.2f);
+    int r = ui_title_row("Apache (AH-64D)");
+    CHECK(r >= 0, "the main menu should have an Apache row");
+    if (r < 0) return;
+    tap(SCREEN_W / 2, 156 + r * 34 + 17);
+    run(0.5f);
+    CHECK(a->type == PLANE_AH64, "Apache puts you in the AH-64D (type %d)", a->type);
+    if (a->type != PLANE_AH64) return;
+    hold(BTN_UP, 2.5f);
+    run(6);
+    CHECK(!a->on_ground && !a->crashed, "the Apache is hovering");
+    migs_reset();
+    migs_kills_reset();
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+
+    /* the pause menu: Practice MiGs works in the Apache, with its own warning */
+    press(BTN_START); run(0.1f);
+    int found = G.mode == M_PAUSE && find_pause("MiGs");
+    CHECK(found, "the pause menu offers a MiG practice in the Apache");
+    if (found) press(BTN_CROSS);
+    run(0.2f);
+    if (G.mode == M_PAUSE) { press(BTN_CIRCLE); migs_practice(); }
+    CHECK(migs_alive() == 2, "two MiGs come for the Apache (%d)", migs_alive());
+    int warned = 0;
+    for (int i = 0; i < 6; i++) { frame(); if (heard_radio("Get low")) warned = 1; }
+    CHECK(warned, "Magic tells the Apache to get low");
+
+    /* hovering low, far off, they can't see you; the gunner calls them once they're close */
+    gunner_order(GO_FREE);
+    weapons_set_armed(1);
+    int saw_low = 0, called = 0;
+    double d = 1e9;
+    for (int i = 0; i < 60 * 40; i++) {
+        frame();
+        mig_nearest(&d);
+        if (d > 3500 && any_sees()) saw_low = 1;
+        if (heard_radio("Bandit! MiG")) called = 1;
+        if (d < 4500) break;
+    }
+    printf("  MiGs at %.0f m: seen while low and far %s, gunner called %s\n", d, saw_low ? "yes" : "no", called ? "yes" : "no");
+    CHECK(!saw_low, "a hovering Apache 8 m up isn't seen from far off");
+    CHECK(called, "the gunner calls the bandits");
+    clear_toasts(); frame();
+    {
+        int t = mig_nearest(NULL);
+        double p[3];
+        if (t >= 0 && migs_info(t, p, NULL)) {
+            float hdg = atan2f(a->rot[6], a->rot[8]);
+            look(wrap_angle_t(world_bearing(a->x, a->z, p[0], p[2]) - hdg), 0.15f);
+            frame();
+            snap("336_apache_mig_bandit");
+            look(0, 0);
+        }
+    }
+
+    /* climb up to 300 m and they see you at once */
+    double hx = a->x, hz = a->z, hy = a->y;
+    int seen_high = 0;
+    for (int i = 0; i < 60 * 3 && !seen_high; i++) {
+        a->y = world_height(a->x, a->z) + 300;
+        frame();
+        seen_high = any_sees();
+    }
+    CHECK(seen_high, "up at 300 m the MiGs see the Apache");
+    a->x = hx; a->z = hz; a->y = hy;
+    memset(a->vel, 0, sizeof a->vel);
+
+    /* the fight: stay low; they get shots, the flares and the hill work, the gunner fights back */
+    migs_reset();
+    {
+        float hdg = atan2f(a->rot[6], a->rot[8]);
+        migs_spawn(2, a->x + sinf(hdg) * 14000, a->z + cosf(hdg) * 14000, hdg + 3.14159f);
+    }
+    int launches0 = weapons_launches(), hits0 = weapons_hits_taken(), rounds0 = weapons_gun_rounds();
+    int downs = 0;
+    for (int i = 0; i < 60 * 180 && !a->crashed && migs_active(); i++) {
+        frame();
+        for (int m = 0; m < MAX_MIGS; m++) if (migs_info(m, NULL, NULL) == 6) downs = 1;
+    }
+    printf("  3 min low against two MiGs: %d missiles at you, %d hits, damage %.0f%%, %s, gunner fired %d rounds, MiG kills %d\n",
+           weapons_launches() - launches0, weapons_hits_taken() - hits0, weapons_damage(), a->crashed ? "shot down" : "still flying",
+           rounds0 - weapons_gun_rounds(), migs_kills());
+    if (G.set.enemy <= 1) CHECK(!a->crashed, "a low Apache can live through a MiG pass (%s)", a->crash_reason);
+    if (a->crashed) { G.set.assist = assist0; G.set.enemy = enemy0; G.mode = M_TITLE; G.practice = PR_NONE; run(0.2f); return; }
+    CHECK(!downs || migs_kills() > 0, "no MiG flies into the ground chasing a low Apache");
+    if (G.set.enemy == 1) CHECK(weapons_launches() > launches0 || weapons_hits_taken() > hits0, "on Normal the MiGs still make it a fight");
+
+    /* an enemy helicopter: the gunner takes it with the 30 mm */
+    migs_reset();
+    migs_kills_reset();
+    weapons_repair();
+    {
+        float hdg = atan2f(a->rot[6], a->rot[8]);
+        migs_spawn_helos(1, a->x + sinf(hdg) * 1500, a->z + cosf(hdg) * 1500, a->x, a->z);
+    }
+    printf("  after the MiG fight: %.0f m up, %.1f m/s\n", a->agl, ac_speed(a));
+    double px = a->x, pz = a->z, py = world_height(a->x, a->z) + PLANES[PLANE_AH64].gear_h + 12;
+    int r1 = weapons_gun_rounds(), shot = 0;
+    for (int i = 0; i < 60 * 30 && migs_kills() == 0 && !a->crashed; i++) {
+        a->x = px; a->z = pz; a->y = py;   /* a steady hover: this is about the gunner */
+        memset(a->vel, 0, sizeof a->vel);
+        frame();
+        if (!shot && weapons_gun_rounds() < r1 - 10) { shot = 1; clear_toasts(); snap("337_apache_gunner_helo"); }
+    }
+    printf("  enemy helicopter: gunner fired %d rounds, kills %d, %s %s\n", r1 - weapons_gun_rounds(), migs_kills(), a->crashed ? "crashed:" : "flying", a->crashed ? a->crash_reason : "");
+    CHECK(weapons_gun_rounds() < r1, "the gunner fires at the enemy helicopter");
+    CHECK(migs_kills() == 1, "his 30 mm shoots the helicopter down (%d)", migs_kills());
+
+    gunner_order(GO_HOLD);
+    weapons_set_armed(0);
+    migs_reset();
+    G.set.assist = assist0;
+    G.set.enemy = enemy0;
+    G.mode = M_TITLE;
+    G.practice = PR_NONE;
+    run(0.2f);
+}
+
 static void mig_test(const Airport *ap)
 {
     Aircraft *a = &G.ac;
@@ -6290,7 +6549,11 @@ int main(int argc, char **argv)
         world_start_airport(&hap);
         heli_physics_test(&hap);
     }
-    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "carrier")) {
+    if (!getenv("WARTHOG_ONLY") || !strcmp(getenv("WARTHOG_ONLY"), "migtypes")) {
+        mig_f18_test();
+        mig_apache_test();
+    }
+    if (getenv("WARTHOG_ONLY") && (!strcmp(getenv("WARTHOG_ONLY"), "carrier") || !strcmp(getenv("WARTHOG_ONLY"), "migtypes"))) {
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }

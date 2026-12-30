@@ -1061,7 +1061,7 @@ static int pause_items(Item *it)
     if (eject_down()) ADD(P_PICKUP, "Get picked up now", 1);
     else if ((G.back_mode == M_WALK || G.back_mode == M_DRIVE) && G.ac.crashed && !eject_active()) ADD(P_NEWJET, "New jet at the base", 1);
     if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active()) ADD(P_EJECT, "Eject!", 1);
-    if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && G.ac.type == PLANE_A10 && !eject_active() && !migs_alive())
+    if (G.back_mode == M_FLY && !G.ac.on_ground && !G.ac.crashed && !eject_active() && !migs_alive())
         if (!training_active()) ADD(P_MIGS, "Practice: MiGs attack", 1);
     ADD(P_MAP, "World map", 1);
     ADD(P_SETTINGS, "Settings", 1);
