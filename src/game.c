@@ -338,6 +338,9 @@ static void reset_view(void)
     scene_reset();
 }
 
+static int g_park_on;
+static void park_partner(const Airport *ap);
+
 int game_load(void)
 {
     SaveData d;
@@ -360,6 +363,11 @@ int game_load(void)
     reset_view();
     weapons_reset();
     campaign_load();
+    {
+        Airport hap;
+        g_park_on = 0;
+        if (airport_by_id(G.home_cell, &hap)) park_partner(&hap);
+    }
     bx_seed(CAMP.score);   /* a war from before the Base Exchange opened: what it has earned so far */
     if (CAMP.over) { G.mode = M_WAREND; G.cursor2 = 0; }   /* a finished war: its end screen, then a new one */
     else game_wake();   /* parked at base with no sortie on: the day starts in your barracks room */
@@ -465,11 +473,117 @@ static void go_cold(void)
     G.autostart = 0;
 }
 
+/* ------------------------------------------------------------------ the other aircraft on the ramp */
+
+/* at the main base every aircraft you can fly waits on the flight line: yours on the ramp spot, the
+ * others cold and dark beside it, further down the line (clear of the AI jets' parking row): the
+ * A-10 and the Apache, and on Gull Coast, with the sea next door, the Super Hornet too. Walk up to
+ * one and it's yours instead; the one you leave stays parked in its place */
+#define MAX_PARK 2
+static Aircraft g_park[MAX_PARK];
+static int g_walk_park;   /* which one the walk prompt is for */
+#define PARK_GAP 34.0     /* metres down the flight line: the A-10's wings and the Apache's rotor clear */
+
+static void park_partner(const Airport *ap)
+{
+    g_park_on = 0;
+    if (!ap || !airport_has_base(ap) || G.practice) return;
+    int types[3], nt = 0;
+    types[nt++] = PLANE_A10;
+    types[nt++] = PLANE_AH64;
+    if (world_map() == MAP_COAST) types[nt++] = PLANE_F18;
+    AirportSpot r = airport_spot_ramp(ap);
+    int slot = 0;
+    for (int i = 0; i < nt && g_park_on < MAX_PARK; i++) {
+        int type = types[i];
+        if (type == G.ac.type) continue;
+        double x = 0, z = 0;
+        for (; slot < 4; slot++) {   /* the next spot down the line that isn't where you are */
+            airport_point(ap, r.along + PARK_GAP * slot, r.across, &x, &z);
+            if (world_dist(x, z, G.ac.x, G.ac.z) > 20) break;
+        }
+        if (slot >= 4) break;
+        slot++;
+        Aircraft *p = &g_park[g_park_on];
+        ac_init(p, type, x, z, wrap_angle(ap->hdg - PI_F / 2));
+        p->fuel = PLANES[type].fuel_max * 0.8f;
+        ac_cold(p);
+        p->park_brake = 1;
+        g_park_on++;
+    }
+}
+
+const Aircraft *game_parked_n(int i) { return i >= 0 && i < g_park_on && !G.practice ? &g_park[i] : NULL; }
+const Aircraft *game_parked(void) { return game_parked_n(0); }
+
+void game_draw_parked(void)
+{
+    if (G.practice) return;
+    const R3DCam *cam = r3d_camera();
+    const Aircraft *was = model_empty_seat();
+    for (int i = 0; i < g_park_on; i++) {
+        const Aircraft *p = &g_park[i];
+        Xform xf;
+        xf.x = p->x; xf.y = p->y; xf.z = p->z;
+        memcpy(xf.rot, p->rot, sizeof xf.rot);
+        double dx = xf.x - cam->x, dz = xf.z - cam->z;
+        if (dx * dx + dz * dz > 9000.0 * 9000.0) continue;
+        model_set_far_dist(26.0f);   /* the full model only close up: 60 fps on the Vita */
+        model_set_empty_seat(p);     /* nobody in it */
+        model_draw_plane(p, &xf, 0, G.time_real);
+    }
+    model_set_empty_seat(was);
+    model_set_far_dist(0);
+}
+
+/* is (x, z) inside one of the parked aircraft's bodies (with pad metres round it)? */
+static int inside_parked(double x, double z, float pad)
+{
+    if (G.practice) return 0;
+    for (int i = 0; i < g_park_on; i++) {
+        const Aircraft *a = &g_park[i];
+        const PlaneSpec *s = &PLANES[a->type];
+        double dx = x - a->x, dz = z - a->z;
+        float sh = sinf(a->heading), ch = cosf(a->heading);
+        double along = dx * sh + dz * ch, across = dx * ch - dz * sh;
+        if (fabs(across) < s->fus_h * 0.55 + pad && fabs(along) < s->length * 0.5 + pad) return 1;
+    }
+    return 0;
+}
+
+static const char *short_name(int type) { return type == PLANE_AH64 ? "Apache" : type == PLANE_F18 ? "Super Hornet" : PLANES[type].name; }
+
+int game_take_parked(void)
+{
+    int i = g_walk_park;
+    if (i < 0 || i >= g_park_on || G.practice) return 0;
+    Aircraft *a = &G.ac;
+    if (!a->on_ground || a->crashed || ac_speed(a) > 0.5f) return 0;
+    Aircraft mine = *a;
+    /* your aircraft as you leave it: everything off, brake on */
+    ac_cold(&mine);
+    mine.park_brake = 1;
+    mine.throttle = 0;
+    *a = g_park[i];
+    g_park[i] = mine;
+    panels_cold_type(a->type);
+    if (PLANES[a->type].heli && G.set.assist == 0) a->throttle = 0.5f;   /* easy flying: the collective rests at hold */
+    a->park_brake = 1;
+    G.autostart = 0;
+    weapons_set_armed(0);
+    weapons_rearm();
+    G.chase_hdg = a->heading;
+    toast(RGB(150, 255, 170), "You take the %s. The %s stays on the ramp.", short_name(a->type), short_name(mine.type));
+    game_save();
+    return 1;
+}
+
 /* a fresh aircraft waiting cold and dark on the ramp at that airport */
 static void place_cold_on_ramp(const Airport *ap, int type, float fuel_frac)
 {
     place_at(ap, type, fuel_frac, 1);
     go_cold();
+    park_partner(ap);
 }
 
 void game_new(void)
@@ -494,6 +608,7 @@ void game_new(void)
     flyers_reset();
     tanker_reset();
     go_cold();                   /* cold and dark on the ramp: every switch off, battery too; you start it */
+    park_partner(&ap);           /* and the Apache beside it */
     env_init(&G.env, 8.0 * 3600.0);
     G.env.mode = G.set.weather;
     G.money = 600;
@@ -1653,6 +1768,16 @@ static void walk_targets(void)
         else
             snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Climb into the %s", s->name);
     }
+    for (int i = 0; i < g_park_on && G.ac.on_ground && !G.practice; i++) {
+        const Aircraft *p = &g_park[i];
+        double d = world_dist(G.walk_x, G.walk_z, p->x, p->z);
+        if (d < fmax(PLANES[p->type].length * 0.6, 6.0) + 3 && d < best) {
+            best = d;
+            G.walk_target = WT_OTHER;
+            g_walk_park = i;
+            snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Fly the %s instead", short_name(p->type));
+        }
+    }
     if (G.car_placed) {
         double dx, dz;
         car_door(&dx, &dz);
@@ -1706,7 +1831,7 @@ static void car_get_out(void)
     float sy = sinf(G.car_yaw), cy = cosf(G.car_yaw);
     for (int side = -1; side <= 1; side += 2) {
         double x = G.car_x + side * cy * 1.6, z = G.car_z - side * sy * 1.6;
-        if (world_is_water(x, z) || in_building(x, z, 0.3f, 0) || inside_plane(x, z, 0.3f)) continue;
+        if (world_is_water(x, z) || in_building(x, z, 0.3f, 0) || inside_plane(x, z, 0.3f) || inside_parked(x, z, 0.3f)) continue;
         G.walk_x = x; G.walk_z = z;
         break;
     }
@@ -1742,7 +1867,7 @@ static int car_fits(double x, double z, float yaw)
     static const float P[5][2] = {{0, 0}, {-0.9f, 2.15f}, {0.9f, 2.15f}, {-0.9f, -2.15f}, {0.9f, -2.15f}};
     for (int i = 0; i < 5; i++) {
         double px = x + cy * P[i][0] + sy * P[i][1], pz = z - sy * P[i][0] + cy * P[i][1];
-        if (world_is_water(px, pz) || in_building(px, pz, 0.1f, 1) || inside_plane(px, pz, 0.4f)) return 0;
+        if (world_is_water(px, pz) || in_building(px, pz, 0.1f, 1) || inside_plane(px, pz, 0.4f) || inside_parked(px, pz, 0.4f)) return 0;
     }
     return 1;
 }
@@ -1825,6 +1950,7 @@ static void walk_update(const Input *in, float dt)
         if (b == HB_HUB || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) {
             if (G.walk_target == WT_PLANE) game_start_board();
+            else if (G.walk_target == WT_OTHER) { if (game_take_parked()) game_start_board(); }
             else if (G.walk_target == WT_HELO) eject_board();
             else if (G.walk_target == WT_CAR) car_get_in();
             else if (G.walk_target == WT_HQ) hq_open();
@@ -1850,7 +1976,7 @@ static void walk_update(const Input *in, float dt)
     double tries[3][2] = {{mx, mz}, {mx, 0}, {0, mz}};
     for (int i = 0; i < 3; i++) {
         double nx = G.walk_x + tries[i][0], nz = G.walk_z + tries[i][1];
-        if (world_is_water(nx, nz) || inside_plane(nx, nz, 0.3f)) continue;
+        if (world_is_water(nx, nz) || inside_plane(nx, nz, 0.3f) || inside_parked(nx, nz, 0.3f)) continue;
         if (in_building(nx, nz, 0.3f, 0) || in_car(nx, nz, 0.25f)) continue;
         /* on the airfield and at the main base you can go anywhere; elsewhere stay near the jet */
         Airport near;
@@ -1873,6 +1999,7 @@ static void walk_update(const Input *in, float dt)
     if (in->pressed & BTN_CROSS) {
         switch (G.walk_target) {
         case WT_PLANE: game_start_board(); break;
+        case WT_OTHER: if (game_take_parked()) game_start_board(); break;
         case WT_HELO: eject_board(); return;
         case WT_CAR: car_get_in(); break;
         case WT_HQ: hq_open(); break;

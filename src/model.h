@@ -86,6 +86,7 @@ typedef struct {
 void model_board_route(int type, BoardRoute *r);
 /* this aircraft is drawn with its pilot's seat empty (the Apache's crew are part of its model) */
 void model_set_empty_seat(const Aircraft *a);
+const Aircraft *model_empty_seat(void);
 
 /* the pilot, drawn in the plane's space. pos is the feet (the hips are 0.85 m above),
  * yaw turns about up (0 faces forward, + to the right), lean tips the body (- forward),
