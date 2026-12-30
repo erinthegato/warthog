@@ -253,6 +253,13 @@ int r3d_project(double x, double y, double z, float *sx, float *sy, float *depth
     return 1;
 }
 
+float r3d_depth_at(int x, int y)
+{
+    if (r3d_gpu || !g_zb || x < 0 || y < 0 || x >= R3D_W || y >= R3D_H) return -1;
+    float iz = g_zb[y * R3D_W + x];
+    return iz > 0 ? 1.0f / iz : 1e9f;
+}
+
 /* ---------- clipping and setup ---------- */
 /* a corner in camera space: x y z, u v, r g b, fog */
 typedef struct { float p[3]; float a[6]; int out; } CV;   /* out: which planes the corner is outside */
