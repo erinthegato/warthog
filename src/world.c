@@ -43,18 +43,66 @@ unsigned world_gen(void) { return g_gen; }
 const char *world_map_name(int map) { return map == MAP_COAST ? "Gull Coast" : "Talon Plains"; }
 const char *world_map_about(int map)
 {
-    return map == MAP_COAST ? "Sea and beaches to the west, high snowy mountains to the east"
-                            : "Farmland and rolling hills as far as you can see";
+    return map == MAP_COAST ? "Sea and beaches to the west, green hills, towns and roads, snowy mountains east"
+                            : "Farmland, hills, towns joined by roads, snowy mountains far to the east";
 }
 
 uint32_t world_seed(void) { return g_seed; }
 
-/* Talon Plains: gentle farmland with rolling hills, no sea and no mountains */
+/* the main base's runway middle (both maps put it in the middle of the first square) */
+#define BASE_X (0.5 * AIRPORT_CELL)
+#define BASE_Z (0.5 * AIRPORT_CELL)
+
+/* clusters of real hills, here and there; none within 9 km of the main base, so the runway's
+ * approaches stay clear and low */
+static double hill_clusters(double x, double z, uint32_t salt)
+{
+    double db = sqrt((x - BASE_X) * (x - BASE_X) + (z - BASE_Z) * (z - BASE_Z));
+    double near = smoothstep(9000, 16000, db);
+    if (near <= 0) return 0;
+    double m = smoothstep(0.0, 0.55, vnoise2(x / 15000.0, z / 15000.0, g_seed ^ salt));
+    if (m <= 0) return 0;
+    double hill = 0.5 + 0.5 * fbm2(x / 2100.0, z / 2100.0, g_seed ^ (salt + 1u), 3);
+    return near * m * 300 * pow(hill, 1.5);
+}
+
+/* Talon Plains' mountains: 0 on the plains, 1 in the high peaks. One long range runs north to south
+ * about 45 km east of the main base (it has a few low passes); far away (60+ km out) more ranges
+ * wind across the plains. */
+static double plains_mountain_mask(double x, double z, double *foot)
+{
+    double mx = BASE_X + 46000 + 9000 * fbm(z / 70000.0, g_seed ^ 0x61u, 2) + 2500 * fbm(z / 17000.0, g_seed ^ 0x62u, 2);
+    double d = fabs(x - mx);
+    double pass = 0.55 + 0.45 * smoothstep(-0.45, 0.1, fbm(z / 26000.0, g_seed ^ 0x67u, 2));   /* lower here and there */
+    double band = (1 - smoothstep(3500, 12500, d)) * pass;
+    double fb = 1 - smoothstep(8000, 21000, d);
+    double db = sqrt((x - BASE_X) * (x - BASE_X) + (z - BASE_Z) * (z - BASE_Z));
+    double far = smoothstep(60000, 80000, db);
+    if (far > 0) {
+        double r = 1 - fabs(vnoise2(x / 120000.0, z / 120000.0, g_seed ^ 0x63u));
+        double b2 = smoothstep(0.84, 0.95, r) * far, f2 = smoothstep(0.72, 0.9, r) * far;
+        if (b2 > band) band = b2;
+        if (f2 > fb) fb = f2;
+    }
+    *foot = fb;
+    return band;
+}
+
+/* Talon Plains: farmland with rolling hills, clusters of steeper hills further out, and snowy
+ * mountain ranges well away from the main base; no sea */
 static double plains_height(double x, double z)
 {
     double hills = 40 + 220 * (0.5 + 0.5 * fbm2(x / 3500.0, z / 3500.0, g_seed ^ 0x11u, 4));
     double rise = 180 * smoothstep(-0.2, 0.8, vnoise2(x / 30000.0, z / 30000.0, g_seed ^ 0x22u));
-    return hills + rise;
+    double h = hills + rise + hill_clusters(x, z, 0x64u);
+    double foot;
+    double m = plains_mountain_mask(x, z, &foot);
+    if (foot > 0) h += 420 * foot * (0.55 + 0.45 * fbm2(x / 4500.0, z / 4500.0, g_seed ^ 0x65u, 3));
+    if (m > 0) {
+        double r = ridge2(x / 9000.0, z / 9000.0, g_seed ^ 0x66u, 5);   /* 0..1, sharp ridges */
+        h += m * (250 + 2700 * pow(r, 1.35));
+    }
+    return h;
 }
 
 /* Gull Coast: where the shore runs (x in metres) at a given z. It wanders, but stays 3 to 9 km west of
@@ -83,6 +131,7 @@ static double coast_height(double x, double z)
     double h = 1 + 6 * smoothstep(0, 350, d);                 /* the beach */
     double roll = 0.5 + 0.5 * fbm2(x / 3000.0, z / 3000.0, g_seed ^ 0x11u, 4);
     h += 25 * smoothstep(250, 5000, d) + 80 * roll * smoothstep(300, 4000, d);   /* the coastal plain */
+    h += hill_clusters(x, z, 0x37u) * smoothstep(2000, 6000, d);                 /* green hills inland */
     double m0 = coast_mountains(z);
     double foot = smoothstep(m0 - 12000, m0, d);
     if (foot > 0) {

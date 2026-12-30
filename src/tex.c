@@ -280,6 +280,35 @@ static void make_houses(R3DTex *t)   /* towns seen from high up: roofs, streets,
         }
 }
 
+static void make_road(R3DTex *t)   /* 32 across x 32 along: one dash and one gap of the middle line */
+{
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++) {
+            float v = asphalt(x, y, 25) + 10;
+            px16 c = rgb(v, v, v * 1.02f);
+            if (x == 2 || x == t->w - 3) c = rgb(190, 190, 182);                 /* edge lines */
+            if (x < 2 || x >= t->w - 2) c = rgb(v + 30, v + 26, v + 18);          /* worn edges */
+            if ((x == 15 || x == 16) && y < 14) c = rgb(225, 225, 218);            /* middle dashes */
+            put(t, x, y, c);
+        }
+}
+
+static void make_block(R3DTex *t)   /* 32 x 32: two floors of four windows */
+{
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++) {
+            float n = rnd(x, y, 171) * 14;
+            px16 c = rgb(190 + n, 188 + n, 180 + n);
+            int fy = y % 16, fx = x % 8;
+            if (fy >= 4 && fy < 12 && fx >= 2 && fx < 7) {
+                float k = rnd(x / 8, y / 16, 172);
+                c = k < 0.15f ? rgb(200, 180, 110) : rgb(60 + n, 82 + n, 104 + n * 2);   /* a few lit or sunny panes */
+                if (fy == 4) c = rgb(120, 126, 130);
+            }
+            put(t, x, y, c);
+        }
+}
+
 static void make_fields(R3DTex *t)
 {
     for (int y = 0; y < t->h; y++)
@@ -339,6 +368,7 @@ void tex_init(void)
         {T_TREE_ROUND, 5, 5, make_round}, {T_CLOUD, 6, 5, make_cloud}, {T_WINDOWS, 5, 3, make_windows},
         {T_PANEL, 5, 5, make_panel}, {T_SEAT, 4, 4, make_seat}, {T_CARPET, 4, 4, make_carpet},
         {T_CABIN_WALL, 4, 4, make_cabin_wall}, {T_CABIN_WIN, 4, 4, make_cabin_win}, {T_HOUSES, 6, 6, make_houses}, {T_FIELDS, 6, 6, make_fields},
+        {T_ROAD, 5, 5, make_road}, {T_BLOCK, 5, 5, make_block},
     };
     for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
         if (TEX[L[i].id]) continue;

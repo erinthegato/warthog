@@ -10,6 +10,7 @@
 #include "tex.h"
 #include "noise.h"
 #include "fob.h"
+#include "towns.h"
 
 SceneLight SL;
 
@@ -141,6 +142,13 @@ static void draw_sky(const Env *env, const SceneOptions *opt, float time_real)
 
 typedef struct { float x, y, z; uint8_t kind, size; } Tree;
 
+/* a piece of road lying on this chunk's own ground: from (x0, z0) to (x1, z1) along its middle
+ * (chunk space), y0 y1 the heights there, hw half its width, v0 v1 how far along it is (for the dashes) */
+typedef struct { float x0, z0, y0, x1, z1, y1, hw, v0, v1; int street; } RoadQuad;
+#define MAX_RQ 48
+#define ROAD_LEVELS 3          /* roads are laid on the finest three rings (out to about 6 km) */
+#define TINT_LEVELS 4          /* towns show grey-brown on the ground out to the fourth ring */
+
 typedef struct {
     int used, level;
     int32_t ix, iz;
@@ -151,6 +159,8 @@ typedef struct {
     float hmin, hmax;
     int ntree;
     Tree tree[MAX_TREES];
+    int nrq;
+    RoadQuad rq[MAX_RQ];
 } Chunk;
 
 static Chunk *g_chunks;
@@ -190,6 +200,108 @@ static void albedo(double h, float slope, double x, double z, uint8_t *c)
     c[0] = (uint8_t)r; c[1] = (uint8_t)g; c[2] = (uint8_t)b;
 }
 
+/* the height of the chunk's own drawn ground at (u, w) in cells: the same triangles draw_chunk makes */
+static float chunk_h(const Chunk *c, double u, double w)
+{
+    if (u < 0) u = 0;
+    if (w < 0) w = 0;
+    if (u > CR) u = CR;
+    if (w > CR) w = CR;
+    int i = (int)u, j = (int)w;
+    if (i > CR - 1) i = CR - 1;
+    if (j > CR - 1) j = CR - 1;
+    float tx = (float)(u - i), tz = (float)(w - j);
+    #define CH(a, b) fmaxf(c->h[(b) * CV + (a)], 0.0f)
+    float h00 = CH(i, j), h10 = CH(i + 1, j), h01 = CH(i, j + 1), h11 = CH(i + 1, j + 1);
+    #undef CH
+    if (((i + j) & 1) == 0) {
+        if (tx > tz) return h00 + (h10 - h00) * tx + (h11 - h10) * tz;
+        return h00 + (h11 - h01) * tx + (h01 - h00) * tz;
+    }
+    if (tx + tz < 1) return h00 + (h10 - h00) * tx + (h01 - h00) * tz;
+    return h11 + (h01 - h11) * (1 - tx) + (h10 - h11) * (1 - tz);
+}
+
+static int cmp_float(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* lay one straight piece of road on the chunk: cut it where it crosses the chunk's triangle edges, so
+ * it follows the ground exactly, then join the bits that lie in one straight line */
+static void lay_road(Chunk *c, double ox, double oz, double cs, const RoadSeg *s)
+{
+    double x0 = s->x0 - ox, z0 = s->z0 - oz, x1 = s->x1 - ox, z1 = s->z1 - oz;
+    double dx = x1 - x0, dz = z1 - z0, L = sqrt(dx * dx + dz * dz);
+    if (L < 0.5) return;
+    double size = CR * cs, e = s->w * 0.5;
+    /* clip to the chunk, and half the road's width past it, so no notch shows where it crosses an edge */
+    double t0 = 0, t1 = 1;
+    double p[4] = {-dx, dx, -dz, dz}, q[4] = {x0 + e, size + e - x0, z0 + e, size + e - z0};
+    for (int k = 0; k < 4; k++) {
+        if (p[k] == 0) { if (q[k] < 0) return; continue; }
+        double r = q[k] / p[k];
+        if (p[k] < 0) { if (r > t1) return; if (r > t0) t0 = r; }
+        else { if (r < t0) return; if (r < t1) t1 = r; }
+    }
+    if (t1 - t0 < 1e-6) return;
+    /* every crossing of a cell edge or a cell's diagonal (u - w or u + w even) */
+    float ts[160];
+    int n = 0;
+    ts[n++] = (float)t0; ts[n++] = (float)t1;
+    double u0 = x0 / cs, w0 = z0 / cs, du = dx / cs, dw = dz / cs;
+    for (int line = 0; line < 4; line++) {
+        double a0 = line == 0 ? u0 : line == 1 ? w0 : line == 2 ? u0 - w0 : u0 + w0;
+        double da = line == 0 ? du : line == 1 ? dw : line == 2 ? du - dw : du + dw;
+        double step = line < 2 ? 1 : 2;
+        if (fabs(da) < 1e-9) continue;
+        double aa = a0 + da * t0, ab = a0 + da * t1;
+        double lo = fmin(aa, ab), hi = fmax(aa, ab);
+        for (double v = ceil(lo / step) * step; v < hi && n < 160; v += step) ts[n++] = (float)((v - a0) / da);
+    }
+    qsort(ts, n, sizeof ts[0], cmp_float);
+    float hx[160], hy[160];
+    int m = 0;
+    for (int k = 0; k < n; k++) {
+        if (k && ts[k] - hx[m - 1] < 1e-5f) continue;
+        hx[m] = ts[k];
+        hy[m] = chunk_h(c, u0 + du * ts[k], w0 + dw * ts[k]);
+        m++;
+    }
+    /* join pieces whose heights lie on a straight line (within 12 cm), drop any over water */
+    int a = 0;
+    while (a + 1 < m && c->nrq < MAX_RQ) {
+        int b = a + 1;
+        while (b + 1 < m) {
+            int ok = 1;
+            for (int k = a + 1; k <= b; k++) {
+                float f = (hx[k] - hx[a]) / (hx[b + 1] - hx[a]);
+                if (fabsf(hy[a] + (hy[b + 1] - hy[a]) * f - hy[k]) > 0.12f) { ok = 0; break; }
+            }
+            if (!ok) break;
+            b++;
+        }
+        float ya = hy[a], yb = hy[b];
+        if (ya > 0.4f && yb > 0.4f) {
+            double ta = hx[a], tb = hx[b];
+            double mx = ox + x0 + dx * (ta + tb) * 0.5, mz = oz + z0 + dz * (ta + tb) * 0.5;
+            Airport ap;
+            /* the forward strip moves with the war: a road under it is left out there */
+            int on_strip = airport_at(mx, mz, &ap) && !(ap.cx == 0 && ap.cz == 0);
+            if (!on_strip) {
+                RoadQuad *r = &c->rq[c->nrq++];
+                r->x0 = (float)(x0 + dx * ta); r->z0 = (float)(z0 + dz * ta); r->y0 = ya;
+                r->x1 = (float)(x0 + dx * tb); r->z1 = (float)(z0 + dz * tb); r->y1 = yb;
+                r->hw = s->w * 0.5f;
+                r->street = s->street;
+                r->v0 = (float)(L * ta / 24.0); r->v1 = (float)(L * tb / 24.0);
+            }
+        }
+        a = b;
+    }
+}
+
 static void build_chunk(Chunk *c, int level, int32_t ix, int32_t iz)
 {
     double cs = cell_size(level);
@@ -217,7 +329,31 @@ static void build_chunk(Chunk *c, int level, int32_t ix, int32_t iz)
             c->n[j * CV + i][2] = (int8_t)(nv[2] * 127);
             float slope = sqrtf(dx * dx + dz * dz);
             albedo(h, slope, ox + i * cs, oz + j * cs, c->alb[j * CV + i]);
+            if (level < TINT_LEVELS && h > 2) {   /* streets, yards and roofs: towns look grey-brown from afar */
+                float b = town_builtup(ox + i * cs, oz + j * cs);
+                if (b > 0) {
+                    uint8_t *a = c->alb[j * CV + i];
+                    a[0] = (uint8_t)(a[0] + (128 - a[0]) * b); a[1] = (uint8_t)(a[1] + (120 - a[1]) * b); a[2] = (uint8_t)(a[2] + (106 - a[2]) * b);
+                }
+            }
         }
+    /* the roads that cross this chunk */
+    const RoadSeg *near[96];
+    int nnear = 0;
+    c->nrq = 0;
+    if (level < ROAD_LEVELS) {
+        int nr;
+        const RoadSeg *rs = roads_window(&nr);
+        double size = CR * cs;
+        for (int k = 0; k < nr && nnear < 96; k++) {
+            const RoadSeg *s = &rs[k];
+            double m = s->w;
+            if (fmax(s->x0, s->x1) + m < ox || fmin(s->x0, s->x1) - m > ox + size || fmax(s->z0, s->z1) + m < oz || fmin(s->z0, s->z1) - m > oz + size) continue;
+            near[nnear++] = s;
+        }
+        for (int k = 0; k < nnear; k++) if (!near[k]->street) lay_road(c, ox, oz, cs, near[k]);   /* the roads between towns first */
+        for (int k = 0; k < nnear; k++) if (near[k]->street) lay_road(c, ox, oz, cs, near[k]);
+    }
     c->ntree = 0;
     if (level == 0) {
         uint32_t s = world_seed() ^ 0x7EE5u;
@@ -236,6 +372,17 @@ static void build_chunk(Chunk *c, int level, int32_t ix, int32_t iz)
             double wx = ox + fx * cs, wz = oz + fz * cs;
             Airport ap;
             if (airport_at(wx, wz, &ap)) continue;
+            if (town_builtup(wx, wz) > 0.05f) continue;   /* gardens are kept tidy */
+            int on_road = 0;
+            for (int q = 0; q < nnear && !on_road; q++) {
+                const RoadSeg *r = near[q];
+                double sx = r->x1 - r->x0, sz = r->z1 - r->z0, l2 = sx * sx + sz * sz;
+                double tt = l2 > 0 ? ((wx - r->x0) * sx + (wz - r->z0) * sz) / l2 : 0;
+                tt = tt < 0 ? 0 : tt > 1 ? 1 : tt;
+                double ex = r->x0 + sx * tt - wx, ez = r->z0 + sz * tt - wz;
+                if (ex * ex + ez * ez < (r->w * 0.5 + 5) * (r->w * 0.5 + 5)) on_road = 1;
+            }
+            if (on_road) continue;
             Tree *t = &c->tree[c->ntree++];
             t->x = (float)(fx * cs); t->z = (float)(fz * cs);
             t->y = (float)scene_ground(wx, wz);
@@ -375,15 +522,49 @@ static void draw_chunk(Chunk *c, int edges, float time_real, R3DRec *rec)
         }
     const R3DTex *gt = textured ? TEX[T_GROUND] : NULL, *wt = textured ? TEX[T_WATER] : NULL;
     int fl = textured ? R3D_TEX : 0;
+    /* the roads, painted on this chunk's own ground */
+    R3DVert rv[MAX_RQ * 4];
+    uint16_t ri[MAX_RQ * 6];
+    int nrv = 0, nri = 0;
+    if (c->nrq) {
+        float up[3] = {0, 1, 0};
+        uint8_t col[3];
+        scene_shade(up, 128, 128, 128, col);
+        float bx = (float)(ox - g_ox), bz = (float)(oz - g_oz);
+        for (int k = 0; k < c->nrq; k++) {
+            const RoadQuad *r = &c->rq[k];
+            float dx = r->x1 - r->x0, dz = r->z1 - r->z0, L2 = sqrtf(dx * dx + dz * dz);
+            if (L2 < 0.01f) continue;
+            /* further out the road is drawn a little wider and plain, so it stays a steady line
+               instead of a row of flickering dashes */
+            float hw = r->hw * (1 + 0.5f * L), u0 = L ? 0.3f : 0, u1 = L ? 0.3f : 1;
+            if (r->street) { u0 = 0.12f; u1 = 0.4f; }   /* town streets: plain asphalt, no lines */
+            float px = dz / L2 * hw, pz = -dx / L2 * hw;   /* to the right of the way it runs */
+            R3DVert *v = &rv[nrv];
+            v[0] = vtx(bx + r->x0 - px, r->y0 + 0.15f, bz + r->z0 - pz, u0, r->v0, col);
+            v[1] = vtx(bx + r->x0 + px, r->y0 + 0.15f, bz + r->z0 + pz, u1, r->v0, col);
+            v[2] = vtx(bx + r->x1 + px, r->y1 + 0.15f, bz + r->z1 + pz, u1, r->v1, col);
+            v[3] = vtx(bx + r->x1 - px, r->y1 + 0.15f, bz + r->z1 - pz, u0, r->v1, col);
+            /* corners in the order a ground quad wants (seen from above), whichever way the road runs */
+            uint16_t b = (uint16_t)nrv;
+            ri[nri++] = b; ri[nri++] = (uint16_t)(b + 3); ri[nri++] = (uint16_t)(b + 2);
+            ri[nri++] = b; ri[nri++] = (uint16_t)(b + 2); ri[nri++] = (uint16_t)(b + 1);
+            nrv += 4;
+        }
+    }
+    /* painted on the ground; the graphics chip needn't write its depth again */
+    int rfl = R3D_TEX | R3D_DECAL | (r3d_uses_gpu() ? R3D_NO_ZWRITE : 0);
     if (rec) {
         r3d_rec_model_identity(rec, g_ox, 0, g_oz);
         if (nl) r3d_rec_draw(rec, g_tv, CV * CV, g_land, nl / 3, gt, fl);
         if (ns) r3d_rec_draw(rec, g_tv, CV * CV, g_sea, ns / 3, wt, fl);
+        if (nri) r3d_rec_draw(rec, rv, nrv, ri, nri / 3, TEX[T_ROAD], rfl);
         return;
     }
     r3d_set_model_identity(g_ox, 0, g_oz);
     if (nl) r3d_draw(g_tv, CV * CV, g_land, nl / 3, gt, fl);
     if (ns) r3d_draw(g_tv, CV * CV, g_sea, ns / 3, wt, fl);
+    if (nri) r3d_draw(rv, nrv, ri, nri / 3, TEX[T_ROAD], rfl);
 }
 
 static void draw_trees_of(Chunk *c, float range, R3DRec *rec)
@@ -575,6 +756,11 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
     g_njobs = 0;
     g_job_time = time_real;
     g_job_range = tree_range;
+    {   /* the towns and roads near the detail point, ready for every core to read */
+        double fx, fz;
+        scene_detail_point(&fx, &fz);
+        towns_frame(fx, fz);
+    }
     int n = list_wanted(cam);
     build_missing(n);
     for (int k = 0; k < n; k++) {
@@ -937,6 +1123,221 @@ static void draw_airports(const SceneOptions *opt)
     }
 }
 
+/* ------------------------------------------------------------------ towns */
+
+/* the colours of walls and roofs (towns.h numbers them) */
+static const uint8_t WALLS[8][3] = {{222, 210, 176}, {232, 228, 218}, {178, 176, 168}, {162, 92, 70},
+                                    {214, 194, 134}, {172, 184, 192}, {150, 62, 48}, {198, 172, 130}};
+static const uint8_t ROOFS[5][3] = {{168, 74, 52}, {80, 82, 92}, {114, 80, 60}, {98, 108, 96}, {150, 148, 140}};
+static const uint8_t BLOCKS[4][3] = {{134, 132, 128}, {150, 136, 112}, {116, 130, 146}, {150, 110, 96}};
+
+#define TV_MAX 3000
+typedef struct { R3DVert v[TV_MAX]; uint16_t i[TV_MAX * 3 / 2]; int nv, ni; const R3DTex *tex; int flags; } TownBuf;
+static TownBuf g_tb[2];   /* plain walls and roofs; textured city blocks */
+
+static void tb_flush(TownBuf *b)
+{
+    if (b->ni) r3d_draw(b->v, b->nv, b->i, b->ni / 3, b->tex, b->flags);
+    b->nv = b->ni = 0;
+}
+
+/* where the building's own frame is: (across, up, along) from its middle, turned by its yaw */
+typedef struct { float x, y, z, s, c; float ex, ey, ez; } BFrame;   /* ex..ez: the eye in the building's frame */
+
+static void bf_point(const BFrame *f, float ac, float y, float al, float *o)
+{
+    o[0] = f->x + f->c * ac + f->s * al;
+    o[1] = f->y + y;
+    o[2] = f->z - f->s * ac + f->c * al;
+}
+
+/* a face given as in box(): corners clockwise seen from outside; n is its outward direction in the
+ * building's frame. Only faces turned toward the eye are sent */
+static void tb_face(TownBuf *b, const BFrame *f, const float P[][3], int np, const float *n, const uint8_t *rgb, float us, float vs, int textured)
+{
+    if (b->nv + 4 > TV_MAX || b->ni + 6 > TV_MAX * 3 / 2) tb_flush(b);
+    float wn[3] = {f->c * n[0] + f->s * n[2], n[1], -f->s * n[0] + f->c * n[2]};
+    uint8_t c[3];
+    if (textured) { scene_shade(wn, rgb[0], rgb[1], rgb[2], c); }
+    else scene_shade(wn, rgb[0], rgb[1], rgb[2], c);
+    static const float UV[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    int base = b->nv;
+    for (int k = 0; k < np; k++) {
+        float o[3];
+        bf_point(f, P[k][0], P[k][1], P[k][2], o);
+        b->v[b->nv++] = vtx(o[0], o[1], o[2], UV[k][0] * us, UV[k][1] * vs, c);
+    }
+    for (int k = 1; k + 1 < np; k++) {
+        b->i[b->ni++] = (uint16_t)base; b->i[b->ni++] = (uint16_t)(base + k); b->i[b->ni++] = (uint16_t)(base + k + 1);
+    }
+}
+
+/* a box with its floor's middle at (ac, y0, al) in the building's frame; top: draw the lid */
+static void tb_box(TownBuf *b, const BFrame *f, float ac, float y0, float al, float w, float h, float l, const uint8_t *wall, const uint8_t *lid, int top, float tex_m)
+{
+    float x0 = ac - w / 2, x1 = ac + w / 2, z0 = al - l / 2, z1 = al + l / 2, y1 = y0 + h;
+    int textured = b->tex != NULL;
+    float vs = textured ? h / tex_m : 1;
+    if (f->ez < z0) { float P[4][3] = {{x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}}; float n[3] = {0, 0, -1}; tb_face(b, f, P, 4, n, wall, textured ? w / tex_m : 1, vs, textured); }
+    if (f->ez > z1) { float P[4][3] = {{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}}; float n[3] = {0, 0, 1}; tb_face(b, f, P, 4, n, wall, textured ? w / tex_m : 1, vs, textured); }
+    if (f->ex < x0) { float P[4][3] = {{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}}; float n[3] = {-1, 0, 0}; tb_face(b, f, P, 4, n, wall, textured ? l / tex_m : 1, vs, textured); }
+    if (f->ex > x1) { float P[4][3] = {{x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}}; float n[3] = {1, 0, 0}; tb_face(b, f, P, 4, n, wall, textured ? l / tex_m : 1, vs, textured); }
+    if (top && f->ey > y1) {
+        float P[4][3] = {{x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}};
+        float n[3] = {0, 1, 0};
+        tb_face(&g_tb[0], f, P, 4, n, lid, 1, 1, 0);   /* lids are plain colour */
+    }
+}
+
+/* a pitched roof over a box of w x l whose walls are h high: two slopes and two gable ends */
+static void tb_roof(TownBuf *b, const BFrame *f, float w, float h, float l, float roof, const uint8_t *wall, const uint8_t *tile)
+{
+    float o = 0.35f, x0 = -w / 2 - o, x1 = w / 2 + o, z0 = -l / 2 - o, z1 = l / 2 + o, y1 = h + roof, hw = w / 2 + o;
+    float k = 1 / sqrtf(roof * roof + hw * hw);
+    if (roof * (f->ex - x1) + hw * (f->ey - h) > 0) {
+        float P[4][3] = {{x1, h, z1}, {x1, h, z0}, {0, y1, z0}, {0, y1, z1}};
+        float n[3] = {roof * k, hw * k, 0};
+        tb_face(b, f, P, 4, n, tile, 1, 1, 0);
+    }
+    if (roof * (-f->ex + x0) + hw * (f->ey - h) > 0) {
+        float P[4][3] = {{x0, h, z0}, {x0, h, z1}, {0, y1, z1}, {0, y1, z0}};
+        float n[3] = {-roof * k, hw * k, 0};
+        tb_face(b, f, P, 4, n, tile, 1, 1, 0);
+    }
+    if (f->ez < -l / 2) { float P[3][3] = {{w / 2, h, -l / 2}, {-w / 2, h, -l / 2}, {0, y1 - 0.2f, -l / 2}}; float n[3] = {0, 0, -1}; tb_face(b, f, P, 3, n, wall, 1, 1, 0); }
+    if (f->ez > l / 2) { float P[3][3] = {{-w / 2, h, l / 2}, {w / 2, h, l / 2}, {0, y1 - 0.2f, l / 2}}; float n[3] = {0, 0, 1}; tb_face(b, f, P, 3, n, wall, 1, 1, 0); }
+    (void)z0; (void)z1;
+}
+
+/* a four-sided spire on a square of half size a, from y0 up to y1 */
+static void tb_spire(TownBuf *b, const BFrame *f, float ac, float al, float a, float y0, float y1, const uint8_t *col)
+{
+    float x0 = ac - a, x1 = ac + a, z0 = al - a, z1 = al + a;
+    float t[3] = {ac, y1, al};
+    float hh = y1 - y0, k = 1 / sqrtf(hh * hh + a * a);
+    float P0[3][3] = {{x1, y0, z0}, {x0, y0, z0}, {t[0], t[1], t[2]}};
+    float P1[3][3] = {{x0, y0, z1}, {x1, y0, z1}, {t[0], t[1], t[2]}};
+    float P2[3][3] = {{x0, y0, z0}, {x0, y0, z1}, {t[0], t[1], t[2]}};
+    float P3[3][3] = {{x1, y0, z1}, {x1, y0, z0}, {t[0], t[1], t[2]}};
+    float n0[3] = {0, a * k, -hh * k}, n1[3] = {0, a * k, hh * k}, n2[3] = {-hh * k, a * k, 0}, n3[3] = {hh * k, a * k, 0};
+    if (f->ez < z0 || f->ey > y0) tb_face(b, f, P0, 3, n0, col, 1, 1, 0);
+    if (f->ez > z1 || f->ey > y0) tb_face(b, f, P1, 3, n1, col, 1, 1, 0);
+    if (f->ex < x0 || f->ey > y0) tb_face(b, f, P2, 3, n2, col, 1, 1, 0);
+    if (f->ex > x1 || f->ey > y0) tb_face(b, f, P3, 3, n3, col, 1, 1, 0);
+}
+
+static int g_town_stat;   /* buildings drawn in the last frame (for the tests) */
+int scene_town_buildings_drawn(void) { return g_town_stat; }
+
+static void draw_town(const Town *t, const SceneOptions *opt)
+{
+    const R3DCam *cam = r3d_camera();
+    int nb;
+    const TownBuilding *bl = town_buildings(t, &nb);
+    float fog = SL.fog_end * 1.02f;
+    r3d_set_model_identity(t->x, 0, t->z);
+    float ex = (float)(cam->x - t->x), ey = (float)cam->y, ez = (float)(cam->z - t->z);
+    for (int i = 0; i < nb; i++) {
+        const TownBuilding *b = &bl[i];
+        float dx = ex - b->x, dz = ez - b->z, d = sqrtf(dx * dx + dz * dz);
+        float lim = b->kind == TB_BLOCK ? 11000 : b->kind == TB_CHURCH || b->kind == TB_WATER_TOWER ? 7500 : b->kind == TB_SHOP ? 4500 : 3500;
+        if (d > lim || d > fog) continue;
+        float top = b->h + b->roof + (b->kind == TB_CHURCH ? 20 : 0);
+        float rad = 0.5f * (b->w + b->l) + 4;
+        if (box_hidden(t->x + b->x - rad, b->y, t->z + b->z - rad, t->x + b->x + rad, b->y + top + 6, t->z + b->z + rad)) continue;
+        g_town_stat++;
+        BFrame f;
+        f.x = b->x; f.y = b->y; f.z = b->z; f.s = sinf(b->yaw); f.c = cosf(b->yaw);
+        /* the eye in the building's frame */
+        {
+            float rx = ex - b->x, rz = ez - b->z;
+            f.ex = f.c * rx - f.s * rz;
+            f.ez = f.s * rx + f.c * rz;
+            f.ey = ey - b->y;
+        }
+        int near = d < 1500;
+        const uint8_t *wall = WALLS[b->wall & 7], *roof = ROOFS[b->top < 5 ? b->top : 0];
+        switch (b->kind) {
+        case TB_BLOCK:
+            tb_box(&g_tb[1], &f, 0, 0, 0, b->w, b->h, b->l, BLOCKS[b->wall & 3], ROOFS[4], 1, 7.0f);
+            if (near && b->h > 25) tb_box(&g_tb[0], &f, b->w * 0.15f, b->h, -b->l * 0.1f, b->w * 0.3f, 3.5f, b->l * 0.3f, ROOFS[4], ROOFS[1], 1, 4);   /* the lift house on the roof */
+            break;
+        case TB_WATER_TOWER:
+            if (near) {
+                tb_box(&g_tb[0], &f, 0, 0, 0, 1.4f, b->h - 6, 1.4f, WALLS[2], WALLS[2], 0, 4);
+                tb_box(&g_tb[0], &f, 0, b->h - 6, 0, b->w, 6, b->l, WALLS[1], ROOFS[1], 1, 4);
+            } else tb_box(&g_tb[0], &f, 0, b->h - 6, 0, b->w, 6, b->l, WALLS[1], ROOFS[1], 1, 4);
+            break;
+        case TB_CHURCH: {
+            /* the nave, and a square tower with a spire at its front end */
+            float tw = 4.6f, th = b->h + 9, tz = -b->l / 2 - tw / 2 + 0.6f;
+            tb_box(&g_tb[0], &f, 0, 0, 0, b->w, b->h, b->l, wall, roof, !near, 4);
+            if (near) tb_roof(&g_tb[0], &f, b->w, b->h, b->l, b->roof, wall, roof);
+            tb_box(&g_tb[0], &f, 0, 0, tz, tw, th, tw, wall, roof, !near, 4);
+            if (near) tb_spire(&g_tb[0], &f, 0, tz, tw / 2 + 0.2f, th, th + 11, ROOFS[1]);
+            break;
+        }
+        default:
+            if (near && b->roof > 0) {
+                tb_box(&g_tb[0], &f, 0, 0, 0, b->w, b->h, b->l, wall, roof, 0, 4);
+                tb_roof(&g_tb[0], &f, b->w, b->h, b->l, b->roof, wall, roof);
+            } else {
+                tb_box(&g_tb[0], &f, 0, 0, 0, b->w, b->h + b->roof * 0.5f, b->l, wall, b->roof > 0 ? roof : ROOFS[4], 1, 4);
+            }
+            break;
+        }
+    }
+    tb_flush(&g_tb[0]);
+    tb_flush(&g_tb[1]);
+    /* night: porch lights, street lamps and lit windows; they grow with distance so a town stays a
+       glow of dots from far away */
+    if (opt->lights && SL.night > 0.3f) {
+        int nl;
+        const TownLight *L = town_lights(t, &nl);
+        int k = (int)(220 * SL.night);
+        float rx = cam->right[0], rz = cam->right[2], ux = cam->up[0], uy = cam->up[1], uz = cam->up[2];
+        for (int i = 0; i < nl; i++) {
+            float dx = L[i].x - ex, dy = L[i].y - ey, dz = L[i].z - ez;
+            float d = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d > 12000 || d > fog) continue;
+            float fade = 1 - d / fog;
+            float sz = fmaxf(0.45f, d * 0.0021f);
+            uint8_t c[3] = {(uint8_t)(k * fade), (uint8_t)(k * fade * 0.78f), (uint8_t)(k * fade * 0.45f)};
+            R3DVert q[4] = {
+                vtx(L[i].x - rx * sz - ux * sz, L[i].y - uy * sz, L[i].z - rz * sz - uz * sz, 0, 0, c),
+                vtx(L[i].x + rx * sz - ux * sz, L[i].y - uy * sz, L[i].z + rz * sz - uz * sz, 0, 0, c),
+                vtx(L[i].x + rx * sz + ux * sz, L[i].y + uy * sz, L[i].z + rz * sz + uz * sz, 0, 0, c),
+                vtx(L[i].x - rx * sz + ux * sz, L[i].y + uy * sz, L[i].z - rz * sz + uz * sz, 0, 0, c),
+            };
+            r3d_quad(&q[0], &q[1], &q[2], &q[3], NULL, R3D_ADD | R3D_TWO_SIDED | R3D_NO_ZWRITE | R3D_NO_FOG);
+        }
+    }
+}
+
+static void draw_towns(const SceneOptions *opt)
+{
+    g_town_stat = 0;
+    g_tb[0].tex = NULL; g_tb[0].flags = 0;
+    g_tb[1].tex = TEX[T_BLOCK]; g_tb[1].flags = R3D_TEX;
+    int n;
+    const Town *list = towns_window(&n);
+    const R3DCam *cam = r3d_camera();
+    int builds = 0;
+    for (int i = 0; i < n; i++) {
+        const Town *t = &list[i];
+        float d = (float)world_dist(cam->x, cam->z, t->x, t->z) - t->radius;
+        float lim = t->kind == TOWN_CITY ? 11000 : t->kind == TOWN_TOWN ? 7500 : 3500;
+        int lit = opt->lights && SL.night > 0.3f;
+        if (lit && lim < 12000) lim = 12000;
+        if (d > lim || d > SL.fog_end * 1.02f) continue;
+        double r = t->radius + 30;
+        if (box_hidden(t->x - r, t->elev - 160, t->z - r, t->x + r, t->elev + 260, t->z + r)) continue;
+        /* working out a town's buildings takes a moment: only a couple of new ones each frame */
+        if (!town_built(t) && builds++ >= 2) continue;
+        draw_town(t, opt);
+    }
+}
+
 /* ------------------------------------------------------------------ clouds */
 
 static void draw_clouds(const Env *env, const SceneOptions *opt)
@@ -1000,5 +1401,6 @@ void scene_draw(const Env *env, const SceneOptions *opt, float time_real)
     r3d_flush();
     draw_terrain(opt, time_real);
     draw_airports(opt);
+    draw_towns(opt);
     draw_clouds(env, opt);
 }

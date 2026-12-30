@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "fob.h"
+#include "towns.h"
 #include "mesh.h"
 #include "model.h"
 #include "scene.h"
@@ -89,6 +90,7 @@ int fob_find(double cx, double cz, float dir, double bx, double bz, double *x, d
                 int32_t qx, qz;
                 world_cell_of(px, pz, &qx, &qz);
                 if (qx == 0 && qz == 0) continue;
+                if (town_near(px, pz, FOB_LEN / 2 + 500, NULL)) continue;   /* not on top of a town */
                 float h = dir + k * 0.7854f;
                 a.x = px; a.z = pz; a.hdg = h;
                 float score = roughness(&a) + (fabsf((float)i) * 1.5f + fabsf((float)j) * 2.0f) * 4.0f + k * 3.0f;

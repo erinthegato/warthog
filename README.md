@@ -173,6 +173,26 @@ camouflage net, and orange panels along the runway edges (dim amber lights at ni
 
 The runway is dirt, so expect a bumpier roll and less grip when braking.
 
+## The land: hills, mountains, roads and towns
+
+Both maps go on forever, and the land is the same every time you fly over it.
+
+- **Talon Plains:** farmland with rolling hills. Further from Fort Talon there are groups of steeper hills,
+  and about 45 km east a long mountain range runs north to south, with snow on the high peaks (over 3,000 m)
+  and a few low passes. Far out (60 km and more) other ranges wind across the plains. The base and the
+  approaches to its runway stay low and clear.
+- **Gull Coast:** the sea and beaches in the west, a green coastal plain with hills further inland, and the
+  high snowy mountains in the east.
+- **Towns:** villages of 5 to 20 houses along their road, towns of 30 to 80 buildings with a main street, a
+  church and a water tower, and every 40 km or so a city with tall blocks in the middle. Houses are simple
+  boxes with pitched roofs. From far away a town shows as a grey-brown patch on the fields. At night the
+  porch lights, street lamps and lit windows come on (Settings > Graphics > Runway and town lights).
+- **Roads:** two-lane roads join each place to its nearest neighbours. They keep off the sea, steep slopes
+  and the runways, and one leaves the main base's square for the nearest town.
+
+Towns and missions stay apart: targets are put out in the open, and the forward strip is never built on a town.
+Buildings are scenery: you fly through them, not into them.
+
 ## Mission replay
 
 Every sortie is written down while you fly it, from the moment you pick the mission until the debrief. Then you
