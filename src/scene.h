@@ -54,6 +54,8 @@ void scene_open_buildings(int64_t cell, unsigned mask);
 void scene_airport_frame(const Airport *a);
 void scene_box(float across, float y, float along, float wide, float h, float len, int wall_tex, int roof_tex, u32 col, float tex_m, int indoor);
 void scene_flat(float x0, float z0, float x1, float z1, float y, u32 col, int down);   /* a floor, or a ceiling (down) */
+/* how many town buildings the last picture drew (the tests check towns show up) */
+int scene_town_buildings_drawn(void);
 /* forget cached terrain (after the world seed changes) */
 void scene_reset(void);
 

@@ -48,6 +48,7 @@
 #include "../src/roster.h"
 #include "../src/career.h"
 #include "../src/emerg.h"
+#include "../src/towns.h"
 
 void soft_save_ppm(const char *path);
 extern int soft_draw, soft_timing;
@@ -68,6 +69,7 @@ static void frame(void)
 }
 
 static void run(float secs) { for (int i = 0; i < (int)(secs * 60); i++) frame(); }
+static void towns_test(void);
 
 /* a new jet after a loss, then straight onto the runway with its engines running, as flights began
  * before the cold starts (cold_start_test checks the cold one on the ramp) */
@@ -5501,6 +5503,220 @@ static void map_test(void)
     CHECK(world_map() == MAP_PLAINS && !strcmp(ap.name, "Fort Talon Air Base"), "a new campaign on Talon Plains starts at Fort Talon again (%s)", ap.name);
 }
 
+
+/* ---- towns, roads, hills and mountains on both maps ---- */
+
+/* fly level toward (tx, tz) from back metres short of it, agl up, with the engines running and the
+ * autopilot holding it all steady */
+static void view_from(double tx, double tz, double back, float bearing, double agl, int cam)
+{
+    Aircraft *a = &G.ac;
+    double x = tx - sinf(bearing) * back, z = tz - cosf(bearing) * back;
+    fly_at(x, z, agl, tx, tz, 120);
+    double floor_y = world_height(tx, tz) + 120;
+    if (a->y < floor_y && back > 1500) a->y = floor_y;   /* see over the near hills */
+    for (int e = 0; e < 2; e++) { a->eng_state[e] = SYS_RUN; a->eng_n[e] = 0.9f; a->pump[e] = 1; a->thr_cut[e] = 0; }
+    a->engine_on = 1;
+    G.mode = M_FLY;
+    a->ap_on = 1; a->ap_mode = AP_HDG; a->ap_alt = (float)a->y; a->ap_spd = 120; a->ap_hdg = world_bearing(x, z, tx, tz);
+    G.cam = cam; G.cam_shown = cam;
+    /* the outside camera hangs behind the jet and a little to one side, so the place it flies toward
+       shows beside the jet instead of behind it */
+    G.orbit_yaw = world_bearing(x, z, tx, tz) + 3.14159f + 0.55f; G.orbit_pitch = 0.12f; G.orbit_dist = 32;
+    clear_toasts();
+    run(0.4f);
+    clear_toasts();
+}
+
+static double seg_len(const RoadSeg *s) { return hypot(s->x1 - s->x0, s->z1 - s->z0); }
+
+static void towns_test(void)
+{
+    Aircraft *a = &G.ac;
+    int keep_lights = G.set.lights;
+    for (int pass = 0; pass < 2; pass++) {
+        const char *mn = pass ? "Gull Coast" : "Talon Plains";
+        G.set.map = pass ? MAP_COAST : MAP_PLAINS;
+        game_new();
+        Airport ap;
+        world_start_airport(&ap);
+        ac_init(a, PLANE_A10, ap.x, ap.z, ap.hdg);   /* engines running, for the pictures */
+        static Town t[300];
+        int n = town_list(ap.x, ap.z, 50000, t, 300), kinds[4] = {0, 0, 0, 0};
+        for (int i = 0; i < n; i++) kinds[t[i].kind]++;
+        printf("  %s: %d villages, %d towns, %d cities within 50 km of the base\n", mn, kinds[TOWN_VILLAGE], kinds[TOWN_TOWN], kinds[TOWN_CITY]);
+        CHECK(kinds[TOWN_VILLAGE] >= 10 && kinds[TOWN_TOWN] >= 2 && kinds[TOWN_CITY] >= 1,
+              "%s should have villages, towns and a city near the base (%d %d %d)", mn, kinds[TOWN_VILLAGE], kinds[TOWN_TOWN], kinds[TOWN_CITY]);
+        /* every place and every building on dry land, off airfields, out of the base's way */
+        int wet = 0, on_field = 0, buildings = 0, big = 0;
+        double rd[4], sq[4];
+        airport_base_road(&ap, rd);
+        airport_base_square(&ap, sq);
+        for (int i = 0; i < n && i < 60; i++) {
+            if (world_is_water(t[i].x, t[i].z)) wet++;
+            CHECK(world_dist(t[i].x, t[i].z, ap.x, ap.z) > 5000, "%s: %s is too close to the main base", mn, t[i].name);
+            int nb;
+            const TownBuilding *b = town_buildings(&t[i], &nb);
+            buildings += nb;
+            if (t[i].kind == TOWN_VILLAGE) CHECK(nb >= 5 && nb <= 20, "%s: village %s should have 5 to 20 houses (%d)", mn, t[i].name, nb);
+            if (t[i].kind == TOWN_TOWN && nb >= 30) big++;
+            for (int k = 0; k < nb; k++) {
+                double x = t[i].x + b[k].x, z = t[i].z + b[k].z;
+                Airport f;
+                if (world_height(x, z) < 1) wet++;
+                if (airport_at(x, z, &f)) on_field++;
+            }
+        }
+        CHECK(wet == 0, "%s: no town or building should stand in the water (%d)", mn, wet);
+        CHECK(on_field == 0, "%s: no building should stand on an airfield (%d)", mn, on_field);
+        CHECK(big >= 1, "%s: at least one town should have 30 or more buildings", mn);
+        /* the roads: plenty of them, all on dry land, never across the runway, taxiway or apron */
+        static RoadSeg rs[6000];
+        int nr = roads_collect(ap.x - 40000, ap.z - 40000, ap.x + 40000, ap.z + 40000, rs, 6000);
+        double km = 0;
+        int road_wet = 0, road_field = 0;
+        for (int i = 0; i < nr; i++) {
+            double L = seg_len(&rs[i]);
+            km += L / 1000;
+            for (double d = 0; d <= L; d += 20) {
+                double x = rs[i].x0 + (rs[i].x1 - rs[i].x0) * d / fmax(L, 1), z = rs[i].z0 + (rs[i].z1 - rs[i].z0) * d / fmax(L, 1);
+                if (world_height(x, z) < 0.5) road_wet++;
+                double al, ac;
+                airport_local(&ap, x, z, &al, &ac);
+                if (fabs(al) < ap.len / 2 + 60 && ac > -ap.width / 2 - 40 && ac < airport_apron_far(&ap) + 5) road_field++;
+            }
+        }
+        printf("  %s: %d road pieces, %.0f km of road within 40 km; %d buildings in the 60 nearest places\n", mn, nr, km, buildings);
+        CHECK(km > 150, "%s should have a network of roads (%.0f km)", mn, km);
+        CHECK(road_wet == 0, "%s: roads should stay out of the sea (%d points wet)", mn, road_wet);
+        CHECK(road_field == 0, "%s: no road may cross the runway or the apron (%d points)", mn, road_field);
+        double bx[40], bz[40];
+        int nb = road_base_link(bx, bz, 40);
+        CHECK(nb >= 3, "%s: a road should leave the main base for the nearest town (%d corners)", mn, nb);
+        if (nb >= 3) {
+            double al, ac;
+            airport_local(&ap, bx[0], bz[0], &al, &ac);
+            CHECK(fabs(ac - sq[3]) < 1 && al > sq[0] && al < sq[1], "%s: the base's road starts at the base square's far edge (%.0f %.0f)", mn, al, ac);
+            Town end;
+            CHECK(town_near(bx[nb - 1], bz[nb - 1], 1, &end), "%s: the base's road ends in a town", mn);
+        }
+        /* the war's missions sit on open ground, not in the middle of a town */
+        int in_town = 0;
+        for (int i = 0; i < CAMP_OFFERS; i++) if (town_near(CAMP.offer[i].x, CAMP.offer[i].z, 0, NULL)) in_town++;
+        CHECK(in_town == 0, "%s: missions should be out in the open, not inside towns (%d)", mn, in_town);
+
+        /* pictures: by day, clear */
+        G.env.time = env_day(&G.env) * 86400.0 + 11.0 * 3600.0;
+        G.env.mode = WX_CLEAR;
+        G.set.lights = 1;
+        int tw = -1, ci = -1;
+        for (int i = 0; i < n; i++) {
+            if (tw < 0 && t[i].kind == TOWN_TOWN) tw = i;
+            if (ci < 0 && t[i].kind == TOWN_CITY) ci = i;
+        }
+        char name[64];
+        if (tw >= 0) {
+            float br = world_bearing(ap.x, ap.z, t[tw].x, t[tw].z);
+            view_from(t[tw].x, t[tw].z, 700, br, 70, CAM_ORBIT);
+            snprintf(name, sizeof name, "%s_town_chase", pass ? "341_coast" : "340_plains");
+            snap(name);
+            CHECK(scene_town_buildings_drawn() > 15, "%s: the town %s should show its buildings (%d)", mn, t[tw].name, scene_town_buildings_drawn());
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; run(0.3f);
+            snprintf(name, sizeof name, "%s_town_cockpit", pass ? "341_coast" : "340_plains");
+            snap(name);
+            /* from above: the streets, the church and the water tower */
+            view_from(t[tw].x, t[tw].z, 700, br, 300, CAM_ORBIT);
+            G.orbit_yaw = br + 3.14159f + 0.5f; G.orbit_pitch = 0.55f; G.orbit_dist = 60;
+            run(0.2f);
+            snprintf(name, sizeof name, "%s_town_above", pass ? "341_coast" : "340_plains");
+            snap(name);
+            G.orbit_dist = 0;
+        }
+        if (ci >= 0) {
+            float br = world_bearing(ap.x, ap.z, t[ci].x, t[ci].z) + 0.4f;
+            view_from(t[ci].x, t[ci].z, 2400, br, 260, CAM_ORBIT);
+            snprintf(name, sizeof name, "%s_city", pass ? "343_coast" : "342_plains");
+            snap(name);
+            CHECK(scene_town_buildings_drawn() > 40, "%s: the city %s should show its blocks (%d)", mn, t[ci].name, scene_town_buildings_drawn());
+            G.orbit_dist = 0;
+        }
+        /* low along a road, a few km out */
+        int best = -1;
+        for (int i = 0; i < nr; i++) {
+            if (rs[i].street || seg_len(&rs[i]) < 500) continue;
+            double mx = (rs[i].x0 + rs[i].x1) / 2, mz = (rs[i].z0 + rs[i].z1) / 2, d = world_dist(mx, mz, ap.x, ap.z);
+            if (d < 6000 || d > 25000 || town_near(mx, mz, 400, NULL)) continue;
+            best = i;
+            break;
+        }
+        CHECK(best >= 0, "%s: there should be a long stretch of open road", mn);
+        if (best >= 0) {
+            const RoadSeg *r = &rs[best];
+            float br = world_bearing(r->x0, r->z0, r->x1, r->z1);
+            double mx = (r->x0 + r->x1) / 2, mz = (r->z0 + r->z1) / 2;
+            view_from(mx, mz, 450, br, 45, CAM_CHASE);
+            G.orbit_dist = 0;
+            snprintf(name, sizeof name, "%s_road_low", pass ? "345_coast" : "344_plains");
+            snap(name);
+        }
+        /* night over a town: porch lights and street lamps */
+        if (tw >= 0) {
+            G.env.time = env_day(&G.env) * 86400.0 + 23.0 * 3600.0;
+            float br = world_bearing(ap.x, ap.z, t[tw].x, t[tw].z);
+            view_from(t[tw].x, t[tw].z, 1500, br, 220, CAM_ORBIT);
+            snprintf(name, sizeof name, "%s_town_night", pass ? "347_coast" : "346_plains");
+            snap(name);
+            G.orbit_dist = 0;
+            G.env.time = env_day(&G.env) * 86400.0 + 11.0 * 3600.0;
+        }
+        if (!pass) {
+            /* Talon Plains' mountain range: it rises east of the base, well clear of the runway */
+            double px = 0, pz = 0, ph = 0;
+            for (int i = 0; i < 70; i++) for (int j = -30; j <= 30; j++) {
+                double x = ap.x + 20000 + i * 700, z = ap.z + j * 700, h = world_height(x, z);
+                if (h > ph) { ph = h; px = x; pz = z; }
+            }
+            printf("  Talon Plains: highest peak %.0f m, %.0f km east of the base\n", ph, (px - ap.x) / 1000);
+            CHECK(ph > 2400 && ph < 4000, "Talon Plains should have a snowy mountain range in the east (%.0f m)", ph);
+            double near_hi = 0;
+            for (int i = -10; i <= 10; i++) for (int j = -10; j <= 10; j++) {
+                double h = world_height(ap.x + i * 800, ap.z + j * 800) - ap.elev;
+                if (h > near_hi) near_hi = h;
+            }
+            CHECK(near_hi < 260, "the base's own 8 km should stay low and gentle (%.0f m above the runway)", near_hi);
+            view_from(px, pz, 9000, 1.5708f + 0.2f, 0, CAM_CHASE);
+            G.orbit_dist = 0;
+            a->y = ph + 100;
+            if (a->y < world_height(a->x, a->z) + 300) a->y = world_height(a->x, a->z) + 300;
+            a->ap_alt = (float)a->y;
+            run(0.5f);
+            snap("348_plains_mountains");
+            G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; run(0.3f);
+            snap("348b_plains_mountains_cockpit");
+            a->y = ph + 1200; a->ap_alt = (float)a->y;
+            G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE;
+            run(20.0f);
+            CHECK(!a->crashed, "the jet should fly over the plains' mountains (%s)", a->crash_reason);
+        } else {
+            /* Gull Coast's green hills between the beach and the mountains */
+            double hx = 0, hz = 0, hh = 0;
+            for (int i = 0; i < 40; i++) for (int j = -25; j <= 25; j++) {
+                double x = ap.x + 6000 + i * 400, z = ap.z + j * 800, h = world_height(x, z);
+                if (h > hh && x < ap.x + 20000) { hh = h; hx = x; hz = z; }
+            }
+            printf("  Gull Coast: highest inland hill %.0f m\n", hh);
+            CHECK(hh > 200, "Gull Coast should have hills inland, before the mountains (%.0f m)", hh);
+            view_from(hx, hz, 4000, 1.5708f - 0.3f, 150, CAM_ORBIT);
+            snap("349_coast_hills");
+            G.orbit_dist = 0;
+        }
+    }
+    G.set.lights = keep_lights;
+    G.set.map = MAP_PLAINS;
+    settings_save();
+    game_new();
+}
+
 /* the war can end: take the Pact headquarters and it is won, let them reach the base and it is lost.
  * The end screen starts a new war, and a war that ended stays ended in the save */
 static void mission_point(double along, double across, double *x, double *z)
@@ -7405,6 +7621,7 @@ int main(int argc, char **argv)
     snap("51_recovered");
     save_files_test();
     map_test();
+    towns_test();
     cold_ramp_test(&ap);
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
