@@ -2821,8 +2821,9 @@ static void cold_ramp_test(const Airport *ap)
     int spring0 = G.set.look_spring;
     G.set.look_spring = 0;   /* the look stays where it is put */
     G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
-    look(1.45f, -0.8f);
+    look(0.9f, -0.6f);
     run(0.3f);
+    clear_toasts();
     snap("502_f18_elec_panel_cold");
     CHECK(tap_tag("BATT"), "the Super Hornet has a BATT switch to tap");
     CHECK(panels_get(SW_BATT) && panels_dc(a), "the battery switch gives it power");
@@ -2832,8 +2833,9 @@ static void cold_ramp_test(const Airport *ap)
     float t = 0;
     for (; t < 120 && G.autostart; t += 1.0f / 60) frame();
     CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && panels_ac(a), "START brings both F404s up with the generators on (%.0f s)", t);
-    look(1.45f, -0.8f);
+    look(0.9f, -0.6f);
     run(0.3f);
+    clear_toasts();
     snap("503_f18_elec_panel_on");
     look(0, 0);
     G.set.look_spring = spring0;

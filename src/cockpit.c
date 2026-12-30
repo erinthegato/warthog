@@ -2409,7 +2409,7 @@ static void build(Cockpit *ck, int type)
      * front of the throttles, countermeasures in front of the lights, then electrics, oxygen and
      * pitot heat, and the radios down the right console. The F/A-18E has only the electrics panel
      * (battery and generators, for its cold start) */
-    if (f18) small_panel(ck, FR_ROVER, I_ELEC, 0, -0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);
+    if (f18) small_panel(ck, FR_ROVER, I_ELEC, 0, 0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);   /* in front of the lights, clear of the curved wall */
     if (!f18) {
     if (!ah) small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
     small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 6);
