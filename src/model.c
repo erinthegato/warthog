@@ -10,7 +10,7 @@
 #include "ah64_data.h"
 #include "heli.h"
 /* where the back cockpit ends and the front one starts (the body is cut there for the back seat) */
-#define AH64_BACK_PIT_Z 2.76f   /* just past the clear blast shield between the seats */
+#define AH64_BACK_PIT_Z 2.735f  /* just past the clear blast shield between the seats, keeping all of its frame */
 #include "carrier.h"
 #include "exchange.h"
 #ifdef WARTHOG_PC
