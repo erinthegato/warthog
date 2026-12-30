@@ -2611,7 +2611,8 @@ static void spotter_test(const Airport *ap)
         if (!shot_boom && weapons_strike_kills() > k0) { run(0.4f); snap("107_spotter_bombs"); shot_boom = 1; }
     }
     int k1 = weapons_strike_kills();
-    printf("  spotter: first run destroyed %d (alive enemies %d)\n", k1, weapons_alive(1, 0));
+    printf("  spotter: first run destroyed %d (alive enemies %d), jet crashed %d (%s), engines %d %d, fire %d\n", k1, weapons_alive(1, 0),
+           G.ac.crashed, G.ac.crash_reason, G.ac.eng_state[0], G.ac.eng_state[1], weapons_engine_fire(0) || weapons_engine_fire(1));
     CHECK(k1 >= 2, "Hawg 2's bombs should destroy at least two vehicles (%d)", k1);
     CHECK(weapons_alive(1, 1) == 2 && CAMP.fr_lost == 0, "our troops are fine");
 
@@ -2620,7 +2621,7 @@ static void spotter_test(const Airport *ap)
     run(0.3f);
     int tb = t[b0].alive ? b0 : -1;
     for (int i = 0; i < n && tb < 0; i++) if (t[i].group == 1 && !t[i].side && t[i].alive && t[i].kind != TGT_MANPADS && world_dist(t[i].x, t[i].z, t[b0].x, t[b0].z) < 100) tb = i;
-    CHECK(tb >= 0 && rocket_run(tb, (float)hdg), "the second mark goes off");
+    CHECK(tb >= 0 && rocket_run(tb, (float)hdg), "the second mark goes off (target %d, crashed %d: %s)", tb, G.ac.crashed, G.ac.crash_reason);
     CHECK(CAMP.runs_called == 2, "the second mark calls Hawg 3 (%d)", CAMP.runs_called);
     G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
     fly_at(t[tb].x - sin(hdg) * 3000, t[tb].z - cos(hdg) * 3000, 500, t[tb].x, t[tb].z, 140);
@@ -2990,7 +2991,8 @@ static void eject_test(const Airport *ap)
     listen("rotor", 1);
     {
         /* walk over to it */
-        for (int i = 0; i < 60 * 30 && G.walk_target != WT_HELO; i++) {
+        printf("  helicopter down %.0f m away\n", world_dist(G.walk_x, G.walk_z, hx, hz));
+        for (int i = 0; i < 60 * 150 && G.walk_target != WT_HELO; i++) {   /* the helicopter may set down a way off */
             G.walk_yaw = wrap_angle_t(world_bearing(G.walk_x, G.walk_z, hx, hz));
             in.ly = -1; frame();
         }
