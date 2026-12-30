@@ -87,6 +87,7 @@ int airport_buildings(const Airport *a, AirportBuilding *out, int max);
 void airport_base_road(const Airport *a, double r[4]);
 void airport_base_square(const Airport *a, double r[4]);
 AirportSpot airport_spot_hq_door(const Airport *a);    /* the ops building's door */
+AirportSpot airport_spot_ramp(const Airport *a);       /* where your aircraft waits cold and dark, facing the runway */
 AirportSpot airport_spot_car(const Airport *a);        /* where the base car waits at the start */
 
 /* the airport the game starts at */

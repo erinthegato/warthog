@@ -59,14 +59,36 @@ static int base_airport(Airport *ap)
 /* the last call from the people on the mission (not you, Magic or your wingman), for "say again" */
 static struct { char who[24]; char text[120]; } last_call;
 
-static void radio_line(const char *who, const char *text, int keep)
+/* the A-10 flies as Warthog, the Super Hornet as Rhino and the Apache as Gunfighter: every call to
+ * you, and your own, uses the callsign of what you fly. Warthog 2 (the A-10 wingman) keeps his. */
+static void own_callsign(const char *in, char *out, size_t n)
 {
+    const char *cs = migs_callsign();
+    size_t o = 0;
+    while (*in && o + 1 < n) {
+        int word = strncmp(in, "Warthog", 7) == 0;   /* only then is in[7] still inside the text */
+        char e = word ? in[7] : 0;
+        if (word && strncmp(in, "Warthog 2", 9) != 0 &&
+            (e == 0 || e == ' ' || e == ',' || e == '.' || e == '!' || e == '?')) {
+            for (const char *c = cs; *c && o + 1 < n; c++) out[o++] = *c;
+            in += 7;
+        } else out[o++] = *in++;
+    }
+    out[o] = 0;
+}
+
+static void radio_line(const char *who_in, const char *text_in, int keep)
+{
+    char who[24], text[128];
+    own_callsign(who_in, who, sizeof who);
+    own_callsign(text_in, text, sizeof text);
     for (int i = CAMP_RADIO - 1; i > 0; i--) C.radio[i] = C.radio[i - 1];
     snprintf(C.radio[0].who, sizeof C.radio[0].who, "%s", who);
     snprintf(C.radio[0].text, sizeof C.radio[0].text, "%s", text);
     C.radio[0].t = 14;
     audio_play(SND_RADIO_ON, 0.6f, 1.0f);   /* the squelch opens */
-    if (keep && C.state != CS_NONE && strncmp(who, "Warthog", 7) != 0) {
+    const char *cs = migs_callsign();
+    if (keep && C.state != CS_NONE && strncmp(who, "Warthog", 7) != 0 && strncmp(who, cs, strlen(cs)) != 0) {
         snprintf(last_call.who, sizeof last_call.who, "%s", who);
         snprintf(last_call.text, sizeof last_call.text, "%s", text);
     }
@@ -98,7 +120,8 @@ int campaign_talking(void)
 int campaign_voice(const char *who, float *pitch)
 {
     static const struct { const char *name; int voice; float pitch; } V[] = {
-        {"Warthog 1", SND_VOICE_DEEP, 1.12f}, {"Magic", SND_VOICE_DEEP, 1.0f},
+        {"Warthog 1", SND_VOICE_DEEP, 1.12f}, {"Rhino 1", SND_VOICE_DEEP, 1.12f}, {"Gunfighter 1", SND_VOICE_DEEP, 1.12f},
+        {"Magic", SND_VOICE_DEEP, 1.0f},
         {"Hammer", SND_VOICE_URGENT, 1.0f}, {"Lift", SND_VOICE_URGENT, 0.9f},
         {"Jolly", SND_VOICE_URGENT, 0.95f}, {"Saber", SND_VOICE_URGENT, 1.1f},
         {"Warthog 2", SND_VOICE_CALM, 1.15f}, {"Hawg", SND_VOICE_CALM, 1.08f},
@@ -776,7 +799,7 @@ static void strip_vector(char *out, int n)
 static void strip_calls(void)
 {
     Aircraft *a = &G.ac;
-    if (a->crashed || (G.ac.type != PLANE_A10 && G.ac.type != PLANE_AH64)) return;
+    if (a->crashed) return;
     Airport ap;
     int parked = game_at_airport(&ap) && fob_is(&ap);
     if (parked && !C.strip_landed) {
@@ -1042,7 +1065,7 @@ int campaign_sleep(void)
 int campaign_at_base(void)
 {
     Airport ap;
-    if ((G.ac.type != PLANE_A10 && G.ac.type != PLANE_AH64) || !game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home */
+    if (!game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home; all three aircraft fly from the base */
     return ap.cell == C.base_cell || !C.base_cell;
 }
 
@@ -1072,6 +1095,7 @@ void campaign_start(void)
         static const float CHANCE[MIS_TYPES] = {[MIS_CAS] = 0.25f, [MIS_STRIKE] = 0.55f, [MIS_CONVOY] = 0.3f, [MIS_SAMHUNT] = 0.45f,
                                                 [MIS_ESCORT] = 0.4f, [MIS_CSAR] = 0.45f, [MIS_SPOTTER] = 0.25f};
         float ch = CHANCE[C.m.type] + 0.12f * C.m.threat + game_enemy(-0.1f, 0, 0.12f);
+        if (G.ac.type == PLANE_F18) ch += 0.3f;   /* the Hornet is a fighter: the Pact sends MiGs up to meet it more often */
         float roll = rnd(), when = rnd();
         C.mig_at = roll < ch ? 60 + when * 180 : -1;
         C.mig_called = 0;

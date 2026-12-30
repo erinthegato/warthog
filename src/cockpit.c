@@ -2407,7 +2407,9 @@ static void build(Cockpit *ck, int type)
     }
     /* the smaller panels (added in v0.61): armament under the left screen, flight controls in
      * front of the throttles, countermeasures in front of the lights, then electrics, oxygen and
-     * pitot heat, and the radios down the right console */
+     * pitot heat, and the radios down the right console. The F/A-18E has only the electrics panel
+     * (battery and generators, for its cold start) */
+    if (f18) small_panel(ck, FR_ROVER, I_ELEC, 0, 0.19f, 0.13f, 0.12f, 64, 64, ELEC_SW, 5);   /* in front of the lights, clear of the curved wall */
     if (!f18) {
     if (!ah) small_panel(ck, FR_PANEL, I_AHCP, -0.2f, -0.149f, 0.28f, 0.094f, 128, 64, AHCP_SW, 10);
     small_panel(ck, FR_OVERHEAD, I_FCTL, 0, 0.17f, 0.13f, 0.09f, 128, 64, FCTL_SW, 6);
@@ -2659,6 +2661,7 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
                      weapons_engine_fire(0) << 4 | weapons_engine_fire(1) << 5 | weapons_flares() << 6;
             if (k2 != ah_key || g_repaint) { ah_key = k2; draw_ahfire(g_tex[I_AHFIRE], a); draw_ahl(g_tex[I_AHL], a); draw_ahr(g_tex[I_AHR], a); }
         }
+        if (f18 && sk != sw_key) { sw_key = sk; draw_elec(g_tex[I_ELEC], a); }
         if (!f18 && (sk != sw_key || fl_key != weapons_flares())) {
             sw_key = sk;
             fl_key = weapons_flares();

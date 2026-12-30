@@ -245,6 +245,7 @@ void game_practice(int kind);
 void game_recover(void);
 /* a fresh jet at the start of the home runway, engines running (cold = 1: everything off) */
 void game_place_at_base(int cold);
+void game_place_ready(int type);   /* on the runway's start, engines running, switches set (the tests skip the start-up) */
 /* the weather and the time of day move on (eject.c, while you hang under the chute) */
 void game_env_step(float dt, double x, double z);
 /* the EJECT button shows: the jet is hurt or an engine is out, in the air */

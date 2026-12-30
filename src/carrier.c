@@ -194,6 +194,48 @@ void carrier_spawn(Aircraft *a)
     C.jet = a;
 }
 
+/* the jet parked cold on the deck behind catapult 1, on the starboard side by the island, its nose to
+ * the bow: start it, taxi forward onto the catapult and it hooks on by itself */
+#define DECK_SPOT_X 16.0f
+#define DECK_SPOT_Z 8.0f
+void carrier_spawn_deck(Aircraft *a)
+{
+    if (!C.on) return;
+    double x, z;
+    to_world(DECK_SPOT_X, DECK_SPOT_Z, &x, &z);
+    ac_place(a, x, z, C.hdg);
+    a->park_brake = 1;
+    a->throttle = 0;
+    C.cat = CAT_NONE;
+    C.cat_t = 0;
+    C.cat_spd = 0;
+    C.trap = TRAP_NONE;
+    C.hook = C.hook_want = 0;
+    C.touched = 0;
+    C.jet = a;
+}
+
+/* how far the jet is from catapult 1's hook-up point (m), and how far its nose is off the bow (rad) */
+static void cat_offset(const Aircraft *a, float *dist, float *ang)
+{
+    float sx, sz;
+    to_ship(a->x, a->z, &sx, &sz);
+    *dist = sqrtf((sx - CAT_X) * (sx - CAT_X) + (sz - CAT_Z0) * (sz - CAT_Z0));
+    float d = a->heading - C.hdg;
+    while (d > PI_F) d -= 2 * PI_F;
+    while (d < -PI_F) d += 2 * PI_F;
+    *ang = d;
+}
+
+int carrier_cat_distance(const Aircraft *a, float *dist)
+{
+    if (!C.on || a->type != PLANE_F18 || !a->on_ground || C.cat != CAT_NONE || C.trap != TRAP_NONE) return 0;
+    if (!carrier_on_deck(a->x, a->z)) return 0;
+    float ang;
+    cat_offset(a, dist, &ang);
+    return 1;
+}
+
 /* put the jet in the air on the glide path, dist metres short of the target wire: gear, flaps and hook
  * down, on speed. For the tests, and for a quick practice approach */
 void carrier_set_approach(Aircraft *a, float dist)
@@ -343,6 +385,18 @@ void carrier_step(Aircraft *a, float dt)
         return;
     }
 
+    /* ---- taxiing onto catapult 1: the launch bar drops into the shuttle ---- */
+    if (C.cat == CAT_NONE && C.trap == TRAP_NONE && a->on_ground && carrier_on_deck(a->x, a->z)) {
+        float d, ang;
+        cat_offset(a, &d, &ang);
+        if (d < 4.0f && fabsf(ang) < 0.45f && ac_speed(a) < 6.0f) {
+            carrier_spawn(a);       /* lined up on the shuttle, held there, flaps full for the shot */
+            say("Hooked up on catapult 1");
+            toast(RGB(150, 255, 170), "On catapult 1. Full power (D-pad up), then LAUNCH.");
+            return;
+        }
+    }
+
     /* ---- landing: the hook catching a wire ---- */
     double hx, hy, hz;
     hook_tip(a, &hx, &hy, &hz);
@@ -439,6 +493,23 @@ void carrier_hud(int cockpit)
         return;
     }
     if (C.trap == TRAP_HELD) return;
+    {
+        float d;
+        if (carrier_cat_distance(a, &d) && d < 250) {
+            /* on deck and free: where catapult 1 is */
+            snprintf(buf, sizeof buf, "TAXI ONTO CATAPULT 1: %.0f M", d);
+            gfx_text_c(SCREEN_W / 2, y0, 14, RGBA(255, 210, 120, 235), buf);
+            double cx, cz;
+            to_world(CAT_X, CAT_Z0, &cx, &cz);
+            float px, py;
+            if (weapons_to_screen(cx, DECK_Y + 0.3, cz, &px, &py)) {
+                u32 col = RGBA(255, 210, 120, 235);
+                gfx_line(px - 8, py - 8, px, py, 2, col);
+                gfx_line(px + 8, py - 8, px, py, 2, col);
+            }
+            return;
+        }
+    }
     /* the ship's place, when it's out of sight */
     float sx, sy;
     double dx = C.x - a->x, dz = C.z - a->z;
