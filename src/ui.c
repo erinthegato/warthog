@@ -26,6 +26,8 @@
 #include "fob.h"
 #include "carrier.h"
 #include "exchange.h"
+#include "traffic.h"
+#include "font5x7.h"
 
 /* the day on screen: the day of the war in the campaign, the clock's own day in training and free flight */
 static int day_shown(void) { return !G.practice && CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1; }
@@ -2053,6 +2055,7 @@ static const HelpPage HELP[] = {
         "The car by the jet drives to the main base:",
         "Shift: go    Ctrl: brake    Enter: get out",
         "Back to the jet: pause > Back to the cockpit"}},
+    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the game",
@@ -2125,6 +2128,7 @@ static const HelpPage HELP[] = {
         "In the cockpit: tap a switch to flip it, tap a knob's left or right side",
         "Tap a cockpit screen to zoom it, tap outside it to close it",
         "The right stick turns the pod while its screen is zoomed"}},
+    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
@@ -2132,11 +2136,230 @@ static const HelpPage HELP[] = {
 };
 #endif
 #define HELP_PAGES ((int)(sizeof HELP / sizeof HELP[0]))
+#define HELP_MAP_TAB (HELP_PAGES - 2)   /* MAP: the airport diagram, just before Credits */
 #define HELP_TAB_Y 58
 #define HELP_TAB_H 44
 static int help_page;
 
 static float help_tab_x(int i) { return 40 + i * (SCREEN_W - 80) / (float)HELP_PAGES; }
+
+/* ---- the MAP tab: a top-down diagram of the airfield you are at ----
+ * The goal is the same field the tower and ATIS use (the nearest airport within radio range). It is
+ * drawn from the airport's real runway length, width and heading, the apron, and the main base's
+ * taxi lane and turn-offs (scene.c and traffic.c). The forward strip and any other field have no
+ * taxiway data in the game, so a simple set is drawn there: a parallel taxiway, links to both ends
+ * of the runway and a link to the parking apron. Runway numbers point the way the runway heading
+ * runs, like the numbers painted on the runway. Your aircraft is marked live, every frame. */
+#define APMAP_PI 3.14159265f
+
+typedef struct { float ox, oy, s; } ApMap;   /* world (x east, z north) to screen pixels, north up */
+
+static void apmap_xy(const ApMap *m, double x, double z, float *sx, float *sy)
+{
+    *sx = m->ox + (float)(x * m->s);
+    *sy = m->oy - (float)(z * m->s);
+}
+
+static void apmap_local(const Airport *ap, const ApMap *m, double al, double ac, float *sx, float *sy)
+{
+    double x, z;
+    airport_point(ap, al, ac, &x, &z);
+    apmap_xy(m, x, z, sx, sy);
+}
+
+static void apmap_line(const Airport *ap, const ApMap *m, double al0, double ac0, double al1, double ac1, float w, u32 col)
+{
+    float x0, y0, x1, y1;
+    apmap_local(ap, m, al0, ac0, &x0, &y0);
+    apmap_local(ap, m, al1, ac1, &x1, &y1);
+    gfx_line(x0, y0, x1, y1, w, col);
+}
+
+/* text turned to a heading: the top of each digit points along hdg (screen: sin hdg, -cos hdg),
+ * so a runway number reads right when you fly onto that end of the runway */
+static void apmap_rot_text(float cx, float cy, float px, float hdg, const char *s, u32 col, u32 plate)
+{
+    float fx = sinf(hdg), fy = -cosf(hdg);   /* forward */
+    float rx = cosf(hdg), ry = sinf(hdg);    /* to the right when facing hdg */
+    float dx = -fx, dy = -fy;                /* down the face of the letters */
+    int n = (int)strlen(s);
+    if (n <= 0) return;
+    float total = (n * 6 - 1) * px, hw = total * 0.5f, hh = 3.5f * px;
+    if (plate) {
+        float pw = hw + px * 1.7f, ph = hh + px * 1.5f;
+        gfx_quad(cx - rx * pw - dx * ph, cy - ry * pw - dy * ph, cx + rx * pw - dx * ph, cy + ry * pw - dy * ph,
+                 cx + rx * pw + dx * ph, cy + ry * pw + dy * ph, cx - rx * pw + dx * ph, cy - ry * pw + dy * ph, plate);
+    }
+    for (int k = 0; k < n; k++) {
+        const unsigned char *g = font5x7_glyph((unsigned char)s[k]);
+        for (int c = 0; c < 5; c++)
+            for (int r = 0; r < 7; r++) {
+                if (!(g[c] & (1 << r))) continue;
+                float lx = -hw + (k * 6 + c + 0.5f) * px, ly = -hh + (r + 0.5f) * px;
+                float x = cx + rx * lx + dx * ly, y = cy + ry * lx + dy * ly;
+                float ex = rx * px * 0.54f, ey = ry * px * 0.54f, gx = dx * px * 0.54f, gy = dy * px * 0.54f;
+                gfx_quad(x - ex - gx, y - ey - gy, x + ex - gx, y + ey - gy, x + ex + gx, y + ey + gy, x - ex + gx, y - ey + gy, col);
+            }
+    }
+}
+
+static void apmap_tw_label(const Airport *ap, const ApMap *m, double al, double ac, float size, const char *s, u32 col)
+{
+    float sx, sy;
+    apmap_local(ap, m, al, ac, &sx, &sy);
+    gfx_text(sx + size * 0.8f, sy - size * 0.55f, size, col, s);
+}
+
+/* the field the player is using: the tower's airport (the same one the ATIS is for), or the
+ * nearest airport if out of tower range */
+static int airport_map_field(Airport *ap)
+{
+    double x, z;
+    if (radio_tower(ap, NULL, 0)) return 1;
+    here_pos(&x, &z);
+    return airport_nearest(x, z, 2, ap);
+}
+
+static void airport_map_draw(void)
+{
+    float px0 = 46, px1 = SCREEN_W - 46;
+    float py0 = HELP_TAB_Y + HELP_TAB_H + 8, py1 = SCREEN_H - 56;
+    char buf[128];
+    gfx_rect(px0, py0, px1 - px0, py1 - py0, RGBA(6, 12, 22, 245));
+    gfx_frame(px0, py0, px1 - px0, py1 - py0, 1.5f, RGBA(120, 140, 160, 120));
+    Airport ap;
+    if (!airport_map_field(&ap)) {
+        gfx_text_c(SCREEN_W / 2, (py0 + py1) / 2 - 12, 20, C_DIM, "No airfield nearby");
+        return;
+    }
+    float ui = SCREEN_H / 544.0f;   /* a little bigger on the PC's larger layouts */
+    /* runway numbers, worked out the same way as the painted numbers in scene.c */
+    int num = (int)floorf(ap.hdg * 57.29578f / 10.0f + 0.5f);
+    num = ((num - 1) % 36 + 36) % 36 + 1;
+    int num2 = (num + 17) % 36 + 1;
+    /* the diagram's box, fitted round the runway, apron and taxiways, north up */
+    double al0 = -ap.len / 2 - 80, al1 = ap.len / 2 + 80;
+    double ac0 = -ap.width / 2 - 70, ac1 = airport_apron_far(&ap) + 60;
+    double minx = 1e30, maxx = -1e30, minz = 1e30, maxz = -1e30;
+    const double ca[4][2] = {{al0, ac0}, {al0, ac1}, {al1, ac0}, {al1, ac1}};
+    for (int i = 0; i < 4; i++) {
+        double x, z;
+        airport_point(&ap, ca[i][0], ca[i][1], &x, &z);
+        if (x < minx) minx = x;
+        if (x > maxx) maxx = x;
+        if (z < minz) minz = z;
+        if (z > maxz) maxz = z;
+    }
+    float mx0 = px0 + 14, mx1 = px1 - 14, my0 = py0 + 34, my1 = py1 - 22;
+    double dx = maxx - minx, dz = maxz - minz;
+    if (dx < 1) dx = 1;
+    if (dz < 1) dz = 1;
+    ApMap m;
+    m.s = (float)fmin((mx1 - mx0) / dx, (my1 - my0) / dz);
+    m.ox = (float)((mx0 + mx1) * 0.5 - (minx + maxx) * 0.5 * m.s);
+    m.oy = (float)((my0 + my1) * 0.5 + (minz + maxz) * 0.5 * m.s);
+    /* apron: the paved parking and building strip on the right of the runway's start */
+    double apron_far = airport_apron_far(&ap), apron_len = airport_apron_len(&ap);
+    double az0 = -ap.len / 2 + 20, az1 = -ap.len / 2 + apron_len;
+    {
+        float q[8];
+        apmap_local(&ap, &m, az0, ap.width / 2 + 12, &q[0], &q[1]);
+        apmap_local(&ap, &m, az1, ap.width / 2 + 12, &q[2], &q[3]);
+        apmap_local(&ap, &m, az1, apron_far, &q[4], &q[5]);
+        apmap_local(&ap, &m, az0, apron_far, &q[6], &q[7]);
+        gfx_poly(q, 4, RGB(52, 62, 76));
+    }
+    /* taxiways: yellow, thinner than the runway */
+    u32 tw_c = RGB(225, 195, 95), tw_txt = RGB(240, 215, 140);
+    float tw_w = fmaxf(3.0f, (float)(16.0 * m.s));
+    float lbl = 12.0f * ui;
+    int paved = airport_has_base(&ap) && !fob_is(&ap);
+    if (paved) {
+        /* the main base's real taxi lane and five turn-offs (scene.c, traffic.c) */
+        double lane = ap.width / 2 + 40, lane0 = az1, lane1 = ap.len / 2 - 60;
+        apmap_line(&ap, &m, lane0, lane, lane1, lane, tw_w, tw_c);
+        float ex[6];
+        int ne = traffic_exits((float)ap.len, ex, 6);
+        for (int i = 0; i < ne; i++) apmap_line(&ap, &m, ex[i], ap.width / 2, ex[i], lane, tw_w * 0.9f, tw_c);
+        apmap_tw_label(&ap, &m, (lane0 + lane1) * 0.5, lane, lbl, "A", tw_txt);
+        for (int i = 0; i < ne; i++) {
+            snprintf(buf, sizeof buf, "A%d", i + 1);
+            apmap_tw_label(&ap, &m, ex[i], lane, lbl, buf, tw_txt);
+        }
+    } else {
+        /* no taxiway data here (the forward strip): a simple parallel taxiway, links to both
+         * runway ends and a link into the parking apron */
+        double lane = ap.width / 2 + 42, lane0 = -ap.len / 2 + 80, lane1 = ap.len / 2 - 80;
+        AirportSpot ramp = airport_spot_ramp(&ap);
+        double park_al = -ap.len / 2 + apron_len * 0.62;
+        apmap_line(&ap, &m, lane0, lane, lane1, lane, tw_w, tw_c);
+        apmap_line(&ap, &m, lane0, ap.width / 2, lane0, lane, tw_w * 0.9f, tw_c);
+        apmap_line(&ap, &m, lane1, ap.width / 2, lane1, lane, tw_w * 0.9f, tw_c);
+        apmap_line(&ap, &m, park_al, lane, park_al, ramp.across, tw_w * 0.9f, tw_c);
+        apmap_tw_label(&ap, &m, (lane0 + lane1) * 0.5, lane, lbl, "A", tw_txt);
+        apmap_tw_label(&ap, &m, park_al, lane, lbl, "A1", tw_txt);
+        apmap_tw_label(&ap, &m, lane0, lane, lbl, "A2", tw_txt);
+        apmap_tw_label(&ap, &m, lane1, lane, lbl, "A3", tw_txt);
+    }
+    /* runway: a thick line along the real runway heading */
+    float rw_w = fmaxf(9.0f, (float)(ap.width * m.s));
+    apmap_line(&ap, &m, -ap.len / 2, 0, ap.len / 2, 0, rw_w + 2, RGB(18, 24, 32));
+    apmap_line(&ap, &m, -ap.len / 2, 0, ap.len / 2, 0, rw_w, RGB(96, 102, 112));
+    double c0 = -ap.len / 2 + 190, c1 = ap.len / 2 - 190;
+    for (double al = c0; al < c1; al += 120) {
+        double e = al + 60 < c1 ? al + 60 : c1;
+        apmap_line(&ap, &m, al, 0, e, 0, fmaxf(1.2f, 1.1f * ui), RGBA(235, 235, 225, 135));
+    }
+    /* the runway numbers at each end, turned with the runway heading */
+    float dpx = 2.9f * ui;
+    double inset = fmin(330.0, fmax(100.0, ap.len * 0.135));
+    {
+        float sx, sy;
+        apmap_local(&ap, &m, -ap.len / 2 + inset, 0, &sx, &sy);
+        snprintf(buf, sizeof buf, "%02d", num);
+        apmap_rot_text(sx, sy, dpx, ap.hdg, buf, RGB(245, 245, 240), RGBA(12, 18, 26, 235));
+        apmap_local(&ap, &m, ap.len / 2 - inset, 0, &sx, &sy);
+        snprintf(buf, sizeof buf, "%02d", num2);
+        apmap_rot_text(sx, sy, dpx, ap.hdg + APMAP_PI, buf, RGB(245, 245, 240), RGBA(12, 18, 26, 235));
+    }
+    /* the player's aircraft: live position and heading, clamped to the edge when it is off the map */
+    float asx, asy;
+    apmap_xy(&m, G.ac.x, G.ac.z, &asx, &asy);
+    int clipped = 0;
+    float bx0 = mx0 + 10, bx1 = mx1 - 10, by0 = my0 + 10, by1 = my1 - 10;
+    if (asx < bx0) { asx = bx0; clipped = 1; }
+    if (asx > bx1) { asx = bx1; clipped = 1; }
+    if (asy < by0) { asy = by0; clipped = 1; }
+    if (asy > by1) { asy = by1; clipped = 1; }
+    {
+        float h = G.ac.heading, sn = sinf(h), cs = cosf(h), k = ui;
+        gfx_tri(asx + sn * 15 * k, asy - cs * 15 * k, asx - cs * 9 * k - sn * 9 * k, asy - sn * 9 * k + cs * 9 * k,
+                asx + cs * 9 * k - sn * 9 * k, asy + sn * 9 * k + cs * 9 * k, RGB(12, 18, 26));
+        gfx_tri(asx + sn * 12 * k, asy - cs * 12 * k, asx - cs * 7 * k - sn * 7 * k, asy - sn * 7 * k + cs * 7 * k,
+                asx + cs * 7 * k - sn * 7 * k, asy + sn * 7 * k + cs * 7 * k, RGB(120, 220, 255));
+    }
+    /* the field's name and runway pair at the top */
+    gfx_text(px0 + 14, py0 + 8, 18, C_ACC, ap.name);
+    gfx_text(px0 + 14 + gfx_text_width(18, ap.name) + 10, py0 + 12, 13, C_DIM, ap.code);
+    snprintf(buf, sizeof buf, "RWY %02d/%02d   north up", num, num2);
+    gfx_text_r(px1 - 14, py0 + 12, 13, C_DIM, buf);
+    /* small legend inside the map, and the distance to the field when the arrow is at the edge */
+    {
+        float ly = py1 - 18, lx = px0 + 14;
+        gfx_rect(lx, ly + 4, 16, 5, RGB(96, 102, 112));
+        gfx_text(lx + 22, ly, 12, C_DIM, "runway");
+        lx += 22 + gfx_text_width(12, "runway") + 24;
+        gfx_rect(lx, ly + 4, 16, 4, tw_c);
+        gfx_text(lx + 22, ly, 12, C_DIM, "taxiway");
+        lx += 22 + gfx_text_width(12, "taxiway") + 24;
+        gfx_tri(lx + 7, ly + 1, lx, ly + 11, lx + 14, ly + 11, RGB(120, 220, 255));
+        gfx_text(lx + 20, ly, 12, C_DIM, "you");
+        if (clipped) {
+            snprintf(buf, sizeof buf, "Your aircraft is %.1f km from the field", world_dist(G.ac.x, G.ac.z, ap.x, ap.z) / 1000.0);
+            gfx_text_r(px1 - 14, ly, 12, C_WARN, buf);
+        }
+    }
+}
 
 static void help_draw(void)
 {
@@ -2152,14 +2375,18 @@ static void help_draw(void)
         if (w > tw - 14) size *= (tw - 14) / w;
         gfx_text_c(x + tw / 2, HELP_TAB_Y + HELP_TAB_H / 2 - size * 0.55f, size, on ? C_TEXT : C_DIM, HELP[i].tab);
     }
-    const HelpPage *pg = &HELP[help_page];
-    float y = HELP_TAB_Y + HELP_TAB_H + 18;
-    for (int i = 0; i < 13 && pg->lines[i]; i++) {
-        const char *l = pg->lines[i];
-        float size = 18, w = gfx_text_width(size, l), room = SCREEN_W - 120;
-        if (w > room) size *= room / w;   /* shrink a long line so it fits */
-        gfx_text(60, y, size, C_TEXT, l);
-        y += 29;
+    if (help_page == HELP_MAP_TAB) {
+        airport_map_draw();
+    } else {
+        const HelpPage *pg = &HELP[help_page];
+        float y = HELP_TAB_Y + HELP_TAB_H + 18;
+        for (int i = 0; i < 13 && pg->lines[i]; i++) {
+            const char *l = pg->lines[i];
+            float size = 18, w = gfx_text_width(size, l), room = SCREEN_W - 120;
+            if (w > room) size *= room / w;   /* shrink a long line so it fits */
+            gfx_text(60, y, size, C_TEXT, l);
+            y += 29;
+        }
     }
     char foot[96];
     #ifdef WARTHOG_PC
