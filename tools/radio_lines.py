@@ -7,7 +7,7 @@
 Voices:   norman   en_US-norman-medium      you (Warthog 1) and your wingman (Warthog 2)
           hfc      en_US-hfc_male-medium    you (alternating with norman), the tower, the tanker, JTAC, the flights
           lessac   en_US-lessac-medium      Magic, the AWACS
-          fusion   Microsoft David           the ATIS on the ground (Windows only, tools/make_atis_wavs.ps1)
+          fusion   Deepgram aura-2-electra-en  the ATIS on the ground (tools/make_atis_tts.py, needs DEEPGRAM_API_KEY)
 
 A line has two texts: the pattern, matched against the words on the radio box, and the spoken text, sent to
 the voice. Changeable parts are written in braces: in the pattern {0:digit} is a number, {0:dir} a compass word
@@ -366,7 +366,7 @@ def write_header(path):
 #define RADIO_VOICES_GEN_H
 
 /* the voices: V_NORMAN you and your wingman, V_HFC the tower and the flights, V_LESSAC Magic (AWACS),
- * V_FUSION the ATIS (Windows voices, tools/make_atis_wavs.ps1),
+ * V_FUSION the ATIS (Deepgram Aura-2 electra, tools/make_atis_tts.py),
  * V_DG_COLE and V_DG_COLIN the wingman (Deepgram Aura-2 cole and colin, tools/make_radio_tts.py) */
 enum { V_NORMAN, V_HFC, V_LESSAC, V_FUSION, V_DG_COLE, V_DG_COLIN, V_COUNT };
 

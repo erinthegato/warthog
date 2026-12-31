@@ -7,7 +7,7 @@
 #define RADIO_VOICES_GEN_H
 
 /* the voices: V_NORMAN you and your wingman, V_HFC the tower and the flights, V_LESSAC Magic (AWACS),
- * V_FUSION the ATIS (Windows voices, tools/make_atis_wavs.ps1),
+ * V_FUSION the ATIS (Deepgram Aura-2 electra, tools/make_atis_tts.py),
  * V_DG_COLE and V_DG_COLIN the wingman (Deepgram Aura-2 cole and colin, tools/make_radio_tts.py) */
 enum { V_NORMAN, V_HFC, V_LESSAC, V_FUSION, V_DG_COLE, V_DG_COLIN, V_COUNT };
 

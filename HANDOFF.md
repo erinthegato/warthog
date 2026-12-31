@@ -79,9 +79,10 @@ played with `audio_clip_play()`, no chatter loop under it; a message that has no
 chatter loop). The line list and the words each voice says are in `tools/radio_lines.py` (it writes
 `src/radio_voices_gen.h`); `src/radio_voice.c` matches the text on the radio box to a line and
 `tools/make_radio_tts.py` makes the clips with Piper (`norman`, `hfc`, `lessac`) and the Deepgram
-API (`cole`, `colin` for the wingman, needs `DEEPGRAM_API_KEY`). The ATIS voice is not in the repo:
-`tools/make_atis_wavs.ps1` (Windows speech, run once on Windows) writes its clips; without them
-those messages stay silent. Settings > Radio voices turns the recorded voices off.
+API (`cole`, `colin` for the wingman, needs `DEEPGRAM_API_KEY`). The ATIS clips are made with
+Deepgram too: `tools/make_atis_tts.py` (voice `aura-2-electra-en`, Deepgram's IVR voice, with a
+radio filter; needs `DEEPGRAM_API_KEY`). They are not in the repo yet; without them those messages
+stay silent. Settings > Radio voices turns the recorded voices off.
 
 **Adding a new `src/*.c` file:** add it to **both** `CMakeLists.txt` (Vita) and the `SRC =` list in
 `tests/Makefile`. The PC build reads its list from `tests/Makefile`, so that covers the PC too.
