@@ -13,6 +13,7 @@
 #define TESTLOG_H
 
 void testlog_init(void);                      /* first thing in game_init */
+void testlog_part(float pic_ms, float hud_ms);        /* how much of this frame went on the picture and the screen */
 void testlog_frame(float frame_ms, float work_ms);   /* end of every frame */
 void testlog_event(const char *fmt, ...);     /* something worth writing down */
 void testlog_write(void);                     /* write the file now */

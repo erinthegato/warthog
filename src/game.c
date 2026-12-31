@@ -2996,12 +2996,12 @@ void game_frame(const Input *in, float dt)
 /* draws one picture of the game as it is now (the speed test calls it on its own) */
 void game_draw(void)
 {
+    double t0 = plat_seconds();
     if (ui_wants_map()) ui_map_image();
-    else {
-        double t0 = plat_seconds();
-        view_draw();
-        G.d3_acc += (float)(plat_seconds() - t0);
-    }
+    else view_draw();
+    double t1 = plat_seconds();
+    G.d3_acc += (float)(t1 - t0);
     ui_hud();
     ui_draw_mode();
+    testlog_part((float)((t1 - t0) * 1000.0), (float)((plat_seconds() - t1) * 1000.0));
 }
