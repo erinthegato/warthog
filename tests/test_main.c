@@ -4356,8 +4356,9 @@ static void radio_test(const Airport *ap)
     CHECK(strstr(radio_station_name(RS_TOWER), "Tower") != NULL, "the tower has a name (%s)", radio_station_name(RS_TOWER));
     snap("115_radio_menu");
     /* the ATIS: a recorded airfield information message, played straight away as a radio call */
-    CHECK(radio_station_ok(RS_ATIS) && radio_calls(RS_ATIS) == 1 && !strcmp(radio_call_name(RS_ATIS, 0), "Request ATIS"),
-          "the ATIS station is there with one call (%s, %d)", radio_station_name(RS_ATIS), radio_calls(RS_ATIS));
+    CHECK(radio_station_ok(RS_ATIS) && radio_calls(RS_ATIS) == 2 && !strcmp(radio_call_name(RS_ATIS, 0), "Request ATIS")
+          && !strcmp(radio_call_name(RS_ATIS, 1), "Runway in use"),
+          "the ATIS station is there with the ATIS and runway calls (%s, %d)", radio_station_name(RS_ATIS), radio_calls(RS_ATIS));
     radio_tap_row(RS_ATIS);
     CHECK(radio_page() == RS_ATIS, "picking the ATIS shows its call (page %d)", radio_page());
     snap("115a_radio_atis");
@@ -4453,6 +4454,14 @@ static void radio_test(const Airport *ap)
         int c1 = audio_clip_count("rv_atis_weather_clear") + audio_clip_count("rv_atis_weather_rain") + audio_clip_count("rv_atis_weather_fog");
         CHECK(c1 > c0 && campaign_radio_spoken(0), "the ATIS recording plays on the radio without the chatter loop (clips %d, spoken %d)", c1 - c0, campaign_radio_spoken(0));
         listen("radio_atis", 1.0f);
+        run(12.0f);
+        /* the runway call plays the runway information clip */
+        int r0 = audio_clip_count("rv_atis_runway");
+        CHECK(radio_send(RS_ATIS, 1), "the ATIS runway call goes out");
+        run(0.3f);
+        CHECK(radio_said("Warthog 1", "runway in use"), "your runway call goes out (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+        CHECK(audio_clip_count("rv_atis_runway") == r0 + 1 && campaign_radio_spoken(0),
+              "the runway recording plays on the radio without the chatter loop (clips %d, spoken %d)", audio_clip_count("rv_atis_runway") - r0, campaign_radio_spoken(0));
         run(12.0f);
     }
 

@@ -255,11 +255,13 @@ static const char *F_NAMES[F_N] = {"Magic: who else is up?", "Nail 21: find me a
 /* the ATIS: the recorded airfield information (snd/rv_atis_*.ogg, made by tools/make_atis_tts.py).
  * The recording is long (about ten seconds), so it goes out on the radio box straight away and
  * plays as a message, not as a short answer. */
-enum { ATIS_INFO, ATIS_N };
-static const char *ATIS_NAMES[ATIS_N] = {"Request ATIS"};
+enum { ATIS_INFO, ATIS_RUNWAY, ATIS_N };
+static const char *ATIS_NAMES[ATIS_N] = {"Request ATIS", "Runway in use"};
 static const char *atis_place(void) { return "Anvil"; }
-static const char *atis_clip(void)
+/* the runway clip says runway 08, the way the wind at the field has it (the tower's runway_number) */
+static const char *atis_clip(int i)
 {
+    if (i == ATIS_RUNWAY) return "rv_atis_runway";
     if (env_fog(&G.env, G.ac.x, G.ac.z) > 0.35f) return "rv_atis_weather_fog";
     if (env_rain(&G.env, G.ac.x, G.ac.z) > 0.3f) return "rv_atis_weather_rain";
     return "rv_atis_weather_clear";
@@ -530,10 +532,20 @@ static void mission_call(int i)
 
 static void atis_call(int i)
 {
-    if (i != ATIS_INFO) return;
-    char line[40];
-    snprintf(line, sizeof line, "%s information, request ATIS.", atis_place());
-    campaign_say_voice(ME, line, atis_clip());
+    char line[60];
+    switch (i) {
+    case ATIS_INFO:
+        snprintf(line, sizeof line, "%s information, request ATIS.", atis_place());
+        break;
+    case ATIS_RUNWAY: {
+        Airport ap;
+        int rw = tower_airport(&ap) ? runway_number(&ap) : 8;   /* the strip's runway is 08 */
+        snprintf(line, sizeof line, "%s information, runway in use %02d.", atis_place(), rw);
+        break;
+    }
+    default: return;
+    }
+    campaign_say_voice(ME, line, atis_clip(i));
 }
 
 static void flights_call(int i)
