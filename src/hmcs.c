@@ -17,6 +17,9 @@
 #define AIM_RANGE 12000.0f
 #define SEE_RANGE 3000.0f     /* closer than this, enemies get a box even if nobody found them yet */
 #define BLANK_PITCH -0.3f     /* looking further down than this: into the cockpit, so it blanks */
+#define HUD_HALF 12.0f        /* the front HUD's glass, in degrees each side of the nose */
+#define HUD_UP 7.0f           /* its top edge, above the nose */
+#define HUD_DOWN 35.0f        /* its bottom edge and the panel under it */
 
 static const u32 VISOR = RGB(120, 255, 150);
 
@@ -34,10 +37,24 @@ int hmcs_power(void)
     return a->type == PLANE_A10 && !a->crashed && panels_get(SW_HMCS) && panels_dc(a);
 }
 
+/* looking at the front HUD (or the panel under it): the view points there, so the sight
+ * stays blank to keep the HUD's symbols clear */
+static int looking_at_hud(const Aircraft *a)
+{
+    if (!panels_hud_on(a) || a->type == PLANE_AH64) return 0;
+    const float *f = G.view.fwd;
+    float x = f[0] * a->rot[6] + f[1] * a->rot[7] + f[2] * a->rot[8];
+    if (x <= 0.2f) return 0;
+    float r = f[0] * a->rot[0] + f[1] * a->rot[1] + f[2] * a->rot[2];
+    float u = f[0] * a->rot[3] + f[1] * a->rot[4] + f[2] * a->rot[5];
+    float h = atan2f(r, x) * 57.29578f, v = atan2f(u, x) * 57.29578f;
+    return fabsf(h) <= HUD_HALF + 1.0f && v >= -(HUD_DOWN + 1.0f) && v <= HUD_UP + 1.0f;
+}
+
 int hmcs_on(void)
 {
     return hmcs_power() && G.mode == M_FLY && view_in_cockpit() && G.look_pitch > BLANK_PITCH &&
-           cockpit_mfd_zoomed() < 0 && !cockpit_tgp_live(NULL, NULL, NULL);
+           !looking_at_hud(&G.ac) && cockpit_mfd_zoomed() < 0 && !cockpit_tgp_live(NULL, NULL, NULL);
 }
 
 int hmcs_off_nose(void)
