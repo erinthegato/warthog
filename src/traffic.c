@@ -982,6 +982,8 @@ void traffic_draw(void)
         jet_xform(j, &xf);
         double dx = xf.x - cam->x, dz = xf.z - cam->z;
         if (dx * dx + dz * dz > 14000.0 * 14000.0) continue;
+        /* wholly outside the view: no need to draw it (behind you, or off to the side) */
+        if (scene_hidden_box(xf.x - 12, xf.y - 5, xf.z - 12, xf.x + 12, xf.y + 6, xf.z + 12)) continue;
         model_set_far_dist(i == nearest ? 70.0f : 0.01f);
         Aircraft *a = &j->look;
         a->gear = j->gear;
@@ -1004,6 +1006,12 @@ void traffic_draw(void)
         if (!v->on) continue;
         double da = v->al - cal, dc = v->ac - cac;
         if (da * da + dc * dc > 2500.0 * 2500.0) continue;
+        {
+            double vx, vz;
+            to_world(v->al, v->ac, &vx, &vz);
+            double vy = scene_ground(vx, vz);
+            if (scene_hidden_box(vx - 5, vy - 1, vz - 5, vx + 5, vy + 5, vz + 5)) continue;
+        }
         switch (v->kind) {
         case V_PICKUP: {
             double x, z;
@@ -1031,7 +1039,9 @@ void traffic_draw(void)
         if (da * da + dc * dc > 900.0 * 900.0) continue;
         double x, z;
         to_world(p->al, p->ac, &x, &z);
-        model_draw_person(x, scene_ground(x, z), z, world_hdg(p->la), p->walk, p->shirt);
+        double py = scene_ground(x, z);
+        if (scene_hidden_box(x - 1.5, py - 0.5, z - 1.5, x + 1.5, py + 2.3, z + 1.5)) continue;
+        model_draw_person(x, py, z, world_hdg(p->la), p->walk, p->shirt);
     }
 }
 

@@ -111,9 +111,13 @@ FS2D_DATA_DIR=/tmp/monkey_gpu/ ./tests/monkey_gpu_asan 150 1 50
 ### Speed guard
 
 Every screenshot in the robot test prints `TIME ... (N triangles sent)` and fails at 32,000 triangles
-(`tests/test_main.c`, around line 124). The busiest scene, **`10_takeoff_roll`, was about 31,900** on
-2026-12-30, so there is almost no room left there. Anything new near the main base runway (more buildings,
-parked jets, traffic) has to be cheap, or something else has to get cheaper.
+(`tests/test_main.c`, around line 124). On 2026-12-30 **`10_takeoff_roll` was about 31,900**, almost no
+room left. Since 2026-12-31 it is about **24,500**: traffic jets, parked aircraft, other aircraft, trucks
+and people that are wholly outside the view are no longer drawn (`scene_hidden_box()` in `scene.h`, used
+by `traffic.c`, `flyers.c` and `game_draw_parked()` in `game.c`). The busiest picture is now
+**`99_belly_wreck_walk`, about 27,100**. The screenshots of the robot test did not change (357 of 358
+are pixel-for-pixel the same; the last one is the test log page). Anything new near the main base runway
+(more buildings, parked jets, traffic) still has to be cheap, or something else has to get cheaper.
 
 ### Vita build (by hand)
 
@@ -188,9 +192,10 @@ Pick from the top. Ask Odie before starting anything big that isn't on this list
 1. **Nothing has been tried on a real Vita since v0.72.** The back-touchpad swipe zoom fix (v0.72) has never
    been checked on hardware, and v0.73 to v0.90 added a lot (F-18, Apache, towns, busy base). Ask Odie to try
    the newest release and send the Settings > Test log page or `test_log.txt`. Fix what it shows first.
-2. **Frame rate margin is almost gone.** `10_takeoff_roll` is about 31,900 of 32,000 triangles. Look for cheap
-   wins there (fewer far-off buildings, simpler parked jets, smaller town patches near the base) before
-   adding anything to the main base.
+2. **Frame rate margin is back, but keep watching it.** Off-screen traffic and aircraft are culled since
+   2026-12-31, so `10_takeoff_roll` fell from about 31,900 to about 24,500 triangles. The busiest picture is
+   now `99_belly_wreck_walk` at about 27,100 of 32,000. Check the top of the `TIME` list before adding
+   anything to the main base.
 3. **The PC version has never run on real Windows or a real X52.** It is only tested in CI (Linux screenshots
    and a cross-compiled .exe). Ask Odie to try the newest `Warthog-PC.zip` and report what breaks.
 4. **Your wingman is always an A-10**, even when you fly the F-18 or the Apache. A matching wingman (a second

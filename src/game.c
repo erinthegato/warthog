@@ -528,6 +528,11 @@ void game_draw_parked(void)
         memcpy(xf.rot, p->rot, sizeof xf.rot);
         double dx = xf.x - cam->x, dz = xf.z - cam->z;
         if (dx * dx + dz * dz > 9000.0 * 9000.0) continue;
+        {
+            const PlaneSpec *s = &PLANES[p->type];
+            double r = s->length * 0.5 + 2;
+            if (scene_hidden_box(xf.x - r, xf.y - s->fus_h - 1, xf.z - r, xf.x + r, xf.y + s->fus_h + 3, xf.z + r)) continue;
+        }
         model_set_far_dist(26.0f);   /* the full model only close up: 60 fps on the Vita */
         model_set_empty_seat(p);     /* nobody in it */
         model_draw_plane(p, &xf, 0, G.time_real);
