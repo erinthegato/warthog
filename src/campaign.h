@@ -148,6 +148,10 @@ void campaign_say(const char *who, const char *text);   /* a call on the radio b
 const char *campaign_last_caller(void);   /* who on the mission spoke last, or NULL */
 int campaign_talking(void);   /* the newest radio message is being spoken now */
 int campaign_voice(const char *who, float *pitch);   /* the radio voice (SND_VOICE_*) and its pitch for a speaker */
+/* called once audio_init() has run (the game calls it at start-up): messages with a recorded clip play it */
+void campaign_radio_settle(void);
+/* 1 if radio message i (0 is the newest) is playing a recorded voice line, so the chatter loop is not played under it */
+int campaign_radio_spoken(int i);
 int campaign_say_again(void);             /* they repeat their last call; 0 if there is none */
 const char *campaign_prompt(void);        /* what to do next on this sortie, or NULL */
 int campaign_at_base(void);

@@ -61,6 +61,13 @@ void audio_loop(int id, float vol, float pitch);
 void audio_play(int id, float vol, float pitch);
 /* title music on or off (it fades) */
 void audio_music(int on);
+/* plays the recorded voice clip snd/<name>.ogg once (the radio voices: the file is decoded the first
+ * time it is used, then kept). A name that does not exist is skipped quietly. */
+void audio_clip(const char *name, float vol);
+/* 1 if the clip was loaded and started, 0 if there is no such sound (then the caller uses a fallback) */
+int audio_clip_play(const char *name, float vol);
+/* for the robot test: how often a voice clip was asked to play */
+int audio_clip_count(const char *name);
 /* master volumes, 0..1 */
 void audio_volumes(float effects, float music);
 /* for the robot test: how loud the game last asked a loop to be, and how often a sound was played */

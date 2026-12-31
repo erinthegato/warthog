@@ -2688,9 +2688,11 @@ static void sounds_update(float dt)
                 float rk = G.ac.type == PLANE_A10 ? panels_radio_volume() / 0.9375f : 1.0f;
                 want[SND_RADIO] = 0.25f * rk; pitch[SND_RADIO] = 1.0f;
                 /* the speaker's voice under the words: made-up radio chatter, not real speech */
-                float vp;
-                int v = campaign_voice(CAMP.radio[0].who, &vp);
-                if (G.set.voices) { want[v] = fminf(1, 0.7f * rk); pitch[v] = vp; }
+                if (G.set.voices && !campaign_radio_spoken(0)) {
+                    float vp;
+                    int v = campaign_voice(CAMP.radio[0].who, &vp);
+                    want[v] = fminf(1, 0.7f * rk); pitch[v] = vp;
+                }
             }
             if (prev_talk && !talk && world) audio_play(SND_RADIO_OFF, 0.5f, 1.0f);
             prev_talk = talk;
@@ -2858,6 +2860,7 @@ void game_init(void)
     bx_init();
     career_load();
     audio_init();
+    campaign_radio_settle();
     SaveData d;
     G.has_save = read_save(&d) != 0;
     G.mode = M_TITLE;

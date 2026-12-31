@@ -90,6 +90,36 @@ static void make_loop(Sound *s)
     s->loop_start = n;
 }
 
+/* voice clips: snd/<name>.ogg, decoded when first asked for, each slot kept for the whole game */
+#define MAX_CLIPS 200
+static struct { char name[48]; Sound s; } clips[MAX_CLIPS];
+static int clip_ask[MAX_CLIPS], clip_n;
+
+static int clip_load(const char *name)
+{
+    for (int k = 0; k < clip_n; k++) if (strcmp(clips[k].name, name) == 0) return k;
+    if (clip_n >= MAX_CLIPS || strlen(name) >= sizeof clips[0].name) return -1;
+    char p[256];
+    snprintf(p, sizeof p, "%ssnd/%s.ogg", plat_asset_dir(), name);
+    int ch = 0, rate = 0;
+    short *out = NULL;
+    int n = stb_vorbis_decode_filename(p, &ch, &rate, &out);
+    if (n <= 0 || !out || ch < 1) { free(out); return -1; }
+    if (ch > 1) {
+        for (int k = 0; k < n; k++) {
+            int sum = 0;
+            for (int c = 0; c < ch; c++) sum += out[k * ch + c];
+            out[k] = (short)(sum / ch);
+        }
+    }
+    int i = clip_n++;
+    snprintf(clips[i].name, sizeof clips[i].name, "%s", name);
+    clips[i].s.data = out;
+    clips[i].s.len = n;
+    clips[i].s.rate = rate;
+    return i;
+}
+
 static int load(int id)
 {
     char p[256];
@@ -192,6 +222,42 @@ void audio_play(int id, float vol, float pitch)
     voices[best].vol = vol;
     voices[best].step = (float)snd[id].rate / AUDIO_RATE * pitch;
     plat_audio_unlock();
+}
+
+static int play_clip(int slot, float vol)
+{
+    if (slot < 0 || slot >= clip_n || !clips[slot].s.data || vol <= 0) return 0;
+    if (ready) clip_ask[slot]++;   /* calls before audio_init() are only the table being filled */
+    plat_audio_lock();
+    int best = 0;
+    double far = -1;
+    for (int i = 0; i < MAX_VOICES; i++) {
+        if (voices[i].id < 0) { best = i; break; }
+        if (voices[i].pos > far) { far = voices[i].pos; best = i; }
+    }
+    voices[best].id = -(slot + 2);   /* negative ids are voice clips: -(slot + 2) */
+    voices[best].pos = 0;
+    voices[best].vol = vol;
+    voices[best].step = (float)clips[slot].s.rate / AUDIO_RATE;
+    plat_audio_unlock();
+    return 1;
+}
+
+int audio_clip_play(const char *name, float vol)
+{
+    if (!name || !name[0]) return 0;
+    int i;
+    for (i = 0; i < clip_n; i++) if (strcmp(clips[i].name, name) == 0) break;
+    if (i >= clip_n) i = clip_load(name);
+    return play_clip(i, vol);
+}
+
+void audio_clip(const char *name, float vol) { audio_clip_play(name, vol); }
+
+int audio_clip_count(const char *name)
+{
+    for (int i = 0; i < clip_n; i++) if (strcmp(clips[i].name, name) == 0) return clip_ask[i];
+    return 0;
 }
 
 void audio_music(int on) { music_on = on; }
@@ -301,8 +367,8 @@ void audio_mix(int16_t *out, int frames)
         /* one-shots */
         for (int vi = 0; vi < MAX_VOICES; vi++) {
             Voice *v = &voices[vi];
-            if (v->id < 0) continue;
-            Sound *s = &snd[v->id];
+            if (v->id == -1) continue;
+            Sound *s = v->id <= -2 ? &clips[-v->id - 2].s : &snd[v->id];
             float g = v->vol * (1.0f / 32768.0f);
             for (int i = 0; i < n; i++) {
                 if (v->pos >= s->len - 1) { v->id = -1; break; }

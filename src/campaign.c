@@ -13,6 +13,7 @@
 #include "training.h"
 #include "world.h"
 #include "audio.h"
+#include "radio_voice.h"
 #include "r3d.h"
 #include "noise.h"
 #include "fob.h"
@@ -56,6 +57,9 @@ static int base_airport(Airport *ap)
     return world_start_airport(ap);
 }
 
+static int clip_ready;   /* audio_init() has run: the radio voice clips can be loaded and played */
+static int clip_spoken[CAMP_RADIO];   /* message i has a recorded voice line (no chatter loop under it) */
+
 /* the last call from the people on the mission (not you, Magic or your wingman), for "say again" */
 static struct { char who[24]; char text[120]; } last_call;
 
@@ -79,14 +83,25 @@ static void own_callsign(const char *in, char *out, size_t n)
 
 static void radio_line(const char *who_in, const char *text_in, int keep)
 {
-    char who[24], text[128];
+    char who[24], text[128], clip[64];
+    int spoken = 0;
     own_callsign(who_in, who, sizeof who);
     own_callsign(text_in, text, sizeof text);
     for (int i = CAMP_RADIO - 1; i > 0; i--) C.radio[i] = C.radio[i - 1];
     snprintf(C.radio[0].who, sizeof C.radio[0].who, "%s", who);
     snprintf(C.radio[0].text, sizeof C.radio[0].text, "%s", text);
     C.radio[0].t = 14;
+    for (int i = CAMP_RADIO - 1; i > 0; i--) clip_spoken[i] = clip_spoken[i - 1];
+    clip_spoken[0] = 0;
     audio_play(SND_RADIO_ON, 0.6f, 1.0f);   /* the squelch opens */
+    /* the recorded voice line for this message (settings: Radio voices). A message without a
+     * recorded line keeps the made-up chatter loop (SND_VOICE_*). */
+    if (clip_ready && G.set.voices) {
+        RadioParts vp;
+        int line = radio_voice(text, &vp);
+        if (line >= 0) { radio_voice_play(line, &vp, clip, sizeof clip); spoken = audio_clip_play(clip, 1.0f); }
+        clip_spoken[0] = spoken;
+    }
     const char *cs = migs_callsign();
     if (keep && C.state != CS_NONE && strncmp(who, "Warthog", 7) != 0 && strncmp(who, cs, strlen(cs)) != 0) {
         snprintf(last_call.who, sizeof last_call.who, "%s", who);
@@ -105,6 +120,10 @@ static void radio(const char *who, const char *fmt, ...)
 }
 
 void campaign_say(const char *who, const char *text) { radio_line(who, text, 0); }
+
+void campaign_radio_settle(void) { clip_ready = 1; }   /* audio_init() has run */
+
+int campaign_radio_spoken(int i) { return i >= 0 && i < CAMP_RADIO && clip_spoken[i]; }
 
 /* a message takes about a second for every 16 letters to say, after the squelch opens */
 int campaign_talking(void)

@@ -74,6 +74,15 @@ buttons), `campaign.c` (missions, war map, war ending), `sim.c` (flight physics)
 `tower.c`, `radio.c`, `roster.c` (squadron), `career.c`, `exchange.c` (Base Exchange), `emerg.c`,
 `rooms.c` (building insides), `testlog.c` (the test log for the real Vita).
 
+**Radio voices:** each spoken radio line has a recorded clip `snd/rv_<name>.ogg` (mono, 22050 Hz Vorbis,
+played with `audio_clip_play()`, no chatter loop under it; a message that has no clip keeps the old
+chatter loop). The line list and the words each voice says are in `tools/radio_lines.py` (it writes
+`src/radio_voices_gen.h`); `src/radio_voice.c` matches the text on the radio box to a line and
+`tools/make_radio_tts.py` makes the clips with Piper (`norman`, `hfc`, `lessac`) and the Deepgram
+API (`cole`, `colin` for the wingman, needs `DEEPGRAM_API_KEY`). The ATIS voice is not in the repo:
+`tools/make_atis_wavs.ps1` (Windows speech, run once on Windows) writes its clips; without them
+those messages stay silent. Settings > Radio voices turns the recorded voices off.
+
 **Adding a new `src/*.c` file:** add it to **both** `CMakeLists.txt` (Vita) and the `SRC =` list in
 `tests/Makefile`. The PC build reads its list from `tests/Makefile`, so that covers the PC too.
 PC-only files go in `src/pc/` and in the `PC =` list in `pc/Makefile`.

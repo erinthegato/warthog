@@ -30,6 +30,8 @@
 #include "../src/campaign.h"
 #include "../src/training.h"
 #include "../src/radio.h"
+#include "../src/radio_voice.h"
+#include "../src/radio_voices_gen.h"
 #include "../src/crew.h"
 #include "../src/rooms.h"
 #include "../src/tanker.h"
@@ -1905,8 +1907,11 @@ static void campaign_test(const Airport *ap)
         run(0.2f);
         CHECK(CAMP.fr_lost == 1 && strstr(CAMP.radio[0].text, "Cease fire"), "hitting a friendly should bring a cease fire call (%d, %s)", CAMP.fr_lost, CAMP.radio[0].text);
         CHECK(audio_play_count(SND_RADIO_ON) > 0 && audio_loop_level(SND_RADIO) > 0.1f, "a radio call opens the squelch and hisses while it's spoken (%.2f)", audio_loop_level(SND_RADIO));
-        CHECK(audio_loop_level(SND_VOICE_URGENT) > 0.1f && audio_loop_level(SND_VOICE_CALM) < 0.01f && audio_loop_level(SND_VOICE_DEEP) < 0.01f,
-              "the JTAC's call should carry his quick radio voice (%.2f)", audio_loop_level(SND_VOICE_URGENT));
+        CHECK(campaign_radio_spoken(0) ? audio_loop_level(SND_VOICE_URGENT) < 0.01f
+              : audio_loop_level(SND_VOICE_URGENT) > 0.1f && audio_loop_level(SND_VOICE_CALM) < 0.01f && audio_loop_level(SND_VOICE_DEEP) < 0.01f,
+              "the JTAC's call should carry his quick radio voice, or its recorded clip with no loop under it (%.2f, spoken %d)", audio_loop_level(SND_VOICE_URGENT), campaign_radio_spoken(0));
+        CHECK(campaign_radio_spoken(0) ? audio_clip_count("rv_jtac_cease") + audio_clip_count("rv_magic_cease") > 0 : 1,
+              "the cease-fire call should be a recorded line (spoken %d)", campaign_radio_spoken(0));
         listen("radio_call", 1.0f);
         n = weapons_targets(&t);
         for (int i = 0; i < n; i++) if (t[i].group == 1 && t[i].side == 0) weapons_hit_target(i, 9999);
@@ -1923,15 +1928,50 @@ static void campaign_test(const Airport *ap)
         int v1 = campaign_voice("Viper 3", &p1), v2 = campaign_voice("Viper 3", &p2);
         CHECK(v1 == v2 && p1 == p2 && p1 >= 0.9f && p1 <= 1.16f, "anyone else should sound the same every time (%d %.2f)", v1, p1);
         G.set.voices = 0;
-        campaign_say("Magic (AWACS)", "Warthog 1, Magic, picture clean.");
+        campaign_say("Magic (AWACS)", "Warthog 1, Magic, picture clean. No bandits.");
         run(0.4f);
         CHECK(audio_loop_level(SND_RADIO) > 0.1f && audio_loop_level(SND_VOICE_DEEP) < 0.01f, "with Radio voices off only the hiss plays (%.2f)", audio_loop_level(SND_VOICE_DEEP));
         G.set.voices = 1;
         run(0.1f);
-        CHECK(audio_loop_level(SND_VOICE_DEEP) > 0.1f, "Magic should speak in his low voice (%.2f)", audio_loop_level(SND_VOICE_DEEP));
+        CHECK(campaign_radio_spoken(0) ? audio_loop_level(SND_VOICE_DEEP) < 0.01f && audio_clip_count("rv_magic_clean") > 0
+              : audio_loop_level(SND_VOICE_DEEP) > 0.1f, "Magic should speak in his low voice, or his recorded clip (%.2f)", audio_loop_level(SND_VOICE_DEEP));
         listen("radio_voice_magic", 1.5f);
         run(5.0f);
         CHECK(audio_loop_level(SND_VOICE_DEEP) < 0.01f, "the voice should stop when the message has been spoken");
+    }
+
+    /* recorded radio voices: every line has a sound file (snd/rv_<name>.ogg), non-empty; a message with a clip
+     * plays the clip and no chatter loop under it, a message without one keeps the loop */
+    {
+        int n = 0, missing = 0, empty = 0;
+        for (int i = 0; i < RV_COUNT; i++) {
+            char f[512];
+            char nm[64];
+            radio_voice_file(i, nm, sizeof nm);
+            snprintf(f, sizeof f, "%ssnd/%s.ogg", plat_asset_dir(), nm);
+            FILE *fp = fopen(f, "rb");
+            long sz = 0;
+            if (!fp) missing++;
+            else { fseek(fp, 0, SEEK_END); sz = ftell(fp); fclose(fp); if (sz <= 0) empty++; }
+            n++;
+        }
+        printf("  radio voice clips: %d lines, %d missing, %d empty\n", n, missing, empty);
+        CHECK(n == 187 && missing == 14 && empty == 0, "every radio line should have a non-empty snd/rv_<name>.ogg, but the 14 wingman lines that need Deepgram (%d lines, %d missing, %d empty)", n, missing, empty);
+        G.set.voices = 1;
+        campaign_say("Magic (AWACS)", "Warthog 1, Magic, picture clean. No bandits.");
+        int before = audio_clip_count("rv_magic_clean");
+        run(0.2f);
+        CHECK(audio_clip_count("rv_magic_clean") >= before && audio_clip_count("rv_magic_clean") > 0, "Magic's recorded line should play the clip rv_magic_clean (%d)", audio_clip_count("rv_magic_clean"));
+        CHECK(campaign_radio_spoken(0) && audio_loop_level(SND_VOICE_DEEP) < 0.01f,
+              "Magic's recorded line should play the clip without the chatter loop under it (spoken %d, %.2f)", campaign_radio_spoken(0), audio_loop_level(SND_VOICE_DEEP));
+        listen("radio_voice_clip_magic", 1.0f);
+        run(1.0f);
+        campaign_say("Viper 3", "Viper 3 rocking wings, over.");
+        run(0.3f);
+        CHECK(!campaign_radio_spoken(0) && audio_loop_level(SND_VOICE_DEEP) + audio_loop_level(SND_VOICE_CALM) + audio_loop_level(SND_VOICE_URGENT) > 0.1f,
+              "a message without a clip keeps the chatter loop (spoken %d, %.2f)", campaign_radio_spoken(0),
+              audio_loop_level(SND_VOICE_DEEP) + audio_loop_level(SND_VOICE_CALM) + audio_loop_level(SND_VOICE_URGENT));
+        run(3.0f);
     }
 
     /* the map shows the front line */
