@@ -74,6 +74,7 @@ static float raid_t = -1;       /* the carrier's MiG raids: seconds to the next 
 static int raid_told, raids;
 
 static uint32_t g_rng = 0x51f15e7u;
+void migs_seed(uint32_t s) { g_rng = s; }
 static float frand(void) { g_rng = g_rng * 1664525u + 1013904223u; return (g_rng >> 8) * (1.0f / 16777216.0f); }
 static float srand1(void) { return frand() * 2 - 1; }
 static float len3(const float *v) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }

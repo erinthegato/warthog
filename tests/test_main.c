@@ -3452,6 +3452,8 @@ static void mig_apache_test(void)
         float hdg = atan2f(a->rot[6], a->rot[8]);
         migs_spawn(2, a->x + sinf(hdg) * 14000, a->z + cosf(hdg) * 14000, hdg + 3.14159f);
     }
+    /* the same dice every run, so the fight doesn't depend on which tests ran before it */
+    migs_seed(0x51f15e7u); weapons_seed(0x1234567u);
     int launches0 = weapons_launches(), hits0 = weapons_hits_taken(), rounds0 = weapons_gun_rounds();
     int downs = 0;
     for (int i = 0; i < 60 * 180 && !a->crashed && migs_active(); i++) {
