@@ -2044,6 +2044,7 @@ static void escort_test(const Airport *ap)
     press(BTN_CIRCLE); run(0.2f);
     if (G.mode == M_LOADOUT) { press(BTN_CROSS); run(0.2f); }
     CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_ESCORT, "the escort should start (state %d type %d)", CAMP.state, CAMP.m.type);
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;   /* no random MiG raid in this mission test (raids have their own tests) */
     CHECK(weapons_helo_count() == 2 && weapons_helos_alive() == 2, "two helicopters wait for you (%d)", weapons_helo_count());
     CHECK(weapons_alive(1, 0) == 6, "six enemies on the way and at the LZ (%d)", weapons_alive(1, 0));
     Helo *h1 = weapons_helo(0);
@@ -2131,6 +2132,7 @@ static void csar_test(const Airport *ap)
     campaign_set_offer(1, MIS_CSAR);
     campaign_pick(1);
     campaign_start();
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;   /* no random MiG raid in this mission test (raids have their own tests) */
     CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_CSAR, "the rescue should start (state %d)", CAMP.state);
     Target *p = weapons_target(CAMP.pilot);
     CHECK(p && p->kind == TGT_PILOT && p->side == 1, "a downed pilot is on the ground");
@@ -2190,6 +2192,7 @@ static void csar_test(const Airport *ap)
     campaign_set_offer(1, MIS_CSAR);
     campaign_pick(1);
     campaign_start();
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;   /* no random MiG raid in this mission test (raids have their own tests) */
     hdg = world_bearing(ap->x, ap->z, CAMP.m.x, CAMP.m.z);
     px = CAMP.m.x; pz = CAMP.m.z;
     fly_at(px - sin(hdg) * 20000, pz - cos(hdg) * 20000, 800, px, pz, 140);
@@ -2568,6 +2571,7 @@ static void spotter_test(const Airport *ap)
     press(BTN_CIRCLE); run(0.2f);
     if (G.mode == M_LOADOUT) { press(BTN_CROSS); run(0.2f); }
     CHECK(CAMP.state == CS_ACTIVE && CAMP.m.type == MIS_SPOTTER, "the spotter mission should start (state %d type %d)", CAMP.state, CAMP.m.type);
+    CAMP.mig_at = -1; CAMP.ehelo_at = -1;   /* no random MiG raid in this mission test (raids have their own tests) */
     CHECK(weapons_alive(1, 0) == 8 && weapons_alive(1, 1) == 2, "eight enemies and two of ours (%d, %d)", weapons_alive(1, 0), weapons_alive(1, 1));
     CHECK(CAMP.runs_left == 3, "Hawg flight has three bomb runs (%d)", CAMP.runs_left);
     loadout_apply(&G.ac, LO_ROCKETS);
@@ -7484,6 +7488,25 @@ int main(int argc, char **argv)
         printf("  engines in the cockpit: canopy open level %.3f brightness %.3f, shut %.3f %.3f\n", eng_open, bright_open, eng_shut, bright_shut);
         CHECK(eng_shut < eng_open * 0.8f, "the closed canopy should make the engines quieter (%.3f open, %.3f shut)", eng_open, eng_shut);
         CHECK(bright_shut < bright_open * 0.75f, "and duller: muffled (%.3f open, %.3f shut)", bright_open, bright_shut);
+    }
+    {
+        /* the APU too: its whine through the open canopy, then through the closed one */
+        int apu0 = a->apu_sw; float rpm0 = a->apu_rpm; int st0 = a->apu_state;
+        a->apu_sw = 1; a->apu_rpm = 1; a->apu_state = SYS_RUN;
+        a->canopy_open = 1; a->canopy = 1; run(0.5f);
+        for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_APU) audio_loop(i, 0, 1);
+        listen("apu_canopy_open", 0.6f);
+        float apu_open = listen("apu_canopy_open", 1.0f), abright_open = heard_bright;
+        a->canopy_open = 0; a->canopy = 0; run(0.5f);
+        for (int i = 0; i < SND_NUM_LOOPS; i++) if (i != SND_APU) audio_loop(i, 0, 1);
+        listen("apu_canopy_shut", 0.6f);
+        float apu_shut = listen("apu_canopy_shut", 1.0f), abright_shut = heard_bright;
+        printf("  APU in the cockpit: canopy open level %.3f brightness %.3f, shut %.3f %.3f\n", apu_open, abright_open, apu_shut, abright_shut);
+        CHECK(apu_open > 0.005f, "the APU should be heard with the canopy open (%.3f)", apu_open);
+        CHECK(apu_shut < apu_open * 0.8f, "the closed canopy should make the APU quieter (%.3f open, %.3f shut)", apu_open, apu_shut);
+        CHECK(abright_shut < abright_open * 0.75f, "and duller: muffled like the engines (%.3f open, %.3f shut)", abright_open, abright_shut);
+        a->apu_sw = apu0; a->apu_rpm = rpm0; a->apu_state = st0;
+        run(0.3f);
     }
     snap("06_cockpit_running");
     test_cockpit_systems();

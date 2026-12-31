@@ -2695,6 +2695,12 @@ static void sounds_update(float dt)
             float d = on_foot ? 1.0f / (1.0f + (float)world_dist(G.walk_x, G.walk_z, a->x, a->z) / 25.0f) : 1.0f;
             want[SND_APU] = a->apu_rpm * 0.35f * d;
             pitch[SND_APU] = 0.45f + 0.55f * a->apu_rpm;
+            /* in the cockpit the closed canopy muffles the APU the same way as the engines */
+            if (m == M_FLY && G.cam_shown == CAM_COCKPIT) {
+                float shut = 1.0f - fminf(1.0f, fmaxf(0.0f, a->canopy));
+                want[SND_APU] *= 1.0f - 0.4f * shut;
+                tone[SND_APU] = 1.0f - 0.75f * shut;
+            }
         }
 
         /* thunder when lightning flashes */
