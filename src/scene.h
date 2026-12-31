@@ -36,6 +36,9 @@ void scene_set_focus(double x, double z, float fog_add);
 void scene_clear_focus(void);
 /* where things are drawn in full detail: the pod's spot, or else the eye */
 void scene_detail_point(double *x, double *z);
+/* is a world-space box (x0..x1, y0..y1, z0..z1) wholly outside the view? Cheap test for the
+   things drawn on their own (parked jets, traffic, other aircraft): skip what the camera cannot see */
+int scene_hidden_box(double x0, double y0, double z0, double x1, double y1, double z1);
 /* draw sky, terrain, sea, airports, trees and clouds */
 void scene_draw(const Env *env, const SceneOptions *opt, float time_real);
 /* the ground height the renderer actually shows here (sea counts as 0) */

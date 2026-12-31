@@ -474,6 +474,8 @@ static int box_hidden(double x0, double y0, double z0, double x1, double y1, dou
     return out[0] || out[1] || out[2] || out[3] || out[4];
 }
 
+int scene_hidden_box(double x0, double y0, double z0, double x1, double y1, double z1) { return box_hidden(x0, y0, z0, x1, y1, z1); }
+
 static double g_ox, g_oz;   /* one origin for all terrain this frame, so shared corners match exactly */
 
 /* edges: bit 0 = west, 1 = east, 2 = south, 3 = north borders a coarser ring.

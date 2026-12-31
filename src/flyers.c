@@ -746,6 +746,12 @@ void flyers_draw(void)
         double dx = f->x - cam->x, dy = f->y - cam->y, dz = f->z - cam->z;
         float d = (float)sqrt(dx * dx + dy * dy + dz * dz);
         if (d > SEE[f->kind]) continue;
+        {
+            /* wholly outside the view: skip it (the box is a little bigger than the aircraft) */
+            float pad = f->kind == FK_AWACS ? 27 : f->kind == FK_HERC ? 22 : 12;
+            float vpad = f->kind == FK_AWACS ? 15 : f->kind == FK_HERC ? 12 : 8;
+            if (scene_hidden_box(f->x - pad, f->y - vpad, f->z - pad, f->x + pad, f->y + vpad, f->z + pad)) continue;
+        }
         Xform b;
         b.x = f->x; b.y = f->y; b.z = f->z;
         rot_from_hpb(b.rot, f->hdg, f->pitch, f->bank);
