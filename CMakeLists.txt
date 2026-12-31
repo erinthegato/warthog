@@ -167,6 +167,10 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/voice_deep.ogg snd/voice_deep.ogg
   FILE snd/rv_anvil_goodluck.ogg snd/rv_anvil_goodluck.ogg
   FILE snd/rv_anvil_welcome.ogg snd/rv_anvil_welcome.ogg
+  FILE snd/rv_atis_runway.ogg snd/rv_atis_runway.ogg
+  FILE snd/rv_atis_weather_clear.ogg snd/rv_atis_weather_clear.ogg
+  FILE snd/rv_atis_weather_fog.ogg snd/rv_atis_weather_fog.ogg
+  FILE snd/rv_atis_weather_rain.ogg snd/rv_atis_weather_rain.ogg
   FILE snd/rv_flares.ogg snd/rv_flares.ogg
   FILE snd/rv_hawg_eyes.ogg snd/rv_hawg_eyes.ogg
   FILE snd/rv_hawg_hot.ogg snd/rv_hawg_hot.ogg
@@ -330,6 +334,20 @@ vita_create_vpk(warthog.vpk ${VITA_TITLEID} eboot.bin
   FILE snd/rv_tw_traffic_takeoff.ogg snd/rv_tw_traffic_takeoff.ogg
   FILE snd/rv_tw_weather.ogg snd/rv_tw_weather.ogg
   FILE snd/rv_tw_welcome.ogg snd/rv_tw_welcome.ogg
+  FILE snd/rv_wing_clear.ogg snd/rv_wing_clear.ogg
+  FILE snd/rv_wing_eject.ogg snd/rv_wing_eject.ogg
+  FILE snd/rv_wing_going.ogg snd/rv_wing_going.ogg
+  FILE snd/rv_wing_hit.ogg snd/rv_wing_hit.ogg
+  FILE snd/rv_wing_home.ogg snd/rv_wing_home.ogg
+  FILE snd/rv_wing_landing.ogg snd/rv_wing_landing.ogg
+  FILE snd/rv_wing_next.ogg snd/rv_wing_next.ogg
+  FILE snd/rv_wing_no_targets.ogg snd/rv_wing_no_targets.ogg
+  FILE snd/rv_wing_rejoin.ogg snd/rv_wing_rejoin.ogg
+  FILE snd/rv_wing_rounds.ogg snd/rv_wing_rounds.ogg
+  FILE snd/rv_wing_up.ogg snd/rv_wing_up.ogg
+  FILE snd/rv_wing_winch.ogg snd/rv_wing_winch.ogg
+  FILE snd/rv_wing_winch_stay.ogg snd/rv_wing_winch_stay.ogg
+  FILE snd/rv_wing_winchester.ogg snd/rv_wing_winchester.ogg
   FILE snd/rv_you_again_tw.ogg snd/rv_you_again_tw.ogg
   FILE snd/rv_you_guided_cancel_tw.ogg snd/rv_you_guided_cancel_tw.ogg
   FILE snd/rv_you_guided_tw.ogg snd/rv_you_guided_tw.ogg

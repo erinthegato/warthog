@@ -6,8 +6,10 @@ Each line in tools/radio_lines.py is spoken once, saved as a mono 22050 Hz Ogg V
     norman  (your calls, low)   Piper en_US-norman-medium
     hfc     (tower / own calls) Piper en_US-hfc_male-medium
     lessac  (Magic, AWACS)      Piper en_US-lessac-medium
-    cole    (wingman)           Deepgram aura-2-cole-en   (needs DEEPGRAM_API_KEY)
-    colin   (wingman)           Deepgram aura-2-colin-en  (needs DEEPGRAM_API_KEY)
+    cole    (wingman)           Deepgram aura-2-orion-en    (needs DEEPGRAM_API_KEY)
+    colin   (wingman)           Deepgram aura-2-odysseus-en (needs DEEPGRAM_API_KEY)
+                                (Deepgram has no cole or colin models; orion and odysseus are the
+                                closest calm male voices: "Calm, Polite" and "Calm, Smooth")
 
 Lines whose voice has no key or model are skipped here and reported at the end; the game plays
 the old chatter loop for them until the clips exist.
@@ -28,12 +30,17 @@ import sys
 import tempfile
 import urllib.request
 
+def deepgram_key():
+    # the Freebuff project secret can arrive as Deepgram; DEEPGRAM_API_KEY is the usual name
+    return os.environ.get("DEEPGRAM_API_KEY") or os.environ.get("Deepgram") or ""
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SND = os.path.join(ROOT, "snd")
 
 PIPER_MODELS = {"norman": "en_US-norman-medium.onnx", "hfc": "en_US-hfc_male-medium.onnx", "lessac": "en_US-lessac-medium.onnx"}
-DEEPGRAM_MODELS = {"cole": "aura-2-cole-en", "colin": "aura-2-colin-en"}
+DEEPGRAM_MODELS = {"cole": "aura-2-orion-en", "colin": "aura-2-odysseus-en"}
 
 
 def lines():
@@ -67,11 +74,12 @@ def synth_piper(voice, say, wav):
 
 
 def synth_deepgram(voice, say, out):
-    key = os.environ.get("DEEPGRAM_API_KEY")
+    key = deepgram_key()
     if not key:
         return False
-    url = "https://api.deepgram.com/v1/speak?model=" + DEEPGRAM_MODELS[voice] + "&encoding=linear16&sample_rate=22050"
-    req = urllib.request.Request(url, data=say.encode(), method="POST",
+    # Deepgram takes 8000/16000/24000/44100/48000 Hz for linear16; ffmpeg resamples to 22050 below
+    url = "https://api.deepgram.com/v1/speak?model=" + DEEPGRAM_MODELS[voice] + "&encoding=linear16&sample_rate=16000"
+    req = urllib.request.Request(url, data=json.dumps({"text": say}).encode(), method="POST",
                                  headers={"Authorization": "Token " + key, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:

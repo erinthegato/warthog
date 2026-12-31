@@ -1956,7 +1956,7 @@ static void campaign_test(const Airport *ap)
             n++;
         }
         printf("  radio voice clips: %d lines, %d missing, %d empty\n", n, missing, empty);
-        CHECK(n == 187 && missing == 14 && empty == 0, "every radio line should have a non-empty snd/rv_<name>.ogg, but the 14 wingman lines that need Deepgram (%d lines, %d missing, %d empty)", n, missing, empty);
+        CHECK(n == 187 && missing == 0 && empty == 0, "every radio line should have a non-empty snd/rv_<name>.ogg (%d lines, %d missing, %d empty)", n, missing, empty);
         G.set.voices = 1;
         campaign_say("Magic (AWACS)", "Warthog 1, Magic, picture clean. No bandits.");
         int before = audio_clip_count("rv_magic_clean");

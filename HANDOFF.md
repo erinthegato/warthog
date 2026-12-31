@@ -79,9 +79,9 @@ played with `audio_clip_play()`, no chatter loop under it; a message that has no
 chatter loop). The line list and the words each voice says are in `tools/radio_lines.py` (it writes
 `src/radio_voices_gen.h`); `src/radio_voice.c` matches the text on the radio box to a line and
 `tools/make_radio_tts.py` makes the clips with Piper (`norman`, `hfc`, `lessac`) and the Deepgram
-API (`cole`, `colin` for the wingman, needs `DEEPGRAM_API_KEY`). The ATIS clips are made with
+API (`orion`, `odysseus` for the wingman, needs `DEEPGRAM_API_KEY`). The ATIS clips are made with
 Deepgram too: `tools/make_atis_tts.py` (voice `aura-2-electra-en`, Deepgram's IVR voice, with a
-radio filter; needs `DEEPGRAM_API_KEY`). They are not in the repo yet; without them those messages
+radio filter; needs `DEEPGRAM_API_KEY`). They are in `snd/` now; without them those messages
 stay silent. Settings > Radio voices turns the recorded voices off.
 
 **Adding a new `src/*.c` file:** add it to **both** `CMakeLists.txt` (Vita) and the `SRC =` list in

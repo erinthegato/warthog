@@ -14,12 +14,18 @@ Usage:
     python3 tools/make_atis_tts.py --check    list which clips exist and which are missing
     FFMPEG=/path/to/ffmpeg python3 tools/make_atis_tts.py
 """
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+
+def deepgram_key():
+    # the Freebuff project secret can arrive as Deepgram; DEEPGRAM_API_KEY is the usual name
+    return os.environ.get("DEEPGRAM_API_KEY") or os.environ.get("Deepgram") or ""
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -39,11 +45,12 @@ def ffmpeg():
 
 
 def synth(say, out):
-    key = os.environ.get("DEEPGRAM_API_KEY")
+    key = deepgram_key()
     if not key:
         return False
-    url = "https://api.deepgram.com/v1/speak?model=" + ATIS_MODEL + "&encoding=linear16&sample_rate=22050"
-    req = urllib.request.Request(url, data=say.encode(), method="POST",
+    # Deepgram takes 8000/16000/24000/44100/48000 Hz for linear16; ffmpeg resamples to 22050 below
+    url = "https://api.deepgram.com/v1/speak?model=" + ATIS_MODEL + "&encoding=linear16&sample_rate=16000"
+    req = urllib.request.Request(url, data=json.dumps({"text": say}).encode(), method="POST",
                                  headers={"Authorization": "Token " + key, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -82,7 +89,7 @@ def main():
         for n in ATIS_LINES:
             print("  %-20s %s" % (n, "there" if n in have else "missing"))
         return
-    if not os.environ.get("DEEPGRAM_API_KEY"):
+    if not deepgram_key():
         print("No DEEPGRAM_API_KEY in this environment: no ATIS clips made.")
         for n in ATIS_LINES:
             print("  needs a key: %s" % n)
