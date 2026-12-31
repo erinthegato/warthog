@@ -283,6 +283,7 @@ int ui_help_page(void);                     /* the controls page showing, for th
 int ui_help_pages(void);        /* the main menu row with this label, or -1, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */
 void ui_map_image(void);                     /* draw the map picture (instead of the 3D one) */
+const uint16_t *ui_map_pixels(void);         /* tests: the map picture, 240 x 136 pixels (MAP_W x MAP_H) */
 void fmt_speed(char *buf, int n, float ms);
 void fmt_alt(char *buf, int n, float m);
 void fmt_vs(char *buf, int n, float ms);

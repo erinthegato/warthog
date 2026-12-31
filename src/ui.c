@@ -1390,7 +1390,7 @@ typedef struct { double x, z; char code[5]; int size; int64_t cell; } MapAirport
 static MapAirport g_map_ap[300];
 static int g_map_nap;
 static double g_ap_cx = 1e30, g_ap_cz, g_map_key_cx = 1e30, g_map_key_cz;
-static int g_ap_zoom = -1, g_map_key_zoom = -1, g_map_row;
+static int g_ap_zoom = -1, g_map_key_zoom = -1, g_map_ready;
 static uint32_t g_map_seed;
 static px16 g_map_lo[MAP_W * MAP_H];
 
@@ -1445,34 +1445,76 @@ static void map_airports(void)
         }
 }
 
-/* draw the map picture: a few rows each frame, so moving the map stays smooth */
+/* one row of the map picture, worked out from the map's centre */
+static void map_row(int y, double step)
+{
+    double z = G.map_cz - (y + 0.5 - MAP_H / 2.0) * step;
+    double prev = world_height(G.map_cx - (MAP_W / 2.0 + 0.5) * step, z);
+    for (int x = 0; x < MAP_W; x++) {
+        double wx = G.map_cx + (x + 0.5 - MAP_W / 2.0) * step;
+        double h = world_height(wx, z);
+        double hn = world_height(wx, z + step * 0.5);
+        g_map_lo[y * MAP_W + x] = map_colour(h, h - prev, h - hn);
+        prev = h;
+    }
+}
+
+/* one pixel of the map picture, on its own (for the edge left after a move) */
+static void map_pixel(int x, int y, double step)
+{
+    double wx = G.map_cx + (x + 0.5 - MAP_W / 2.0) * step;
+    double wz = G.map_cz - (y + 0.5 - MAP_H / 2.0) * step;
+    double h = world_height(wx, wz);
+    double hw = world_height(wx - step, wz);
+    double hn = world_height(wx, wz + step * 0.5);
+    g_map_lo[y * MAP_W + x] = map_colour(h, h - hw, h - hn);
+}
+
+/* draw the map picture. A new place (the first frame, a zoom step, a new world) is painted in
+   one go, so no part of the picture is ever out of date. Moving the map moves the old picture
+   by whole picture pixels (4 screen pixels each) and paints only the new edge, so the screen
+   never mixes old rows with new ones. */
 void ui_map_image(void)
 {
-    if (G.map_cx != g_map_key_cx || G.map_cz != g_map_key_cz || G.map_zoom != g_map_key_zoom || g_map_seed != world_seed()) {
-        /* rows not worked out yet show as the dark sea colour, like the gaps did before */
-        if (G.map_zoom != g_map_key_zoom || g_map_seed != world_seed())
-            for (int i = 0; i < MAP_W * MAP_H; i++) g_map_lo[i] = PX16(20, 30, 45);
-        g_map_key_cx = G.map_cx; g_map_key_cz = G.map_cz; g_map_key_zoom = G.map_zoom; g_map_seed = world_seed();
-        g_map_row = 0;
-    }
     double span = MAP_SPAN[G.map_zoom];
     double step = span / MAP_W;
-    for (int n = 0; n < 34 && g_map_row < MAP_H; n++, g_map_row++) {
-        /* rows in an order that fills the picture evenly */
-        int y = (g_map_row * 37) % MAP_H;
-        double z = G.map_cz - (y + 0.5 - MAP_H / 2.0) * step;
-        double prev = world_height(G.map_cx - (MAP_W / 2.0 + 0.5) * step, z);
-        for (int x = 0; x < MAP_W; x++) {
-            double wx = G.map_cx + (x + 0.5 - MAP_W / 2.0) * step;
-            double h = world_height(wx, z);
-            double hn = world_height(wx, z + step * 0.5);
-            g_map_lo[y * MAP_W + x] = map_colour(h, h - prev, h - hn);
-            prev = h;
+    uint32_t seed = world_seed();
+    int full = !g_map_ready || G.map_zoom != g_map_key_zoom || seed != g_map_seed;
+    int sx = 0, sy = 0;
+    if (!full) {
+        sx = -(int)llround((G.map_cx - g_map_key_cx) / step);   /* east moves the picture left */
+        sy = (int)llround((G.map_cz - g_map_key_cz) / step);    /* north moves the picture down */
+        if (sx <= -MAP_W || sx >= MAP_W || sy <= -MAP_H || sy >= MAP_H) full = 1;
+    }
+    if (full) {
+        for (int y = 0; y < MAP_H; y++) map_row(y, step);
+        g_map_ready = 1;
+    } else if (sx || sy) {
+        if (sx > 0) for (int y = 0; y < MAP_H; y++) {
+            px16 *r = &g_map_lo[y * MAP_W];
+            memmove(r + sx, r, (size_t)(MAP_W - sx) * sizeof *r);
+        } else if (sx < 0) for (int y = 0; y < MAP_H; y++) {
+            px16 *r = &g_map_lo[y * MAP_W];
+            memmove(r, r - sx, (size_t)(MAP_W + sx) * sizeof *r);
+        }
+        if (sy > 0) memmove(&g_map_lo[sy * MAP_W], &g_map_lo[0], (size_t)(MAP_H - sy) * MAP_W * sizeof(px16));
+        else if (sy < 0) memmove(&g_map_lo[0], &g_map_lo[-sy * MAP_W], (size_t)(MAP_H + sy) * MAP_W * sizeof(px16));
+        /* paint the new rows and columns */
+        if (sy > 0) for (int y = 0; y < sy; y++) map_row(y, step);
+        else if (sy < 0) for (int y = MAP_H + sy; y < MAP_H; y++) map_row(y, step);
+        if (sx > 0) {
+            for (int y = 0; y < MAP_H; y++) for (int x = 0; x < sx; x++) map_pixel(x, y, step);
+        } else if (sx < 0) {
+            for (int y = 0; y < MAP_H; y++) for (int x = MAP_W + sx; x < MAP_W; x++) map_pixel(x, y, step);
         }
     }
+    g_map_key_cx = G.map_cx; g_map_key_cz = G.map_cz; g_map_key_zoom = G.map_zoom; g_map_seed = seed;
     /* the map picture goes to the screen as it is, stretched 4 x 4: no copy is made first */
     gfx_image(g_map_lo, MAP_W, MAP_H);
 }
+
+/* tests: the map picture, MAP_W x MAP_H pixels */
+const uint16_t *ui_map_pixels(void) { return g_map_lo; }
 
 static void map_draw(void)
 {
@@ -1547,22 +1589,32 @@ static void map_input(const Input *in)
 {
     static int dragging;
     static float lx, ly;
+    static double hold_x, hold_z, shown_x = 1e30, shown_z = 1e30;
     double span = MAP_SPAN[G.map_zoom];
+    /* the map sits on whole picture pixels (4 screen pixels across). If something else moved the
+       map (opening it, Triangle, the rooms), start again from there */
+    if (G.map_cx != shown_x || G.map_cz != shown_z) { hold_x = G.map_cx; hold_z = G.map_cz; }
     float mx = fabsf(in->lx) < 0.2f ? 0 : in->lx, mz = fabsf(in->ly) < 0.2f ? 0 : -in->ly;
     if (in->held & BTN_LEFT) mx = -1;
     if (in->held & BTN_RIGHT) mx = 1;
-    G.map_cx += mx * span * 0.4 / 60.0;
-    G.map_cz += mz * span * 0.4 / 60.0;
+    hold_x += mx * span * 0.4 / 60.0;
+    hold_z += mz * span * 0.4 / 60.0;
     if (in->touching) {
         if (dragging && in->ty > 44 && in->ty < SCREEN_H - 66) {
-            G.map_cx -= (in->tx - lx) / SCREEN_W * span;
-            G.map_cz += (in->ty - ly) / SCREEN_W * span;
+            hold_x -= (in->tx - lx) / SCREEN_W * span;
+            hold_z += (in->ty - ly) / SCREEN_W * span;
         }
         dragging = 1; lx = in->tx; ly = in->ty;
     } else dragging = 0;
     if ((in->pressed & (BTN_UP | BTN_L)) && G.map_zoom > 0) G.map_zoom--;
     if ((in->pressed & (BTN_DOWN | BTN_R)) && G.map_zoom < 4) G.map_zoom++;
-    if (in->pressed & BTN_TRIANGLE) here_pos(&G.map_cx, &G.map_cz);
+    if (in->pressed & BTN_TRIANGLE) here_pos(&hold_x, &hold_z);
+    /* round to whole picture pixels and keep what is left for the next frame, so a slow drag
+       still moves the map */
+    double step = MAP_SPAN[G.map_zoom] / MAP_W;
+    G.map_cx = floor(hold_x / step + 0.5) * step;
+    G.map_cz = floor(hold_z / step + 0.5) * step;
+    shown_x = G.map_cx; shown_z = G.map_cz;
     if (in->pressed & (BTN_CIRCLE | BTN_START)) {
         if (G.back_mode == M_FLY || G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) G.mode = G.back_mode;
         else G.mode = M_PAUSE;
