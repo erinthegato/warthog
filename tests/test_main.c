@@ -7943,6 +7943,27 @@ int main(int argc, char **argv)
         snap("36c_help_credits");
         tap(40 + tw * 2 + tw / 2, 58 + 22); run(0.1f);
         snap("36d_help_weapons");
+        /* the MAP tab (just before Credits): the airport diagram, with the live aircraft mark */
+        {
+            int mi = n - 2;
+            Airport mapap;
+            world_start_airport(&mapap);
+            double ox = G.ac.x, oz = G.ac.z;
+            float ohdg = G.ac.heading;
+            G.ac.x = mapap.x; G.ac.z = mapap.z; G.ac.heading = mapap.hdg;
+            tap(40 + tw * mi + tw / 2, 58 + 22); run(0.1f);
+            CHECK(ui_help_page() == mi && G.mode == M_HELP, "the MAP tab should show the airport map (%d of %d)", ui_help_page(), n);
+            snap("36e_help_map");
+            press(BTN_R); run(0.05f);
+            CHECK(ui_help_page() == (mi + 1) % n, "R should turn from MAP to the next tab (%d)", ui_help_page());
+            press(BTN_L); run(0.05f);
+            CHECK(ui_help_page() == mi, "L should turn back to MAP (%d)", ui_help_page());
+            /* away from the field: the mark clamps to the edge and the distance is shown */
+            G.ac.x = mapap.x + 9000; G.ac.z = mapap.z;
+            run(0.05f);
+            snap("36f_help_map_away");
+            G.ac.x = ox; G.ac.z = oz; G.ac.heading = ohdg;
+        }
         press(BTN_CIRCLE); run(0.1f);
         CHECK(G.mode != M_HELP, "O should close the controls");
         int back = G.mode;
