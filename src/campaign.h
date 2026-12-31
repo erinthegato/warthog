@@ -145,6 +145,8 @@ void campaign_save(void);
 void campaign_update(float dt);    /* every frame while flying */
 void campaign_hud(int cockpit);    /* the radio, the prompt and the marker on the HUD */
 void campaign_say(const char *who, const char *text);   /* a call on the radio box (the radio menu uses it) */
+/* the same, with a recorded clip named by the caller (snd/<clip>.ogg), e.g. the ATIS */
+void campaign_say_voice(const char *who, const char *text, const char *clip);
 const char *campaign_last_caller(void);   /* who on the mission spoke last, or NULL */
 int campaign_talking(void);   /* the newest radio message is being spoken now */
 int campaign_voice(const char *who, float *pitch);   /* the radio voice (SND_VOICE_*) and its pitch for a speaker */

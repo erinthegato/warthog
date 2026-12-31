@@ -43,7 +43,7 @@ static struct {
 #define RW 300.0f
 #define RH 42.0f
 #define ROW 48.0f
-#define MAX_ROWS 5
+#define MAX_ROWS 6
 
 void radio_reset(void)
 {
@@ -252,6 +252,18 @@ enum { M_AGAIN, M_NEXT, M_N };
 static const char *M_NAMES[M_N] = {"Say again", "What's next?"};
 enum { F_WHO, F_SPOT, F_COVER, F_N };
 static const char *F_NAMES[F_N] = {"Magic: who else is up?", "Nail 21: find me a target", "Lion 11: cover me"};
+/* the ATIS: the recorded airfield information (snd/rv_atis_*.ogg, made by tools/make_atis_tts.py).
+ * The recording is long (about ten seconds), so it goes out on the radio box straight away and
+ * plays as a message, not as a short answer. */
+enum { ATIS_INFO, ATIS_N };
+static const char *ATIS_NAMES[ATIS_N] = {"Request ATIS"};
+static const char *atis_place(void) { return "Anvil"; }
+static const char *atis_clip(void)
+{
+    if (env_fog(&G.env, G.ac.x, G.ac.z) > 0.35f) return "rv_atis_weather_fog";
+    if (env_rain(&G.env, G.ac.x, G.ac.z) > 0.3f) return "rv_atis_weather_rain";
+    return "rv_atis_weather_clear";
+}
 
 const char *radio_station_name(int st)
 {
@@ -269,6 +281,7 @@ const char *radio_station_name(int st)
         return "Mission";
     }
     case RS_FLIGHTS: return "Other flights";
+    case RS_ATIS: return "ATIS";
     }
     return "";
 }
@@ -281,12 +294,14 @@ static const char *station_why(int st)
         if (!panels_get(SW_UHF)) return "The radio is OFF (UHF, right console)";
         if (!panels_dc(&G.ac)) return "No power for the radio";
         if ((st == RS_AWACS || st == RS_MISSION || st == RS_FLIGHTS) && !panels_get(SW_IFF)) return "IFF is OFF: they can't tell who you are";
+        if (st == RS_ATIS && !panels_get(SW_UHF)) return "The radio is OFF (UHF, right console)";
     }
     switch (st) {
     case RS_TOWER: return tower_airport(&ap) ? NULL : "Too far from an airfield";
     case RS_WING: return G.ac.type == PLANE_AH64 ? NULL : weapons_wing_up() ? NULL : "No wingman with you";
     case RS_MISSION: return mission_on() ? NULL : "Not on a mission";
     case RS_FLIGHTS: return flyers_on() ? NULL : G.set.flyers ? "Nobody else up near here" : "Other aircraft are off (Settings)";
+    case RS_ATIS: return NULL;   /* the ATIS is a recording: it plays from anywhere */
     }
     return NULL;
 }
@@ -301,6 +316,7 @@ int radio_calls(int st)
     case RS_AWACS: return A_N;
     case RS_MISSION: return M_N;
     case RS_FLIGHTS: return F_N;
+    case RS_ATIS: return ATIS_N;
     }
     return 0;
 }
@@ -316,6 +332,7 @@ const char *radio_call_name(int st, int i)
     case RS_AWACS: return A_NAMES[i];
     case RS_MISSION: return M_NAMES[i];
     case RS_FLIGHTS: return F_NAMES[i];
+    case RS_ATIS: return ATIS_NAMES[i];
     }
     return "";
 }
@@ -511,6 +528,14 @@ static void mission_call(int i)
     }
 }
 
+static void atis_call(int i)
+{
+    if (i != ATIS_INFO) return;
+    char line[40];
+    snprintf(line, sizeof line, "%s information, request ATIS.", atis_place());
+    campaign_say_voice(ME, line, atis_clip());
+}
+
 static void flights_call(int i)
 {
     const Aircraft *a = &G.ac;
@@ -571,6 +596,7 @@ int radio_send(int st, int i)
     case RS_AWACS: awacs_call(i); break;
     case RS_MISSION: mission_call(i); break;
     case RS_FLIGHTS: flights_call(i); break;
+    case RS_ATIS: atis_call(i); break;
     }
     R.open = 0;
     return 1;

@@ -4355,6 +4355,15 @@ static void radio_test(const Airport *ap)
     CHECK(!radio_station_ok(RS_WING) && !radio_station_ok(RS_MISSION), "no wingman and no mission at the base");
     CHECK(strstr(radio_station_name(RS_TOWER), "Tower") != NULL, "the tower has a name (%s)", radio_station_name(RS_TOWER));
     snap("115_radio_menu");
+    /* the ATIS: a recorded airfield information message, played straight away as a radio call */
+    CHECK(radio_station_ok(RS_ATIS) && radio_calls(RS_ATIS) == 1 && !strcmp(radio_call_name(RS_ATIS, 0), "Request ATIS"),
+          "the ATIS station is there with one call (%s, %d)", radio_station_name(RS_ATIS), radio_calls(RS_ATIS));
+    radio_tap_row(RS_ATIS);
+    CHECK(radio_page() == RS_ATIS, "picking the ATIS shows its call (page %d)", radio_page());
+    snap("115a_radio_atis");
+    { float hx, hy; ui_hub_pos(&hx, &hy); tap(hx, hy); }
+    CHECK(radio_open() && radio_page() == -1, "the corner button goes back from the ATIS (%d)", radio_page());
+    /* (the ATIS call itself is tried later, when the flight is back in the air; here the menu stays open) */
     radio_tap_row(RS_WING);
     CHECK(radio_page() == -1, "the wingman can't be picked without a wingman");
     radio_tap_row(RS_TOWER);
@@ -4435,6 +4444,17 @@ static void radio_test(const Airport *ap)
     run(2.5f);
     CHECK(radio_said("Tower", "mayday"), "the tower answers the mayday (%s)", CAMP.radio[0].text);
     a->eng_broken[1] = 0;
+    /* the ATIS: its recording plays straight away as a radio message, with no chatter loop under it */
+    {
+        int c0 = audio_clip_count("rv_atis_weather_clear") + audio_clip_count("rv_atis_weather_rain") + audio_clip_count("rv_atis_weather_fog");
+        CHECK(radio_send(RS_ATIS, 0), "the ATIS call goes out");
+        run(0.3f);
+        CHECK(radio_said("Warthog 1", "request ATIS"), "in the air your ATIS call goes out (%s: %s)", CAMP.radio[0].who, CAMP.radio[0].text);
+        int c1 = audio_clip_count("rv_atis_weather_clear") + audio_clip_count("rv_atis_weather_rain") + audio_clip_count("rv_atis_weather_fog");
+        CHECK(c1 > c0 && campaign_radio_spoken(0), "the ATIS recording plays on the radio without the chatter loop (clips %d, spoken %d)", c1 - c0, campaign_radio_spoken(0));
+        listen("radio_atis", 1.0f);
+        run(12.0f);
+    }
 
     /* on a mission: the JTAC repeats its last call */
     campaign_set_offer(0, MIS_CAS);

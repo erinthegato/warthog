@@ -6,8 +6,8 @@
 
 #include "world.h"
 
-enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_FLIGHTS, RS_COUNT };
-#define RADIO_ITEMS 5          /* calls on one station's page at most */
+enum { RS_TOWER, RS_WING, RS_AWACS, RS_MISSION, RS_FLIGHTS, RS_ATIS, RS_COUNT };
+#define RADIO_ITEMS 6          /* calls on one station's page at most */
 
 void radio_reset(void);        /* close the menu and forget answers still to come */
 void radio_toggle(void);       /* the RADIO button */
@@ -25,6 +25,7 @@ int radio_calls(int st);                      /* how many calls the station's pa
 const char *radio_call_name(int st, int i);
 int radio_call_ok(int st, int i, const char **why);   /* 0 (and why) when that call makes no sense now */
 int radio_send(int st, int i);                /* make the call; 0 if it can't be made now */
+int radio_atis_playing(void);                 /* 1 while the ATIS recording is going out on the radio */
 int radio_waiting(void);                      /* answers still to come */
 
 /* for the tower (tower.c): an answer that comes in after delay seconds, and the words it is made of */

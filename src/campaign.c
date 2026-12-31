@@ -81,7 +81,7 @@ static void own_callsign(const char *in, char *out, size_t n)
     out[o] = 0;
 }
 
-static void radio_line(const char *who_in, const char *text_in, int keep)
+static void radio_line_voice(const char *who_in, const char *text_in, int keep, const char *clip_name)
 {
     char who[24], text[128], clip[64];
     int spoken = 0;
@@ -96,7 +96,12 @@ static void radio_line(const char *who_in, const char *text_in, int keep)
     audio_play(SND_RADIO_ON, 0.6f, 1.0f);   /* the squelch opens */
     /* the recorded voice line for this message (settings: Radio voices). A message without a
      * recorded line keeps the made-up chatter loop (SND_VOICE_*). */
-    if (clip_ready && G.set.voices) {
+    if (clip_name && clip_name[0] && clip_ready && G.set.voices) {
+        /* a recorded clip chosen by the caller (the ATIS): no matching, the clip is named */
+        snprintf(clip, sizeof clip, "%s", clip_name);
+        spoken = audio_clip_play(clip, 1.0f);
+        clip_spoken[0] = spoken;
+    } else if (clip_ready && G.set.voices) {
         RadioParts vp;
         int line = radio_voice(text, &vp);
         if (line >= 0) { radio_voice_play(line, &vp, clip, sizeof clip); spoken = audio_clip_play(clip, 1.0f); }
@@ -109,6 +114,8 @@ static void radio_line(const char *who_in, const char *text_in, int keep)
     }
 }
 
+static void radio_line(const char *who_in, const char *text_in, int keep) { radio_line_voice(who_in, text_in, keep, NULL); }
+
 static void radio(const char *who, const char *fmt, ...)
 {
     char text[120];
@@ -119,7 +126,8 @@ static void radio(const char *who, const char *fmt, ...)
     radio_line(who, text, 1);
 }
 
-void campaign_say(const char *who, const char *text) { radio_line(who, text, 0); }
+void campaign_say(const char *who, const char *text) { radio_line_voice(who, text, 0, NULL); }
+void campaign_say_voice(const char *who, const char *text, const char *clip) { radio_line_voice(who, text, 0, clip); }
 
 void campaign_radio_settle(void) { clip_ready = 1; }   /* audio_init() has run */
 
