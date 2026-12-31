@@ -3679,6 +3679,18 @@ static void file_gone(const char *name)
     remove(p);
 }
 
+/* the two parked aircraft tests start new wars and save them; put the save files back afterwards,
+ * so the next robot run (the GPU one runs right after this one on GitHub) starts from the same place */
+static void two_aircraft_tests(const Airport *ap)
+{
+    static unsigned char sv[65536], cp[16384];
+    long ns = file_get("save.bin", sv, sizeof sv), nc = file_get("campaign.bin", cp, sizeof cp);
+    two_aircraft_test(ap);
+    gull_f18_test();
+    if (ns > 0) file_put("save.bin", sv, ns); else file_gone("save.bin");
+    if (nc > 0) file_put("campaign.bin", cp, nc); else file_gone("campaign.bin");
+}
+
 static void save_files_test(void)
 {
     static unsigned char camp[4096], bad[4096], save[65536], set[1024];
@@ -7284,8 +7296,7 @@ int main(int argc, char **argv)
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "two")) {
         Airport sap;
         world_start_airport(&sap);
-        two_aircraft_test(&sap);
-        gull_f18_test();
+        two_aircraft_tests(&sap);
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -7957,8 +7968,7 @@ int main(int argc, char **argv)
     cold_ramp_test(&ap);
     pits_survey();
     board_types_test();
-    two_aircraft_test(&ap);
-    gull_f18_test();
+    two_aircraft_tests(&ap);
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);
     printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
