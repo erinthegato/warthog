@@ -1393,7 +1393,6 @@ static double g_ap_cx = 1e30, g_ap_cz, g_map_key_cx = 1e30, g_map_key_cz;
 static int g_ap_zoom = -1, g_map_key_zoom = -1, g_map_row;
 static uint32_t g_map_seed;
 static px16 g_map_lo[MAP_W * MAP_H];
-static px16 g_map_pix[R3D_W * R3D_H];
 
 int ui_wants_map(void) { return G.mode == M_MAP; }
 
@@ -1450,7 +1449,9 @@ static void map_airports(void)
 void ui_map_image(void)
 {
     if (G.map_cx != g_map_key_cx || G.map_cz != g_map_key_cz || G.map_zoom != g_map_key_zoom || g_map_seed != world_seed()) {
-        if (G.map_zoom != g_map_key_zoom || g_map_seed != world_seed()) memset(g_map_lo, 0, sizeof g_map_lo);
+        /* rows not worked out yet show as the dark sea colour, like the gaps did before */
+        if (G.map_zoom != g_map_key_zoom || g_map_seed != world_seed())
+            for (int i = 0; i < MAP_W * MAP_H; i++) g_map_lo[i] = PX16(20, 30, 45);
         g_map_key_cx = G.map_cx; g_map_key_cz = G.map_cz; g_map_key_zoom = G.map_zoom; g_map_seed = world_seed();
         g_map_row = 0;
     }
@@ -1469,12 +1470,8 @@ void ui_map_image(void)
             prev = h;
         }
     }
-    for (int y = 0; y < R3D_H; y++) {
-        const px16 *src = g_map_lo + (y * MAP_H / R3D_H) * MAP_W;
-        px16 *dst = g_map_pix + y * R3D_W;
-        for (int x = 0; x < R3D_W; x++) dst[x] = src[x >> 1] ? src[x >> 1] : PX16(20, 30, 45);
-    }
-    gfx_image(g_map_pix, R3D_W, R3D_H);
+    /* the map picture goes to the screen as it is, stretched 4 x 4: no copy is made first */
+    gfx_image(g_map_lo, MAP_W, MAP_H);
 }
 
 static void map_draw(void)
@@ -1520,23 +1517,29 @@ static void map_draw(void)
     /* title and help */
     gfx_rect(0, 0, SCREEN_W, 44, RGBA(8, 14, 24, 200));
     gfx_text(16, 11, 22, C_TEXT, "World map");
+    snprintf(buf, sizeof buf, "%s: about %d km of fuel left", PLANES[G.ac.type].name, (int)ac_range_km(&G.ac));
+    gfx_text(176, 15, 14, C_TEXT, buf);
     snprintf(buf, sizeof buf, "%d km across   north is up", (int)(span / 1000));
     gfx_text_r(SCREEN_W - 16, 14, 16, C_DIM, buf);
     gfx_rect(0, SCREEN_H - 66, SCREEN_W, 66, RGBA(8, 14, 24, 200));
     float ly = SCREEN_H - 58;
-    {   /* legend, laid out by the real width of each word */
-        static const char *names[3] = {"grass strip", "regional", "international"};
+    {   /* legend, laid out by the real width of each word: the airfields and the marks of the war */
+        static const char *names[3] = {"Grass strip", "Airfield", "Air base"};
         static const unsigned cols[3] = {RGB(235, 235, 235), RGB(255, 220, 90), RGB(255, 120, 220)};
         float lx = 20;
         for (int i = 0; i < 3; i++) {
             gfx_rect(lx, ly + 3, 10, 10, cols[i]);
             gfx_text(lx + 16, ly, 14, C_DIM, names[i]);
-            lx += 16 + gfx_text_width(14, names[i]) + 22;
+            lx += 16 + gfx_text_width(14, names[i]) + 18;
         }
-        gfx_ring(lx + 7, ly + 8, 7, 2, C_GOOD); gfx_text(lx + 20, ly, 14, C_DIM, "your job");
+        gfx_line(lx, ly + 8, lx + 16, ly + 8, 3, RGBA(255, 80, 70, 210));
+        gfx_text(lx + 22, ly, 14, C_DIM, "front line");
+        lx += 22 + gfx_text_width(14, "front line") + 18;
+        gfx_ring(lx + 7, ly + 8, 7, 2, RGB(255, 210, 120)); gfx_text(lx + 20, ly, 14, C_DIM, "target");
+        lx += 20 + gfx_text_width(14, "target") + 18;
+        /* a free-flight job's destination is only on the map while there is one */
+        if (G.job.active) { gfx_ring(lx + 7, ly + 8, 7, 2, C_GOOD); gfx_text(lx + 20, ly, 14, C_DIM, "your job"); }
     }
-    snprintf(buf, sizeof buf, "%s: about %d km of fuel left", PLANES[G.ac.type].name, (int)ac_range_km(&G.ac));
-    gfx_text_r(SCREEN_W - 20, ly, 14, C_TEXT, buf);
     gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 15, C_DIM, "Left stick or drag: move   up/down or L/R: zoom   Triangle: centre   O: back");
 }
 

@@ -163,12 +163,17 @@ typedef struct {
     RoadQuad rq[MAX_RQ];
 } Chunk;
 
+/* a small index beside the chunks: a lookup reads only these few bytes instead of probing the
+   big chunks (the ground, trees and roads of each one), which took a lot of memory reads */
+typedef struct { int32_t ix, iz; uint32_t stamp; uint8_t level, used; } ChunkIdx;
 static Chunk *g_chunks;
+static ChunkIdx g_idx[CACHE];
 static uint32_t g_stamp = 1;
 
 void scene_reset(void)
 {
     if (g_chunks) memset(g_chunks, 0, sizeof(Chunk) * CACHE);
+    memset(g_idx, 0, sizeof g_idx);
 }
 
 static double cell_size(int level) { return BASE / CR * (double)(1 << level); }
@@ -401,17 +406,20 @@ static Chunk *get_chunk(int level, int32_t ix, int32_t iz)
     if (!g_chunks) g_chunks = calloc(CACHE, sizeof(Chunk));
     if (!g_chunks) return NULL;
     uint32_t h = hash32((uint32_t)ix * 73856093u ^ (uint32_t)iz * 19349663u ^ (uint32_t)level * 83492791u);
-    Chunk *victim = NULL;
+    int vi = -1;
     for (int p = 0; p < 12; p++) {
-        Chunk *c = &g_chunks[(h + p) & (CACHE - 1)];
-        if (c->used && c->level == level && c->ix == ix && c->iz == iz) { c->stamp = g_stamp; return c; }
-        if (!victim || !c->used || (victim->used && c->stamp < victim->stamp)) victim = c;
+        int k = (h + p) & (CACHE - 1);
+        ChunkIdx *e = &g_idx[k];
+        if (e->used && e->level == level && e->ix == ix && e->iz == iz) { e->stamp = g_stamp; return &g_chunks[k]; }
+        if (vi < 0 || !e->used || (g_idx[vi].used && e->stamp < g_idx[vi].stamp)) vi = k;
     }
     /* a chunk still waiting in this frame's list must not be replaced: send the list first */
-    if (g_njobs && victim->used && victim->stamp == g_stamp) run_jobs();
-    build_chunk(victim, level, ix, iz);
-    victim->stamp = g_stamp;
-    return victim;
+    if (g_njobs && g_idx[vi].used && g_idx[vi].stamp == g_stamp) run_jobs();
+    ChunkIdx *e = &g_idx[vi];
+    e->ix = ix; e->iz = iz; e->level = (uint8_t)level; e->stamp = g_stamp; e->used = 0;
+    build_chunk(&g_chunks[vi], level, ix, iz);
+    e->used = 1;
+    return &g_chunks[vi];
 }
 
 /* height of the ground the way the finest terrain draws it: flat triangles between 32 m points */
@@ -659,7 +667,7 @@ static int scene_levels(const SceneOptions *opt, double alt)
 }
 
 /* the chunks one frame wants, in drawing order */
-typedef struct { int L, edges; int32_t i, j; Chunk *c; } Want;
+typedef struct { int L, edges; int32_t i, j; Chunk *c; int slot; } Want;
 #define MAX_WANT 640
 static Want g_want[MAX_WANT];
 
@@ -709,6 +717,7 @@ static void build_job(int k, void *user)
     (void)user;
     Want *w = g_build[k];
     build_chunk(w->c, w->L, w->i, w->j);
+    g_idx[w->slot].used = 1;   /* findable once it is built */
 }
 
 static void build_missing(int n)
@@ -719,18 +728,20 @@ static void build_missing(int n)
     for (int k = 0; k < n; k++) {
         Want *w = &g_want[k];
         uint32_t h = hash32((uint32_t)w->i * 73856093u ^ (uint32_t)w->j * 19349663u ^ (uint32_t)w->L * 83492791u);
-        Chunk *victim = NULL;
-        int found = 0;
+        int vi = -1, found = 0;
         for (int p = 0; p < 12; p++) {
-            Chunk *c = &g_chunks[(h + p) & (CACHE - 1)];
-            if (c->used && c->level == w->L && c->ix == w->i && c->iz == w->j) { c->stamp = g_stamp; found = 1; break; }
-            if (c->stamp == g_stamp) continue;   /* already wanted or being built this frame */
-            if (!victim || !c->used || (victim->used && c->stamp < victim->stamp)) victim = c;
+            int k = (h + p) & (CACHE - 1);
+            ChunkIdx *e = &g_idx[k];
+            if (e->used && e->level == w->L && e->ix == w->i && e->iz == w->j) { e->stamp = g_stamp; found = 1; break; }
+            if (e->stamp == g_stamp) continue;   /* already wanted or being built this frame */
+            if (vi < 0 || !e->used || (g_idx[vi].used && e->stamp < g_idx[vi].stamp)) vi = k;
         }
-        if (found || !victim) continue;      /* no free slot: get_chunk builds it the usual way */
-        victim->used = 0;                    /* not findable until it is built */
-        victim->stamp = g_stamp;
-        w->c = victim;
+        if (found || vi < 0) continue;       /* no free slot: get_chunk builds it the usual way */
+        ChunkIdx *e = &g_idx[vi];
+        e->used = 0;                         /* not findable until it is built */
+        e->ix = w->i; e->iz = w->j; e->level = (uint8_t)w->L; e->stamp = g_stamp;
+        w->c = &g_chunks[vi];
+        w->slot = vi;
         g_build[nb++] = w;
     }
     if (nb == 0) return;
@@ -767,6 +778,10 @@ static void draw_terrain(const SceneOptions *opt, float time_real)
         const Want *w = &g_want[k];
         Chunk *c = get_chunk(w->L, w->i, w->j);
         if (!c) continue;
+        {   /* wholly outside the view: no need to hand it to a worker core */
+            double cs = cell_size(w->L), ox = w->i * BASE * (1 << w->L), oz = w->j * BASE * (1 << w->L);
+            if (box_hidden(ox, c->hmin - 1, oz, ox + CR * cs, c->hmax + 1, oz + CR * cs)) continue;
+        }
         int trees = w->L == 0 && tree_range > 0;
         if (jobs) {
             if (g_njobs >= MAX_JOBS) run_jobs();

@@ -20,9 +20,12 @@ static const char *PLACE_NAME[P_COUNT] = {
 typedef struct {
     int frames;
     double frame_ms, work_ms;    /* sums */
+    double pic_ms, hud_ms;       /* the part of work on the 3D picture (or the map) and on the screen */
     float worst_ms;              /* the slowest frame (real time between frames) */
     int over16, over33;          /* frames whose work took longer than 1/60 s and 1/30 s */
 } Bin;
+
+static float part_pic, part_hud;   /* this frame's picture and screen times, from testlog_part */
 
 #define MAX_EVENTS 12
 static struct {
@@ -181,6 +184,8 @@ static void write_state(int quit)
     save_close(f, p);
 }
 
+void testlog_part(float pic_ms, float hud_ms) { part_pic = pic_ms; part_hud = hud_ms; }
+
 void testlog_frame(float frame_ms, float work_ms)
 {
     if (L.frames == 0) {
@@ -201,6 +206,8 @@ void testlog_frame(float frame_ms, float work_ms)
         b->frames++;
         b->frame_ms += frame_ms;
         b->work_ms += work_ms;
+        b->pic_ms += part_pic;
+        b->hud_ms += part_hud;
         if (frame_ms > b->worst_ms) b->worst_ms = frame_ms;
         if (work_ms > 16.7f) b->over16++;
         if (work_ms > 33.4f) b->over33++;
@@ -228,6 +235,7 @@ void testlog_frame(float frame_ms, float work_ms)
         else if (G.ac.crashed == CRASH_SLIDE) testlog_event("Belly landing");
         crash_was = G.ac.crashed;
     }
+    part_pic = part_hud = 0;
     if (G.fps > 0) L.last_fps = G.fps;
     if (L.played >= L.next_write) {
         L.next_write = L.played + 15;
@@ -266,6 +274,24 @@ int testlog_lines(char out[][TESTLOG_COLS], int max)
         float fps = bn->frame_ms > 0 ? 1000.0f * bn->frames / (float)bn->frame_ms : 0;
         LINE("  %s\t%d\t%.0f\t%.1f\t%.0f\t%d%%\t%d%%", PLACE_NAME[p], bn->frames, fps, bn->work_ms / bn->frames, bn->worst_ms,
              bn->over16 * 100 / bn->frames, bn->over33 * 100 / bn->frames);
+    }
+    {   /* where the work went: picture (3D or the map) / screen (HUD, menus) / other (game logic) */
+        static const char *short_name[P_COUNT] = {"Menus", "Cockpit", "Outside", "Weather", "Walking", "Rooms", "Truck", "Boarding", "Replay", "Map"};
+        char line[TESTLOG_COLS] = "";
+        int used = 0;
+        LINE("Work split, picture / screen / other ms:");
+        for (int p = 0; p < P_COUNT; p++) {
+            const Bin *bn = &L.bin[p];
+            if (!bn->frames) continue;
+            char one[80];
+            snprintf(one, sizeof one, "%s %.1f/%.1f/%.1f", short_name[p], bn->pic_ms / bn->frames, bn->hud_ms / bn->frames,
+                     (bn->work_ms - bn->pic_ms - bn->hud_ms) / bn->frames);
+            int len = (int)strlen(one);
+            if (used && used + 3 + len > TESTLOG_COLS - 4) { LINE("  %s", line); used = 0; line[0] = 0; }
+            if (used) { strcat(line, "   "); used += 3; }
+            strcat(line, one); used += len;
+        }
+        if (used) LINE("  %s", line);
     }
     if (L.worst_ms > 0)
         LINE("Slowest frame: %.0f ms, %s, %d min %02d s in. Frames over 100 ms: %d.", L.worst_ms, PLACE_NAME[L.worst_place],

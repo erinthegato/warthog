@@ -235,6 +235,11 @@ void mesh_draw_ex(const Mesh *m, const Xform *xf, const R3DTex *tex, int flags, 
     const float *R = xf->rot, *U = xf->rot + 3, *F = xf->rot + 6;
     int nv = m->nv < MESH_MAX_VERTS ? m->nv : MESH_MAX_VERTS;
     int textured = flags & R3D_TEX;
+    /* the sun in the model's own frame: lighting a corner is then one short dot product, the same
+       shading as scene_shade() without turning every normal into the world first */
+    float sl[3] = {R[0] * SL.sun[0] + R[1] * SL.sun[1] + R[2] * SL.sun[2],
+                   U[0] * SL.sun[0] + U[1] * SL.sun[1] + U[2] * SL.sun[2],
+                   F[0] * SL.sun[0] + F[1] * SL.sun[1] + F[2] * SL.sun[2]};
     for (int i = 0; i < nv; i++) {
         const MVert *s = &m->v[i];
         R3DVert *d = &g_dv[i];
@@ -243,11 +248,10 @@ void mesh_draw_ex(const Mesh *m, const Xform *xf, const R3DTex *tex, int flags, 
         if (s->glow) {
             d->r = s->c[0]; d->g = s->c[1]; d->b = s->c[2];
         } else {
-            float n[3] = {R[0] * s->n[0] + U[0] * s->n[1] + F[0] * s->n[2], R[1] * s->n[0] + U[1] * s->n[1] + F[1] * s->n[2],
-                          R[2] * s->n[0] + U[2] * s->n[1] + F[2] * s->n[2]};
-            uint8_t c[3];
-            scene_shade(n, s->c[0], s->c[1], s->c[2], c);
-            d->r = c[0]; d->g = c[1]; d->b = c[2];
+            float sun = s->n[0] * sl[0] + s->n[1] * sl[1] + s->n[2] * sl[2];
+            float k = SL.amb + SL.dif * (sun > 0 ? sun : 0);
+            int rr = (int)(s->c[0] * k * SL.tr), gg = (int)(s->c[1] * k * SL.tg), bb = (int)(s->c[2] * k * SL.tb);
+            d->r = (uint8_t)(rr > 255 ? 255 : rr); d->g = (uint8_t)(gg > 255 ? 255 : gg); d->b = (uint8_t)(bb > 255 ? 255 : bb);
         }
         if (bright != 1.0f) {
             int r = (int)(d->r * bright), g = (int)(d->g * bright), b = (int)(d->b * bright);
