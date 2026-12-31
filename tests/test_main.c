@@ -512,7 +512,7 @@ static void carrier_test(void)
     run(0.2f);
 }
 
-/* the map fills in a few rows per drawn frame */
+/* draw the map for a few frames with the picture on */
 static void map_fill(void)
 {
     soft_draw = 1; for (int i = 0; i < 6; i++) frame(); soft_draw = 0;
@@ -7744,6 +7744,29 @@ int main(int argc, char **argv)
     G.back_mode = M_FLY; G.mode = M_PAUSE; G.cursor = 0; run(0.2f);
     snap("30_pause");
     G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_zoom = 2; run(0.2f); map_fill(); snap("33_map");
+    /* moving the map moves the old picture by whole map pixels and paints only the new edge: no
+       row of the picture is left over from the old place */
+    {
+        double step = 10000.0;   /* one picture pixel at zoom 3 (2400 km across) */
+        G.map_cx = floor(G.map_cx / step) * step + 3 * step;
+        G.map_cz = floor(G.map_cz / step) * step - 2 * step;
+        G.map_zoom = 3; run(0.1f); map_fill();
+        static uint16_t ref[240 * 136];
+        memcpy(ref, ui_map_pixels(), sizeof ref);
+        G.map_cx += 3 * step; G.map_cz -= 2 * step; run(0.1f); map_fill();
+        const uint16_t *b = ui_map_pixels();
+        int bad = 0;
+        for (int y = 0; y < 134; y++) for (int x = 0; x < 237; x++)
+            if (b[y * 240 + x] != ref[(y + 2) * 240 + x + 3]) bad++;
+        CHECK(bad == 0, "a moved map picture should be the old one shifted (%d pixels differ)", bad);
+        /* painted from scratch at the new place (other zoom, then back) it is the same picture */
+        G.map_zoom = 2; run(0.1f); map_fill();
+        G.map_zoom = 3; run(0.1f); map_fill();
+        const uint16_t *c = ui_map_pixels();
+        bad = 0;
+        for (int i = 0; i < 240 * 136; i++) if (c[i] != b[i]) bad++;
+        CHECK(bad == 0, "a moved map picture should match one painted from scratch (%d pixels differ)", bad);
+    }
     ui_settings_open(M_PAUSE); run(0.2f); snap("35_settings");
     /* the top page only picks Graphics or Gameplay */
     {
