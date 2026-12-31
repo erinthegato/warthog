@@ -104,6 +104,7 @@ static Target tg[MAX_TARGETS];
 static int ntg;
 
 static uint32_t g_rng = 0x1234567u;
+void weapons_seed(uint32_t s) { g_rng = s; }
 static float frand(void) { g_rng = g_rng * 1664525u + 1013904223u; return (g_rng >> 8) * (1.0f / 16777216.0f); }
 static float srand1(void) { return frand() * 2 - 1; }
 

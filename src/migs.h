@@ -12,6 +12,7 @@
 
 #define MAX_MIGS 6              /* MiGs and enemy helicopters together */
 
+void migs_seed(uint32_t s);          /* the robot tests: the same dice every run */
 void migs_reset(void);                 /* none in the air (a new game, a new jet) */
 /* n MiGs in a loose pair at (x, z), flying on heading hdg (radians, 0 = north). Returns how many */
 int migs_spawn(int n, double x, double z, float hdg);

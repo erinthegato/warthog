@@ -50,6 +50,7 @@ typedef struct {
 enum { SMOKE_GREEN, SMOKE_RED, SMOKE_WHITE, SMOKE_ORANGE };
 
 /* a new game, or loading one: the range is put near the home airport and the jet is rearmed */
+void weapons_seed(uint32_t s);       /* the robot tests: the same dice every run */
 void weapons_reset(void);
 /* fill the gun and the rocket pods (after the loadout changes) */
 void weapons_rearm(void);
