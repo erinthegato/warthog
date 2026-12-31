@@ -822,6 +822,14 @@ static void test_hmcs(void)
         CHECK(fabs(p[0] - sx) < 10 && fabs(p[2] - sz) < 10, "the pod should look at the marked spot");
     }
     cdu_press(a, CDU_LSK_L + 4, 0);   /* back to AUTO */
+    /* looking at the front HUD it blanks, so it never covers the HUD's symbols */
+    look(0, 0);
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(panels_hud_on(a) && !hmcs_on(), "the sight blanks looking at the front HUD");
+    snap("06p_hmcs_hud_blank");
+    look(0.5f, 0.2f);   /* looking out to the side, the sight is back */
+    soft_draw = 1; frame(); soft_draw = 0;
+    CHECK(hmcs_on(), "the sight is back looking out to the side");
     /* looking down into the cockpit it blanks */
     look(0, -0.6f);
     soft_draw = 1; frame(); soft_draw = 0;

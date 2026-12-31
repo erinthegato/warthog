@@ -3,7 +3,8 @@
  * ground to the targeting pod and the weapons just by looking at it and pressing MARK (the thumb
  * menu, or square / the lock button while armed).
  * It is switched on and off on the HMCS panel at the back of the right console, next to the night
- * vision switch. Like the real one it blanks while the pilot looks down into the cockpit. */
+ * vision switch. Like the real one it blanks while the pilot looks down into the cockpit, and
+ * while the pilot looks at the front HUD, so it never covers the HUD's symbols. */
 #ifndef HMCS_H
 #define HMCS_H
 
