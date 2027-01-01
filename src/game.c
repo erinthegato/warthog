@@ -1129,9 +1129,48 @@ void game_action(int act, int delta)
         b1b_bay_toggle();
         toast(RGB(200, 230, 255), "Weapon bay doors %s", b1b_bay_open() ? "opening" : "closing");
         break;
+    case ACT_B1_CPFLY:
+        if (a->type != PLANE_B1B) break;
+        if (b1b_copilot_flying()) {
+            b1b_copilot_set_fly(0);
+            ac_ap_engage(a, 0);
+            if (G.tc_idx > 0) { G.tc_idx = 0; toast(RGB(255, 210, 120), "You have the controls. Time speed-up off."); }
+            else toast(RGB(200, 230, 255), "You have the controls.");
+        } else if (a->crashed) {
+        } else if (a->on_ground) {
+            toast(RGB(255, 210, 120), "The copilot flies once you are in the air.");
+        } else {
+            if (a->ap_alt < 150) a->ap_alt = (float)a->y;
+            if (a->ap_spd <= 1) a->ap_spd = ac_default_ap_spd(a->type);
+            a->ap_hdg = a->heading;
+            a->ap_mode = G.job.active ? AP_NAV : AP_HDG;
+            nav_to_job();
+            ac_ap_engage(a, 1);
+            b1b_copilot_set_fly(1);
+            toast(RGB(150, 255, 170), "Copilot flying. TIME speeds up time; press COPILOT FLY again to take the controls.");
+        }
+        break;
+    case ACT_B1_CPFIND:
+        if (a->type == PLANE_B1B) {
+            int n = b1b_copilot_find_targets();
+            if (n > 0) toast(RGB(140, 240, 160), "Copilot: %d target%s marked. Square picks the next mark.", n, n == 1 ? "" : "s");
+            else toast(RGB(255, 200, 90), "Copilot: no enemy targets in range");
+        }
+        break;
+    case ACT_B1_CPMARK:
+        if (a->type == PLANE_B1B) {
+            int i = b1b_copilot_mark_look();
+            if (i >= 0) {
+                const Target *tt;
+                weapons_targets(&tt);
+                toast(RGB(140, 240, 160), "Copilot: marked the %s you are looking at.", weapons_target_name(tt[i].kind));
+            } else toast(RGB(255, 200, 90), "Copilot: no target in your view");
+        }
+        break;
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
+        if (a->type == PLANE_B1B && b1b_copilot_flying()) { toast(RGB(255, 210, 120), "The copilot is flying. Press COPILOT FLY to take the controls."); break; }
         if (s->heli) { toast(RGB(200, 230, 255), G.set.assist == 0 ? "No autopilot: let go of the stick and collective and it hovers and holds height" : "No autopilot: Easy flying (Settings) holds the hover and height for you"); break; }
         if (a->ap_on) { ac_ap_engage(a, 0); toast(RGB(255, 210, 120), "Autopilot off"); }
         else if (a->on_ground) toast(RGB(255, 210, 120), "Take off first, then switch on the autopilot");
@@ -1184,7 +1223,7 @@ void game_action(int act, int delta)
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
     case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_CDU_KEY: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
-    case ACT_LAUNCH: case ACT_LAD: case ACT_B1_BAY:
+    case ACT_LAUNCH: case ACT_LAD: case ACT_B1_BAY: case ACT_B1_CPFLY: case ACT_B1_CPFIND: case ACT_B1_CPMARK:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
     case ACT_PANEL0 + KN_UHF_VOL: case ACT_PANEL0 + KN_DEFOG:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
@@ -1277,9 +1316,17 @@ static void pad_action(int act, int delta)
 
 /* ------------------------------------------------------------------ flying */
 
+/* who is flying for the time speed-up: the B-1B's copilot must have the controls; the other
+ * aircraft keep their own rule (the autopilot on) */
+static int tc_flying_ok(const Aircraft *a)
+{
+    return a->type == PLANE_B1B ? b1b_copilot_flying() : a->ap_on;
+}
+
 void game_tc_next(void)
 {
     Aircraft *a = &G.ac;
+    if (a->type == PLANE_B1B && !b1b_copilot_flying()) { toast(RGB(255, 210, 120), "The B-1B's time speed-up needs the copilot flying (COPILOT FLY)"); return; }
     if (!a->ap_on) { toast(RGB(255, 210, 120), "Switch on the autopilot (triangle) to speed up time"); return; }
     if (a->on_ground || a->agl < 150) { toast(RGB(255, 210, 120), "Climb higher to speed up time"); return; }
     G.tc_idx = (G.tc_idx + 1) % TC_COUNT;
@@ -1290,7 +1337,7 @@ static void tc_check(void)
 {
     if (G.tc_idx == 0) return;
     const char *why = NULL;
-    if (!G.ac.ap_on) why = "Time speed-up needs the autopilot on";
+    if (!tc_flying_ok(&G.ac)) why = G.ac.type == PLANE_B1B ? "Time speed-up needs the copilot flying (COPILOT FLY)" : "Time speed-up needs the autopilot on";
     else if (G.ac.on_ground) why = "Time speed-up is for cruising";
     else if (G.ac.agl < 150) why = "Too close to the ground for time speed-up";
     if (why) {
@@ -1318,6 +1365,9 @@ static int hud_button(int b)
     switch (b) {
     case HB_CAM: game_cam_next(1); return 1;
     case HB_TIME: game_tc_next(); return 1;
+    case HB_B1_CP: game_action(ACT_B1_CPFLY, 0); return 1;
+    case HB_B1_FIND: game_action(ACT_B1_CPFIND, 0); return 1;
+    case HB_B1_MARK: game_action(ACT_B1_CPMARK, 0); return 1;
     case HB_WALK:
         if (game_can_walk()) game_start_walk();
         else toast(RGB(255, 210, 120), "Stop the plane to walk (or use the autopilot in an airliner)");
@@ -1373,7 +1423,7 @@ static void ext_flight(const Input *in, float dt, unsigned used)
     if (in->ext_axes & EXT_AX_STICK) {
         float pitch = in->ext_pitch, roll = in->ext_roll;
         if (G.set.invert_pitch) pitch = -pitch;
-        if (a->ap_on && (fabsf(pitch) > 0.5f || fabsf(roll) > 0.5f)) {
+        if (a->ap_on && !(a->type == PLANE_B1B && b1b_copilot_flying()) && (fabsf(pitch) > 0.5f || fabsf(roll) > 0.5f)) {
             ac_ap_engage(a, 0);
             toast(RGB(255, 210, 120), "Autopilot off");
         }
@@ -1466,7 +1516,7 @@ static void fly_input(const Input *in, float dt)
 
     float pitch = dead(in->ly, 0.1f), roll = dead(in->lx, 0.1f);
     if (G.set.invert_pitch) pitch = -pitch;
-    if (a->ap_on && (fabsf(in->ly) > 0.6f || fabsf(in->lx) > 0.6f)) {
+    if (a->ap_on && !(a->type == PLANE_B1B && b1b_copilot_flying()) && (fabsf(in->ly) > 0.6f || fabsf(in->lx) > 0.6f)) {
         ac_ap_engage(a, 0);
         toast(RGB(255, 210, 120), "Autopilot off");
     }
@@ -1710,7 +1760,7 @@ void game_start_walk(void)
     Aircraft *a = &G.ac;
     const PlaneSpec *s = &PLANES[a->type];
     G.look_yaw = G.look_pitch = 0;
-    G.tc_idx = 0;
+    if (!(a->type == PLANE_B1B && b1b_copilot_flying())) G.tc_idx = 0;
     if (a->on_ground) {
         /* climb down the ladder on the left side and step away from it, facing away from the
          * plane; the ladder goes back up behind you */
@@ -2458,7 +2508,8 @@ static void cabin_update(const Input *in, float dt)
     if (in->pressed & BTN_START) { open_pause(); return; }
     if (in->tapped) {
         int b = ui_hud_touch(in->tx, in->ty);
-        if (b == HB_HUB || b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
+        if (b == HB_HUB || b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG ||
+            b == HB_B1_CP || b == HB_B1_FIND || b == HB_B1_MARK) { hud_button(b); return; }
         if (b == HB_WALK) { game_back_to_cockpit(); return; }
     }
     int b1 = G.ac.type == PLANE_B1B;
@@ -2938,6 +2989,21 @@ void game_enter_title(void)
     title_demo_setup();
 }
 
+/* the B-1B's copilot, each frame in flight: follow the job waypoint, then keep the autopilot
+ * flying safely. If he lets go (touched down or crashed), stop time speed-up too. */
+static void copilot_update(float dt)
+{
+    Aircraft *a = &G.ac;
+    if (a->type != PLANE_B1B || !b1b_copilot_flying()) return;
+    if (a->ap_mode == AP_NAV && a->ap_nav_valid && world_dist(a->x, a->z, a->ap_nav_x, a->ap_nav_z) < 1500.0) {
+        a->ap_mode = AP_HDG;
+        a->ap_hdg = a->heading;
+        toast(RGB(200, 230, 255), "Copilot: at the waypoint, holding heading.");
+    }
+    b1b_copilot_update(a, dt);
+    if (!b1b_copilot_flying()) { G.tc_idx = 0; ac_ap_engage(a, 0); }
+}
+
 void game_frame(const Input *in, float dt)
 {
     double work_start = plat_seconds();
@@ -2971,6 +3037,7 @@ void game_frame(const Input *in, float dt)
         fly_input(&pin, dt);
         autostart_update(dt);
         if (G.mode == M_FLY || G.mode == M_CABIN) {
+            copilot_update(dt);
             sim_run(dt);
             flight_events();
         }
@@ -2978,6 +3045,7 @@ void game_frame(const Input *in, float dt)
     case M_CABIN:
         cabin_update(&pin, dt);
         if (G.mode == M_CABIN || G.mode == M_FLY) {
+            copilot_update(dt);
             sim_run(dt);
             flight_events();
         }

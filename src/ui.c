@@ -25,6 +25,7 @@
 #include "replay.h"
 #include "fob.h"
 #include "carrier.h"
+#include "b1b.h"
 #include "exchange.h"
 #include "traffic.h"
 #include "war.h"
@@ -137,6 +138,11 @@ static int hud_items(HudItem *it)
 #define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
     if (G.mode == M_FLY) {
         if (a->type == PLANE_A10 || a->type == PLANE_F18 || a->type == PLANE_AH64 || a->type == PLANE_B1B) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (a->type == PLANE_B1B && !a->crashed) {
+            ADD(HB_B1_CP, 1, "COPILOT", b1b_copilot_flying() ? "flying" : "you fly");
+            ADD(HB_B1_FIND, 1, "FIND", "targets");
+            ADD(HB_B1_MARK, 1, "MARK", "my view");
+        }
         if (a->type == PLANE_F18 && carrier_cat() == CAT_HOLD) ADD(HB_LAUNCH, a->throttle >= 0.9f, "LAUNCH", a->throttle < 0.9f ? "power up" : NULL);
         if (a->type == PLANE_F18) ADD(HB_HOOK, carrier_hook_down(), "HOOK", carrier_hook_down() ? "down" : "up");
         if (hmcs_power()) ADD(HB_MARK, hmcs_on(), "MARK", hmcs_aim() >= 0 ? "lock" : NULL);
@@ -144,7 +150,7 @@ static int hud_items(HudItem *it)
         ADD(HB_CAM, 1, "CAM", NULL);
         ADD(HB_MAP, 1, "MAP", NULL);
         ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
-        ADD(HB_TIME, a->ap_on && !a->on_ground, "TIME", NULL);
+        ADD(HB_TIME, (a->type == PLANE_B1B ? b1b_copilot_flying() : a->ap_on) && !a->on_ground, "TIME", NULL);
         ADD(HB_WALK, game_can_walk(), "WALK", NULL);
         ADD(HB_MENU, 1, "PAUSE", NULL);
         if (a->type == PLANE_AH64 && !a->crashed) ADD(HB_WING, 1, "CPG", gunner_mode() == GN_HOLD ? "hold fire" : gunner_mode() == GN_FREE ? "free" : "engage");
@@ -163,7 +169,12 @@ static int hud_items(HudItem *it)
         ADD(HB_MENU, 1, "PAUSE", NULL);
     } else if (G.mode == M_CABIN) {
         ADD(HB_WALK, 1, "SEAT", NULL);
-        ADD(HB_TIME, a->ap_on, "TIME", NULL);
+        if (G.ac.type == PLANE_B1B && !a->crashed) {
+            ADD(HB_B1_CP, 1, "COPILOT", b1b_copilot_flying() ? "flying" : "you fly");
+            ADD(HB_B1_FIND, 1, "FIND", "targets");
+            ADD(HB_B1_MARK, 1, "MARK", "my view");
+        }
+        ADD(HB_TIME, (a->type == PLANE_B1B ? b1b_copilot_flying() : a->ap_on), "TIME", NULL);
         ADD(HB_MAP, 1, "MAP", NULL);
         ADD(HB_NVG, 1, "NVG", G.nvg ? "on" : NULL);
         ADD(HB_MENU, 1, "PAUSE", NULL);
@@ -187,7 +198,7 @@ static void item_pos(int i, int n, float *x, float *y)
 
 int ui_hud_item_pos(int id, float *x, float *y)
 {
-    HudItem it[12];
+    HudItem it[16];
     int n = hud_items(it);
     for (int i = 0; i < n; i++)
         if (it[i].id == id) { item_pos(i, n, x, y); return 1; }
@@ -215,7 +226,7 @@ int ui_hud_touch(float x, float y)
 {
     if (G.mode != M_FLY && G.mode != M_WALK && G.mode != M_DRIVE && G.mode != M_CABIN) return 0;
     if (ui_ring_open()) {
-        HudItem it[12];
+        HudItem it[16];
         int n = hud_items(it), best = -1;
         float bd = (ITEM_R + HUD_SLOP) * (ITEM_R + HUD_SLOP);
         for (int i = 0; i < n; i++) {
@@ -276,7 +287,7 @@ static void draw_buttons(void)
     int armed = (G.mode == M_FLY || (G.mode == M_CABIN && G.ac.type == PLANE_B1B)) &&
                 (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_B1B) && weapons_armed();
     if (ui_ring_open()) {
-        HudItem it[12];
+        HudItem it[16];
         int n = hud_items(it);
         gfx_circle(hx, hy, (n > 4 ? RING2 : RING1) + ITEM_R + 14, RGBA(0, 0, 0, 90));   /* a shade behind the rings */
         for (int i = 0; i < n; i++) {
@@ -628,7 +639,22 @@ static void hud_fly(void)
     /* top left: autopilot, time, clock, weather */
     if (level < 2) {
         gfx_panel(10, 8, 548, level == 0 ? 52 : 30);
-        if (a->ap_on) {
+        if (a->type == PLANE_B1B) {
+            int cp = b1b_copilot_flying();
+            fmt_alt(b2, sizeof b2, cp || a->ap_on ? a->ap_alt : (float)a->y);
+            fmt_speed(b1, sizeof b1, cp || a->ap_on ? a->ap_spd : a->ias);
+            if (cp) {
+                if (a->ap_mode == AP_NAV && a->ap_nav_valid) snprintf(buf, sizeof buf, "COPILOT FLYING  NAV  %s  %s", b2, b1);
+                else snprintf(buf, sizeof buf, "COPILOT FLYING  HDG %03d  %s  %s", ((int)lroundf(a->ap_hdg * 57.29578f) + 360) % 360, b2, b1);
+                gfx_text(22, 14, 16, C_GOOD, buf);
+            } else if (a->ap_on) {
+                if (a->ap_mode == AP_NAV && a->ap_nav_valid) snprintf(buf, sizeof buf, "PILOT FLYING  AUTOPILOT NAV  %s  %s", b2, b1);
+                else snprintf(buf, sizeof buf, "PILOT FLYING  AP HDG %03d  %s  %s", ((int)lroundf(a->ap_hdg * 57.29578f) + 360) % 360, b2, b1);
+                gfx_text(22, 14, 16, C_TEXT, buf);
+            } else {
+                gfx_text(22, 14, 16, C_TEXT, "PILOT FLYING  AUTOPILOT off  (triangle)");
+            }
+        } else if (a->ap_on) {
             fmt_alt(b2, sizeof b2, a->ap_alt);
             fmt_speed(b1, sizeof b1, a->ap_spd);
             if (a->ap_mode == AP_NAV && a->ap_nav_valid) snprintf(buf, sizeof buf, "AUTOPILOT  NAV  %s  %s", b2, b1);
@@ -831,10 +857,18 @@ static void hud_cabin(void)
     gfx_panel(10, 8, 548, 52);
     fmt_alt(b2, sizeof b2, (float)a->y);
     fmt_speed(b1, sizeof b1, a->ias);
-    snprintf(buf, sizeof buf, "%s  %s   %s", b2, b1, a->ap_on ? "AUTOPILOT ON" : "AUTOPILOT OFF!");
-    gfx_text(22, 14, 18, a->ap_on ? C_TEXT : C_BAD, buf);
-    snprintf(buf, sizeof buf, "Fuel %d%%   %s%s", (int)(a->fuel / ac_fuel_max(a) * 100), env_weather_name(&G.env, a->x, a->z),
-             G.tc_idx ? "" : "   SELECT: speed up time");
+    if (a->type == PLANE_B1B) {
+        int cp = b1b_copilot_flying();
+        snprintf(buf, sizeof buf, "%s  %s   %s", b2, b1, cp ? "COPILOT FLYING" : a->ap_on ? "PILOT FLYING  AUTOPILOT ON" : "PILOT FLYING  AUTOPILOT OFF!");
+        gfx_text(22, 14, 18, cp ? C_GOOD : a->ap_on ? C_TEXT : C_BAD, buf);
+        snprintf(buf, sizeof buf, "Fuel %d%%   %s%s", (int)(a->fuel / ac_fuel_max(a) * 100), env_weather_name(&G.env, a->x, a->z),
+                 G.tc_idx ? "" : cp ? "   TIME: speed up" : "   TIME: copilot flying only");
+    } else {
+        snprintf(buf, sizeof buf, "%s  %s   %s", b2, b1, a->ap_on ? "AUTOPILOT ON" : "AUTOPILOT OFF!");
+        gfx_text(22, 14, 18, a->ap_on ? C_TEXT : C_BAD, buf);
+        snprintf(buf, sizeof buf, "Fuel %d%%   %s%s", (int)(a->fuel / ac_fuel_max(a) * 100), env_weather_name(&G.env, a->x, a->z),
+                 G.tc_idx ? "" : "   SELECT: speed up time");
+    }
     gfx_text(22, 38, 15, C_DIM, buf);
     if (G.tc_idx > 0) { snprintf(buf, sizeof buf, "TIME x%d", (int)game_tc()); gfx_text_r(546, 38, 15, C_WARN, buf); }
     prompt_box(G.walk_prompt);
@@ -2133,7 +2167,9 @@ static const HelpPage HELP[] = {
         "Walk inside: Y or WALK when stopped, or in flight with autopilot on",
         "In the cabin: WASD to walk, mouse or right stick to look, Enter: cockpit",
         "Pilot on the left, co-pilot on the right, two crew seats behind",
-        "Keep to the middle aisle between the seats to get to the back"}},
+        "Keep to the middle aisle between the seats to get to the back",
+        "COPILOT FLY (right seat panel or round menu): he flies, you work weapons",
+        "FIND: marks 3 targets   MARK: marks what you see   TIME: copilot only"}},
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the game",
@@ -2215,7 +2251,9 @@ static const HelpPage HELP[] = {
         "Fly: autopilot on, then WALK to move around inside",
         "Left stick: walk   Right stick: look   X: back to the cockpit",
         "Tap switches and levers to use them while walking",
-        "Use the middle aisle between the seats to get to the back"}},
+        "Use the middle aisle between the seats to get to the back",
+        "COPILOT: FLY hands him the plane, FIND marks 3, MARK marks what you see",
+        "TIME works only while the copilot flies   X: back to the cockpit"}},
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
