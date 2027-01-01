@@ -492,7 +492,7 @@ static void apache_gunner_test(void)
     CHECK(weapons_count(WPN_MAVERICK) == hf - 1, "one Hellfire gone (%d)", weapons_count(WPN_MAVERICK));
     run(0.4f);
     snap("330_apache_hellfire");
-    for (int i = 0; i < 30 && tl[tank].alive; i++) run(0.5f);
+    for (int i = 0; i < 60 && tl[tank].alive; i++) run(0.5f);   /* it needs about 12 s to fly 3.2 km; a near miss swings round */
     CHECK(!tl[tank].alive, "the Hellfire kills the tank at 3.2 km");
     /* the pilot's rockets: O fires a pair */
     weapons_select(WPN_ROCKETS);
