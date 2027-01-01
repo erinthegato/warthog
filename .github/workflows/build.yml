@@ -28,11 +28,13 @@ jobs:
         run: |
           last=$(gh api repos/${{ github.repository }}/releases/latest -q .tag_name 2>/dev/null) || last=
           echo "$last" | grep -qE '^v[0-9]+\.[0-9]+$' || last=
-          if [ -z "$last" ]; then tag=v0.1; else
+          # the app version is ##.## (two digits each): after v0.99 the version goes on to v1.0
+          if [ -z "$last" ]; then maj=0; min=0; else
             maj=$(echo "${last#v}" | cut -d. -f1); min=$(echo "${last#v}" | cut -d. -f2)
-            tag="v$maj.$((min + 1))"
           fi
-          maj=$(echo "${tag#v}" | cut -d. -f1); min=$(echo "${tag#v}" | cut -d. -f2)
+          min=$((min + 1))
+          if [ "$min" -gt 99 ]; then maj=$((maj + 1)); min=0; fi
+          tag="v$maj.$min"
           app=$(printf "%02d.%02d" "$maj" "$min")
           echo "last release '$last', this build $tag (app $app)"
           echo "tag=$tag" >> $GITHUB_OUTPUT; echo "app=$app" >> $GITHUB_OUTPUT
