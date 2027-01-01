@@ -21,16 +21,18 @@
 #include "replay.h"
 #include "roster.h"
 #include "career.h"
+#include "war.h"
 
 Campaign CAMP;
 #define C CAMP
 
 #define CAMP_MAGIC 0x434d5031u   /* "CMP1" */
-#define CAMP_VERSION 8   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
-                            5: the war can end (won or lost); 6: the day you last slept; 7: the squadron. 1-6 still load */
+#define CAMP_VERSION 9   /* 2: the front in sectors, the pilot record, the wingman setting; 3: time of day and weather; 4: the forward strip;
+                            5: the war can end (won or lost); 6: the day you last slept; 7: the squadron; 8: sectors; 9: bases, fields, factories, routes. 1-8 still load */
 
-static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter"};
-static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT"};
+static const char *TYPE_NAME[MIS_TYPES] = {"Close air support", "Deep strike", "Convoy hunt", "SAM hunt", "Helicopter escort", "Combat rescue", "Airborne spotter",
+                                           "Airfield strike", "Factory strike", "Supply line strike"};
+static const char *LAB[MIS_TYPES] = {"CAS", "STRIKE", "CONVOY", "SAM", "LZ", "CSAR", "SPOT", "AF", "FAC", "SUP"};
 static const char *JTAC = "Hammer (JTAC)", *AWACS = "Magic (AWACS)";
 
 const char *campaign_type_name(int type) { return type >= 0 && type < MIS_TYPES ? TYPE_NAME[type] : ""; }
@@ -453,8 +455,8 @@ static void make_offers(void)
 {
     g_rng = hash32((uint32_t)G.seed * 31u + (uint32_t)C.sorties * 977u + 7u + (C.focus >= 0 ? (uint32_t)(C.focus + 1) * 7919u : 0u));
     /* close air support is always on; the other two are picked from the rest */
-    int a = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 1)) % (MIS_TYPES - 1);
-    int b = MIS_STRIKE + (int)(rnd() * (MIS_TYPES - 2)) % (MIS_TYPES - 2);
+    int a = MIS_STRIKE + (int)(rnd() * (MIS_RANDOM - 1)) % (MIS_RANDOM - 1);
+    int b = MIS_STRIKE + (int)(rnd() * (MIS_RANDOM - 2)) % (MIS_RANDOM - 2);
     if (b >= a) b++;
     /* the close air support goes where the Pact attacks next, once it is near; the rest where you asked */
     g_offer_sector = campaign_attack_soon() ? C.atk_sector : C.focus;
@@ -582,6 +584,30 @@ int campaign_brief(const Mission *m, char out[][96], int max)
         L("with a rocket: Hawg flight bombs your mark.");
         L("Our troops are at the green smoke. Never");
         L("mark near them. Destroy at least six.");
+        break;
+    case MIS_AIRFIELD:
+        L("A Pact airfield at grid %s, its MiGs", m->grid);
+        L("and defences. Heading %s.", dist);
+        L("Hit the runway, the parked aircraft and the AA guns.");
+        L("Every good strike damages the field. Enough");
+        L("damage and it is captured for our side.");
+        L("Then it becomes a friendly base you can use.");
+        break;
+    case MIS_FACTORY:
+        L("A Pact tank factory at grid %s.", m->grid);
+        L("Heading %s.", dist);
+        L("It builds tanks for the front every day.");
+        L("Destroy the halls and the AA gun to stop it.");
+        L("A destroyed factory makes no more tanks.");
+        L("Threat medium. Bombs work best on the halls.");
+        break;
+    case MIS_SUPPLY:
+        L("A Pact supply convoy on a route at grid %s.", m->grid);
+        L("Heading %s.", dist);
+        L("It carries fuel, ammo or tanks to the front.");
+        L("Destroy at least six vehicles to cut the route.");
+        L("A cut route stops what it carries for a few days.");
+        L("You can also sabotage a route from the ground.");
         break;
     default:
         L("A Pact supply convoy on a road at grid %s.", m->grid);
@@ -734,6 +760,43 @@ static void spawn(const Mission *m)
         C.runs_left = 3;
         break;
     }
+    case MIS_AIRFIELD: {
+        /* the runway ends, parked aircraft and defences round the airfield's middle */
+        AT(-140, 0, x, z); weapons_add_target_ex(TGT_BUNKER, x, z, m->axis, 0, 1);
+        AT(140, 0, x, z); weapons_add_target_ex(TGT_BUNKER, x, z, m->axis, 0, 1);
+        AT(40, 170, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->axis + 1.5708f, 0, 1);
+        AT(-40, -170, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->axis + 1.5708f, 0, 1);
+        AT(170, 110, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(-170, -110, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        C.enemies = 6; C.friendlies = 0;
+        break;
+    }
+    case MIS_FACTORY: {
+        AT(-70, 0, x, z); weapons_add_target_ex(TGT_BUNKER, x, z, m->axis, 0, 1);
+        AT(70, 0, x, z); weapons_add_target_ex(TGT_BUNKER, x, z, m->axis, 0, 1);
+        AT(150, 90, x, z); weapons_add_target_ex(TGT_AAA, x, z, m->axis + 3.14159f, 0, 1);
+        AT(-120, -100, x, z); weapons_add_target_ex(TGT_TRUCK, x, z, m->axis, 0, 1);
+        C.enemies = 4; C.friendlies = 0;
+        break;
+    }
+    case MIS_SUPPLY: {
+        /* a convoy on the route, moving up and down 2 km of it */
+        float rs2 = sinf(m->road), rc2 = cosf(m->road);
+        for (int i = 0; i < 8; i++) {
+            int kind = (i == 2 || i == 6) ? TGT_AAA : TGT_TRUCK;
+            double s0 = i * 45 - 500;
+            k = weapons_add_target_ex(kind, m->x + rs2 * s0, m->z + rc2 * s0, m->road, 0, 1);
+            if (k < 0) break;
+            Target *t = weapons_target(k);
+            t->speed = 8;
+            t->road_x = m->x; t->road_z = m->z;
+            t->road_len = 2000;
+            t->road_s = (float)s0;
+            t->road_dir = 1;
+        }
+        C.enemies = 8; C.friendlies = 0;
+        break;
+    }
     default: {
         /* a column on a straight road; it drives up and down 3 km of it */
         float rs2 = sinf(m->road), rc2 = cosf(m->road);
@@ -790,11 +853,21 @@ int campaign_place_strip(int force)
     double bx = 0, bz = 0;
     if (base_airport(&ap)) { bx = ap.x; bz = ap.z; }
     if (want >= 12) {
-        double cx, cz;
-        front_point(want, 0, &cx, &cz);
-        if (fob_find(cx, cz, C.axis, bx, bz, &x, &z, &h)) {
-            base_frame(x, z, &al, &ac);
-            ok = campaign_front_at(ac) - al >= STRIP_NEAR - 1;
+        static const float AC_TRY[5] = {0, 8, -8, 16, -16};
+        static const float AL_TRY[3] = {0, 6, -6};
+        for (int t = 0; t < 15 && !ok; t++) {
+            float da = AC_TRY[t % 5], dl = AL_TRY[t / 5];
+            double cx, cz;
+            front_point(want + dl, da, &cx, &cz);
+            double tx = 0, tz = 0;
+            float th = 0;
+            if (!fob_find(cx, cz, C.axis, bx, bz, &tx, &tz, &th)) continue;
+            base_frame(tx, tz, &al, &ac);
+            if (campaign_front_at(ac) - al < STRIP_NEAR - 1) continue;
+            int32_t qx, qz;
+            world_cell_of(tx, tz, &qx, &qz);
+            if (war_cell_used(world_cell_id(qx, qz))) continue;   /* a campaign airfield is in that square */
+            x = tx; z = tz; h = th; ok = 1;
         }
     }
     C.strip_on = ok;
@@ -914,6 +987,7 @@ static void clear_sortie(void)
     C.sortie_secs = 0;
     C.winch_called = C.bingo_called = C.strip_mark = C.strip_landed = C.strip_stops = 0;
     C.rank_up = -1; C.medal_new = 0;
+    C.war_kind = -1; C.war_id = -1;
     C.end_now = WAR_ON;
     weapons_clear_group(1);
     weapons_clear_smoke();
@@ -934,6 +1008,7 @@ static void new_war(int keep_squadron)
     C.axis = pick_axis();
     for (int k = 0; k < CAMP_SECTORS; k++) C.sector[k] = 30 + rnd2() * 3;
     front_mean();
+    war_new();
     campaign_place_strip(1);
     C.rescue_who = -1;
     C.focus = -1;
@@ -982,6 +1057,7 @@ void campaign_save(void)
     fwrite(&C.atk_day, sizeof C.atk_day, 1, f);
     fwrite(&C.atk_power, sizeof C.atk_power, 1, f);
     fwrite(C.flown_day, sizeof C.flown_day, 1, f);
+    war_save(f);   /* 9: bases, enemy airfields, factories and supply lines */
     save_close(f, p);
 }
 
@@ -1022,7 +1098,7 @@ void campaign_load(void)
     path(p, sizeof p);
     FILE *f = load_open(p);
     unsigned head[2] = {0, 0};
-    int ok = 0, strip = 0, squad = 0, secs = 0;
+    int ok = 0, strip = 0, squad = 0, secs = 0, warok = 0;
     if (f) {
         ok = fread(head, sizeof head, 1, f) == 1 && head[0] == CAMP_MAGIC && (head[1] >= 1 && head[1] <= CAMP_VERSION) &&
              fread(&C.day, sizeof C.day, 1, f) == 1 && fread(&C.axis, sizeof C.axis, 1, f) == 1 &&
@@ -1069,6 +1145,8 @@ void campaign_load(void)
         if (secs && (C.focus < -1 || C.focus >= CAMP_SECTORS || C.atk_sector < -1 || C.atk_sector >= CAMP_SECTORS ||
                      !isfinite(C.atk_power) || C.atk_power < 0 || C.atk_power > 30 || C.atk_day < 0 || C.atk_day > C.day + 5)) secs = 0;
         for (int k = 0; secs && k < CAMP_SECTORS; k++) if (C.flown_day[k] < 0 || C.flown_day[k] > C.day) secs = 0;
+        /* 9: the campaign's airbases, airfields, factories and supply routes */
+        warok = secs && head[1] >= 9 && war_load(f);
         fclose(f);
     }
     if (!ok) { C.sorties = 0; campaign_new(); return; }   /* a damaged war is not banked */
@@ -1084,6 +1162,7 @@ void campaign_load(void)
         memset(C.flown_day, 0, sizeof C.flown_day);
         plan_attack();
     }
+    if (!warok) war_new();   /* a war from before the bases, or damaged war data: place them */
     if (strip) fob_set(C.strip_on, C.strip_x, C.strip_z, C.strip_hdg);
     else campaign_place_strip(1);   /* a war from before the strip: put one in */
     clear_sortie();
@@ -1099,6 +1178,7 @@ int campaign_sleep(void)
                 C.day++;
                 plan_attack();
             } else C.day++;
+            if (!G.practice) war_advance_day();
             char what[96];
             if (roster_new_day(C.day, what, sizeof what)) toast(RGB(140, 200, 255), "%s", what);
             make_offers();
@@ -1113,7 +1193,7 @@ int campaign_at_base(void)
 {
     Airport ap;
     if (!game_at_airport(&ap) || fob_is(&ap)) return 0;   /* the strip is never home; all three aircraft fly from the base */
-    return ap.cell == C.base_cell || !C.base_cell;
+    return war_friendly_base(&ap);   /* the main base, the other friendly bases and captured fields */
 }
 
 void campaign_pick(int i)
@@ -1123,11 +1203,49 @@ void campaign_pick(int i)
     C.rescue_who = C.m.type == MIS_CSAR ? roster_rescue_for(i) : -1;
     C.m_when = C.offer_when[i];
     C.m_sky = C.offer_sky[i];
+    C.war_kind = -1;
+    C.war_id = -1;
+}
+
+/* choose a strategic target (war.c) for the next sortie: an enemy airfield, a factory or a supply line */
+void campaign_pick_target(int kind, int id)
+{
+    Mission *m = &C.m;
+    memset(m, 0, sizeof *m);
+    double x = 0, z = 0;
+    float ax = C.axis, road;
+    if (kind == 0) {
+        const WarField *f = war_field(WAR_ENEMY0 + id);
+        if (!f || !f->active || !f->enemy) return;
+        m->type = MIS_AIRFIELD; x = f->x; z = f->z; ax = f->hdg; m->loadout = LO_DEEP; m->threat = 2; m->need = 6;
+    } else if (kind == 1) {
+        const WarFactory *wf = war_factory(id);
+        if (!wf || !wf->active || wf->destroyed) return;
+        m->type = MIS_FACTORY; x = wf->x; z = wf->z; m->loadout = LO_STANDARD; m->threat = 1; m->need = 4;
+    } else if (kind == 2) {
+        const WarRoute *r = war_route(id);
+        if (!r || !war_route_can_strike(id)) return;
+        m->type = MIS_SUPPLY; x = r->x; z = r->z; m->loadout = LO_ROCKETS; m->threat = 1; m->need = 6;
+    } else return;
+    m->x = x; m->z = z; m->axis = ax;
+    road = ax + 1.5708f;
+    if (kind == 2) { const WarRoute *r = war_route(id); road = r->road; }
+    m->road = road;
+    int gx = (int)floor(m->x / 10000.0), gz = (int)floor(m->z / 10000.0);
+    snprintf(m->grid, sizeof m->grid, "%c%c %02d-%02d", 'K' + (((gx / 10) % 6) + 6) % 6, 'N' + (((gz / 10) % 6) + 6) % 6,
+             ((gx % 100) + 100) % 100, ((gz % 100) + 100) % 100);
+    C.m_when = WHEN_DAY;
+    C.m_sky = SKY_CLEAR;
+    C.war_kind = kind;
+    C.war_id = id;
+    C.rescue_who = -1;
 }
 
 void campaign_start(void)
 {
+    int wk = C.war_kind, wi = C.war_id;
     clear_sortie();
+    C.war_kind = wk; C.war_id = wi;
     C.state = CS_ACTIVE;
     apply_conditions();
     C.rounds0 = weapons_gun_rounds();
@@ -1166,6 +1284,9 @@ void campaign_start(void)
     else if (C.m.type == MIS_ESCORT) radio("Lift 1", "Warthog, Lift flight. Two helicopters loaded with troops. We go when you're with us.");
     else if (C.m.type == MIS_CSAR) radio(AWACS, "Warthog, Magic. %s is down near grid %s. Jolly 1 is ready to go in.", campaign_downed_name(&C.m), C.m.grid);
     else if (C.m.type == MIS_SPOTTER) radio("Hawg 2", "Warthog, Hawg flight. Three jets with laser bombs, waiting on your marks.");
+    else if (C.m.type == MIS_AIRFIELD) radio(AWACS, "Warthog, Magic. Pact airfield at grid %s. Hit the runway, the aircraft and the guns. Expect AA.", C.m.grid);
+    else if (C.m.type == MIS_FACTORY) radio(AWACS, "Warthog, Magic. Tank factory at grid %s. Two halls and an AA gun. Destroy them.", C.m.grid);
+    else if (C.m.type == MIS_SUPPLY) radio(AWACS, "Warthog, Magic. Supply convoy near grid %s. Destroy six vehicles to cut the route.", C.m.grid);
     else radio(AWACS, "Warthog, Magic. Convoy on the move near grid %s, eight vehicles.", C.m.grid);
     replay_begin();   /* from here the sortie is written down for the replay */
     if (C.m.type == MIS_ESCORT) prompt("Take off and fly to the LIFT marker to meet the helicopters");
@@ -1539,12 +1660,21 @@ void campaign_update(float dt)
         int n = C.m.threat >= 1 ? 2 : 1;
         float h = C.m.axis + rnd2() * 0.6f;
         double x = a->x + sinf(h) * 22000, z = a->z + cosf(h) * 22000;
-        if (migs_spawn(n, x, z, h + 3.14159f)) {
+        float spawn_h = h + 3.14159f;
+        const char *fname = NULL;
+        /* they fly out from the nearest enemy airfield whose supply line is open */
+        if (war_mig_site(a->x, a->z, &x, &z, &spawn_h, &fname)) {
+            if (migs_spawn(n, x, z, spawn_h)) {
+                const char *cs = migs_callsign();
+                if (heli)
+                    radio(AWACS, "%s, Magic. %s out of %s, hunting helicopters! Get low and keep a hill between you.",
+                          cs, n == 2 ? "Two bandits, MiGs" : "A bandit, a MiG", fname);
+                else if (n == 2) radio(AWACS, "%s, Magic. Two bandits, MiGs, up from %s! Choose your AIM-9s.", cs, fname);
+                else radio(AWACS, "%s, Magic. A bandit, a MiG, up from %s! Choose your AIM-9s.", cs, fname);
+            }
+        } else if (migs_spawn(n, x, z, spawn_h)) {
             const char *cs = migs_callsign();
-            if (heli)
-                radio(AWACS, "%s, Magic. %s, %s of you, 22 km, hunting helicopters! Get low and keep a hill between you; down there they can't see you from far.",
-                      cs, n == 2 ? "Two bandits, MiGs" : "A bandit, a MiG", campaign_dir_word(h));
-            else if (n == 2) radio(AWACS, "%s, Magic. Two bandits, MiGs, %s of you, 22 km and closing fast! Choose your AIM-9s.", cs, campaign_dir_word(h));
+            if (n == 2) radio(AWACS, "%s, Magic. Two bandits, MiGs, %s of you, 22 km and closing fast! Choose your AIM-9s.", cs, campaign_dir_word(h));
             else radio(AWACS, "%s, Magic. A bandit, a MiG, %s of you, 22 km and closing fast! Choose your AIM-9s.", cs, campaign_dir_word(h));
         }
     }
@@ -1648,6 +1778,38 @@ void campaign_update(float dt)
             C.state = CS_DONE;
         }
         break;
+    case MIS_AIRFIELD:
+    case MIS_FACTORY: {
+        if (C.step == 0 && dist < 12000) {
+            const Target *t;
+            int n = weapons_targets(&t);
+            for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->marked = 1;
+            radio(AWACS, C.m.type == MIS_AIRFIELD ? "Your pod has the airfield. Hit the runway cuts, the aircraft and the guns."
+                                                  : "Your pod has the factory. Bombs on the two halls, and watch the AA gun.");
+            prompt(C.m.type == MIS_AIRFIELD ? "Destroy the runway cuts, parked aircraft and AA guns" : "Destroy the two factory halls and the AA gun");
+            C.step = 1;
+        }
+        if (en == 0) {
+            radio(AWACS, C.m.type == MIS_AIRFIELD ? "Good hits on the airfield. Head home, Warthog." : "The factory is wrecked. Head home, Warthog.");
+            C.state = CS_DONE;
+        }
+        break;
+    }
+    case MIS_SUPPLY: {
+        const Target *t;
+        int n = weapons_targets(&t);
+        if (C.step == 0 && dist < 8000) {
+            for (int i = 0; i < n; i++) if (t[i].group == 1) weapons_target(i)->marked = 1;
+            radio(AWACS, "You have the supply convoy on the route. Weapons free.");
+            prompt("Destroy at least six vehicles to cut the supply line");
+            C.step = 1;
+        }
+        if (C.enemies - en >= C.m.need) {
+            radio(AWACS, "That supply line is cut for a few days. Good work, return to base.");
+            C.state = CS_DONE;
+        }
+        break;
+    }
     case MIS_SAMHUNT: {
         const Target *t;
         int n = weapons_targets(&t), sams = 0;
@@ -1844,6 +2006,12 @@ void campaign_finish(void)
     if (C.result == 0) C.losses++;
     C.flown_day[sector_at(across_of(C.m.x, C.m.z))] = C.day;
     C.day++;
+    if (!G.practice && C.war_kind >= 0) {   /* damage a strategic target: airfield, factory or supply line */
+        char wm[96];
+        war_apply_sortie(C.war_kind, C.war_id, C.result, wm, sizeof wm);
+        if (wm[0]) toast(C.result == 2 ? RGB(140, 240, 160) : RGB(255, 210, 120), "%s", wm);
+    }
+    if (!G.practice) war_advance_day();   /* factories build tanks, cut routes heal a little */
     if (C.end_now) C.over = C.end_now;
     if (C.atk_result || C.over) plan_attack();   /* the attack is over: the Pact plans the next one */
     /* the squadron: your wingman's sortie, and the pilot you went to rescue */
@@ -2047,6 +2215,7 @@ void campaign_map(void (*to_screen)(double x, double z, float *px, float *py))
         gfx_ring(px, py, 10, 3, RGB(255, 210, 120));
         gfx_text_c(px, py - 28, 13, RGB(255, 210, 120), C.m.grid);
     }
+    war_map_draw(to_screen);   /* friendly bases, enemy airfields, factories and supply lines */
 }
 
 /* ------------------------------------------------------------------ the war map, ranks and medals */

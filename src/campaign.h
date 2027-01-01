@@ -9,7 +9,9 @@
 
 #include "platform.h"
 
-enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_SPOTTER, MIS_TYPES };
+enum { MIS_CAS, MIS_STRIKE, MIS_CONVOY, MIS_SAMHUNT, MIS_ESCORT, MIS_CSAR, MIS_SPOTTER,
+       MIS_RANDOM,   /* first strategic type: the daily offers pick from MIS_STRIKE..MIS_RANDOM-1 */
+       MIS_AIRFIELD = MIS_RANDOM, MIS_FACTORY, MIS_SUPPLY, MIS_TYPES };
 /* where the current sortie stands */
 /* CS_LOST: the mission went wrong (helicopters down, pilot taken) but you are still flying home */
 enum { CS_NONE, CS_ACTIVE, CS_DONE, CS_FAILED, CS_LOST };
@@ -127,6 +129,8 @@ typedef struct {
     int strip_mark;                     /* the strip's marker is on the HUD */
     int strip_landed;                   /* parked there now (until you take off again) */
     int strip_stops;                    /* times you landed there */
+    /* the strategic target of this sortie (war.c): kind 0 airfield 1 factory 2 route, and its id */
+    int war_kind, war_id;
 } Campaign;
 
 extern Campaign CAMP;
@@ -170,6 +174,8 @@ int campaign_want_debrief(void);   /* the sortie is over and the jet is parked a
 void campaign_debrief_begin(void); /* work out the results for the debrief screen */
 void campaign_finish(void);        /* after the debrief: move the front, new offers, save */
 void campaign_set_offer(int i, int type);   /* make offer i a mission of this type (the tests use it): day, clear */
+/* choose a strategic target (kind 0 enemy airfield 1 factory 2 supply line, id) for the next sortie */
+void campaign_pick_target(int kind, int id);
 void campaign_set_conditions(int i, int when, int sky);   /* the tests: offer i's time of day and weather */
 const char *campaign_when_name(int when);  /* "Dusk" */
 const char *campaign_sky_name(int sky);    /* "Rain" */
