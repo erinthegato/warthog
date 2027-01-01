@@ -34,6 +34,9 @@ enum {
     /* the B-1B Lancer */
     ACT_B1_SWEEP,                      /* swing wing sweep lever: 15..67.5 degrees */
     ACT_B1_BAY,                        /* weapon bay doors: open or closed */
+    ACT_B1_CPFLY,                      /* the copilot's panel: hand him flight control, or take it back */
+    ACT_B1_CPFIND,                     /* the copilot finds and marks ground targets */
+    ACT_B1_CPMARK,                     /* the copilot marks the target in your view */
     ACT_PANEL0,                        /* ACT_PANEL0 + SW_...: a switch, knob or handle of panels.h */
     ACT_COUNT = ACT_PANEL0 + SW_COUNT
 };

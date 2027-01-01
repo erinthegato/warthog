@@ -234,6 +234,8 @@ static void heli_physics_test(const Airport *ap)
 
 /* the B-1B Lancer from the main menu: cold on the ramp, started, the swing wing and the weapon bay,
  * ready on the main base runway, in flight on autopilot, and the walkable cockpit and cabin */
+static int look_tap(int act);
+static void look(float yaw, float pit);
 static void b1b_test(void)
 {
     printf("b1b\n");
@@ -313,6 +315,79 @@ static void b1b_test(void)
     press(BTN_CROSS);
     run(0.3f);
     CHECK(G.mode == M_FLY, "X goes back to the cockpit (mode %d)", G.mode);
+    /* the AI copilot: flight control from his seat panel, time skip, find targets, mark what I see */
+    {
+        b1b_copilot_set_fly(0);
+        ac_ap_engage(a, 0);
+        a->on_ground = 0; a->park_brake = 0; a->gear_down = 0; a->gear = 0; a->flaps = 0;
+        a->y = world_height(a->x, a->z) + 900;
+        rot_from_hpb(a->rot, a->heading, 0, 0);
+        memset(a->rate, 0, sizeof a->rate);
+        for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 250;
+        a->throttle = 0.7f; a->ap_alt = (float)a->y; a->ap_spd = 220.0f; a->ap_hdg = a->heading;
+        G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT; G.look_yaw = 0; G.look_pitch = 0;
+        run(0.3f);
+        float cpx, cpy;
+        int has_btns = cockpit_find_action(ACT_B1_CPFLY, &cpx, &cpy) && cockpit_find_action(ACT_B1_CPFIND, &cpx, &cpy) && cockpit_find_action(ACT_B1_CPMARK, &cpx, &cpy);
+        CHECK(has_btns, "the co-pilot panel has the FLY, FIND and MARK buttons");
+        look_tap(ACT_B1_CPFLY);
+        run(0.2f);
+        CHECK(b1b_copilot_flying() && a->ap_on, "tapping FLY on the co-pilot's panel hands him flight control (%d, %d)", b1b_copilot_flying(), a->ap_on);
+        look(0, 0);
+        run(0.2f);
+        float alt0 = (float)a->y, hdg0 = a->heading;
+        run(4.0f);
+        CHECK(!a->crashed && fabsf((float)a->y - alt0) < 150.0f && fabsf(wrapf(a->heading - hdg0)) < 0.25f,
+              "the copilot holds height and heading (%.0f m, hdg %.0f)", (float)a->y - alt0, a->heading * 57.29578f);
+        snap("355_b1b_copilot_flying");
+        game_tc_next();
+        CHECK(G.tc_idx > 0 && game_tc() > 1.0f, "time speed-up works while the copilot flies (level %d, x%.0f)", G.tc_idx, game_tc());
+        float alt1 = (float)a->y;
+        run(0.5f);
+        CHECK(!a->crashed && a->ap_on && (float)a->y > alt1 - 50.0f, "the B-1B keeps flying safely at speed-up (alt %.0f)", (float)a->y);
+        snap("355_b1b_copilot_time_skip");
+        game_action(ACT_B1_CPFLY, 0);
+        CHECK(!b1b_copilot_flying() && !a->ap_on && G.tc_idx == 0, "taking the controls back is instant, and time speed-up stops (%d, %d, %d)",
+              b1b_copilot_flying(), a->ap_on, G.tc_idx);
+        game_tc_next();
+        CHECK(G.tc_idx == 0, "time speed-up does not work when the player flies the B-1B (%d)", G.tc_idx);
+        /* the copilot finds and marks targets, and locks the nearest */
+        const Target *tl;
+        int n = weapons_targets(&tl);
+        for (int i = 0; i < n; i++) if (tl[i].alive && !tl[i].side) weapons_target(i)->marked = 0;
+        weapons_set_lock(-1);
+        game_action(ACT_B1_CPFIND, 0);
+        int marked = 0;
+        weapons_targets(&tl);
+        for (int i = 0; i < n; i++) if (tl[i].alive && !tl[i].side && tl[i].marked) marked++;
+        CHECK(weapons_lock() >= 0 && marked >= 1 && marked <= 3, "the copilot marks up to 3 targets and locks the nearest (lock %d, marked %d)", weapons_lock(), marked);
+        snap("355_b1b_copilot_targets");
+        /* the copilot marks the target the player is looking at */
+        weapons_set_lock(-1);
+        int want = -1;
+        double bd = 1e18;
+        for (int i = 0; i < n; i++) {
+            if (!tl[i].alive || tl[i].side || tl[i].hidden) continue;
+            double d = world_dist(a->x, a->z, tl[i].x, tl[i].z);
+            if (d > 100.0 && d < bd) { bd = d; want = i; }
+        }
+        if (want >= 0) {
+            double dx = tl[want].x - a->x, dy = tl[want].y + 1.0 - a->y, dz = tl[want].z - a->z;
+            double l = sqrt(dx * dx + dy * dy + dz * dz);
+            G.view.x = a->x; G.view.y = a->y; G.view.z = a->z;
+            G.view.fwd[0] = (float)(dx / l); G.view.fwd[1] = (float)(dy / l); G.view.fwd[2] = (float)(dz / l);
+            game_action(ACT_B1_CPMARK, 0);
+            CHECK(weapons_lock() == want && weapons_target(want)->marked, "the copilot marks the target in the player's view (lock %d, want %d)", weapons_lock(), want);
+        }
+        /* the copilot buttons are in the round menu too */
+        float bx, by;
+        CHECK(ui_hud_item_pos(HB_B1_CP, &bx, &by) && ui_hud_item_pos(HB_B1_FIND, &bx, &by) && ui_hud_item_pos(HB_B1_MARK, &bx, &by),
+              "the copilot buttons are in the round menu");
+        b1b_copilot_set_fly(0);
+        ac_ap_engage(a, 0);
+        G.tc_idx = 0;
+        clear_toasts();
+    }
     G.set.assist = assist0;
     clear_toasts();
 }

@@ -3,7 +3,7 @@
 #ifndef B1B_H
 #define B1B_H
 
-#include "platform.h"
+#include "sim.h"
 
 /* the pilot's eye (left seat) and the cockpit/cabin box, plane space (metres) */
 #define B1B_EYE_X -0.42f
@@ -29,5 +29,12 @@ void b1b_bay_toggle(void);
 void b1b_bay_set(int on);
 /* where weapon station i hangs on the B-1B (plane space, 11 stations along the three bays) */
 const float *b1b_station(int i);
+
+/* the AI copilot in the right seat: he can fly the plane and mark ground targets */
+int b1b_copilot_flying(void);            /* 1 while the copilot has flight control */
+void b1b_copilot_set_fly(int on);        /* hand flight control to the copilot (1) or take it back (0) */
+void b1b_copilot_update(Aircraft *a, float dt);   /* each frame while he flies: hold height and keep clear of the ground */
+int b1b_copilot_find_targets(void);      /* mark up to 3 useful ground targets (mission targets first); lock the nearest; returns how many */
+int b1b_copilot_mark_look(void);         /* mark and lock the enemy nearest the middle of the player's view; -1 if none */
 
 #endif

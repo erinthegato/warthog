@@ -14,6 +14,7 @@
 #include "a10_data.h"
 #include "f18_data.h"
 #include "ah64_data.h"
+#include "b1b.h"
 #include "gunner.h"
 #include "audio.h"
 #include "scene.h"
@@ -922,7 +923,7 @@ unsigned weapons_input(const Input *in, float dt)
     if (!W.armed || a->on_ground || a->crashed) { W.firing = 0; return used; }
     used |= BTN_CROSS | BTN_CIRCLE | BTN_TRIANGLE | BTN_SQUARE;
     W.firing = (in->held & BTN_CROSS) && W.gun_rounds > 0;
-    if (W.firing && G.tc_idx > 0) G.tc_idx = 0;
+    if (W.firing && G.tc_idx > 0 && !(a->type == PLANE_B1B && b1b_copilot_flying())) G.tc_idx = 0;
     if ((in->held & BTN_CROSS) && W.gun_rounds <= 0 && (in->pressed & BTN_CROSS)) toast(RGB(255, 200, 90), "Gun empty: land and rearm");
     if (in->pressed & BTN_CIRCLE) release();
     if (in->pressed & BTN_TRIANGLE) {
@@ -948,7 +949,7 @@ int weapons_ext_input(const Input *in)
     if (h & EXT_GUN) {
         if (W.gun_rounds > 0) W.firing = 1;
         else if (p & EXT_GUN) toast(RGB(255, 200, 90), "Gun empty: land and rearm");
-        if (W.firing && G.tc_idx > 0) G.tc_idx = 0;
+        if (W.firing && G.tc_idx > 0 && !(a->type == PLANE_B1B && b1b_copilot_flying())) G.tc_idx = 0;
     }
     if (p & EXT_RELEASE) release();
     if (p & EXT_WPN_NEXT) {

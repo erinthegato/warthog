@@ -24,7 +24,7 @@
 enum { I_ASI, I_ATT, I_ALT, I_HDG, I_VSI, I_MFDR, I_GEARP, I_RPLATE, I_START, I_LCON, I_MFDL, I_FUEL,
        I_EGAUGE, I_LIGHTS, I_FUELP, I_CAUTION, I_MCAUTION, I_AHCP, I_FCTL, I_CMSP, I_ELEC, I_ENV, I_RADIO,
        I_HMCSP, I_LAD, I_IFEI, I_F18L, I_F18R, I_AHFIRE, I_AHL, I_AHR, I_UFC, I_CDU, I_STBY, I_CANOPY,
-       I_B1SWP, I_B1BAY, I_B1OH, I_COUNT };
+       I_B1SWP, I_B1BAY, I_B1OH, I_B1CP, I_COUNT };
 /* (I_LAD, I_IFEI, I_F18L and I_F18R are the F/A-18E's: its big centre screen, the engine and fuel
  * display under it, and the plates either side of its two screens; I_AHFIRE, I_AHL and I_AHR are the
  * AH-64D's: its fire panel on the glareshield and the plates either side of its two screens. The
@@ -1633,6 +1633,25 @@ static void draw_b1bay(R3DTex *t, const Aircraft *a)
     cv_text_c(t, 64, 46, 1, C(140, 140, 144), "TRIG FIRE");
 }
 
+/* the co-pilot's panel (128 x 64): the FLY, FIND and MARK buttons and who has the aircraft now */
+static void draw_b1cp(R3DTex *t)
+{
+    plate(t, C(42, 44, 46));
+    px16 w = C(225, 225, 225), g = C(70, 235, 100), am = C(250, 175, 40), dim = C(120, 120, 126);
+    int fly = b1b_copilot_flying();
+    static const char *L[3] = {"FLY", "FIND", "MARK"};
+    static const int BX[3] = {22, 64, 106};
+    cv_text_c(t, 64, 2, 1, w, "COPILOT");
+    for (int k = 0; k < 3; k++) {
+        cv_rect(t, BX[k] - 18, 13, 36, 17, C(26, 28, 30));
+        cv_rect(t, BX[k] - 17, 14, 34, 1, C(70, 74, 78));
+        cv_text_c(t, BX[k], 18, 1, k == 0 && fly ? g : w, L[k]);
+    }
+    cv_text_c(t, 64, 36, 1, fly ? g : am, fly ? "COPILOT FLYING" : "YOU FLYING");
+    cv_text_c(t, 64, 48, 1, dim, fly ? "TIME x2 x4 ..." : "TIME: COPILOT ONLY");
+    cv_text_c(t, 64, 57, 1, dim, "RIGHT SEAT");
+}
+
 /* the overhead switch panel above the pilot (128 x 64): rows of circuit breakers and switches,
  * four small gauges and lamps, painted once: the busy look of a real overhead panel */
 static void draw_b1oh(R3DTex *t)
@@ -1767,7 +1786,7 @@ static void build_parts(void)
                                  {I_RADIO, 6, 7}, {I_HMCSP, 7, 6}, {I_CDU, 8, 7},
                                  {I_LAD, 7, 6}, {I_IFEI, 7, 6}, {I_F18L, 6, 7}, {I_F18R, 6, 7},
                                  {I_AHFIRE, 7, 5}, {I_AHL, 6, 7}, {I_AHR, 6, 7},
-                                 {I_B1SWP, 7, 6}, {I_B1BAY, 7, 6}, {I_B1OH, 7, 6}};
+                                 {I_B1SWP, 7, 6}, {I_B1BAY, 7, 6}, {I_B1OH, 7, 6}, {I_B1CP, 7, 6}};
     for (unsigned i = 0; i < sizeof BIG / sizeof BIG[0]; i++) { sizes[BIG[i][0]][0] = BIG[i][1]; sizes[BIG[i][0]][1] = BIG[i][2]; }
     for (int i = 0; i < I_COUNT; i++) g_tex[i] = g_tex1[i] = tex_new_canvas(sizes[i][0], sizes[i][1]);
     draw_static();
@@ -2284,6 +2303,11 @@ static void build_b1b_cockpit(Cockpit *ck)
     face(ck, FR_PANEL, I_B1BAY, -0.30f, -0.10f, 0.20f, 0.075f);
     add_ctl(ck, K_SWITCH, ACT_B1_BAY, FR_PANEL, -0.336f, -0.1122f, 0, 0);
     add_ctl(ck, K_SWITCH, ACT_MASTER_ARM, FR_PANEL, -0.239f, -0.1122f, 0, 1);
+    /* the co-pilot's panel under the right screen: FLY, FIND, MARK */
+    face(ck, FR_PANEL, I_B1CP, 0.56f, -0.10f, 0.20f, 0.075f);
+    add_ctl(ck, K_BUTTON, ACT_B1_CPFLY, FR_PANEL, 0.524f, -0.1122f, 0, 0);
+    add_ctl(ck, K_BUTTON, ACT_B1_CPFIND, FR_PANEL, 0.56f, -0.1122f, 0, 1);
+    add_ctl(ck, K_BUTTON, ACT_B1_CPMARK, FR_PANEL, 0.596f, -0.1122f, 0, 2);
     fbox(ck, FR_PANEL, 0.0f, -0.105f, -0.005f, 0.09f, 0.06f, 0.005f, bez);
     face_at(ck, FR_PANEL, I_CDU, 0.0f, -0.105f, -0.012f, 0.11f, 0.10f);
     add_ctl(ck, K_HOT, ACT_CDU, FR_PANEL, 0.0f, -0.105f, -0.012f, 0);
@@ -2752,6 +2776,7 @@ static float target_of(const Ctl *c, const Aircraft *a)
     case ACT_HOOK: return carrier_hook_down() ? 1.0f : 0.0f;
     case ACT_B1_SWEEP: return b1b_sweep_frac();
     case ACT_B1_BAY: return b1b_bay_open() ? 1.0f : 0.0f;
+    case ACT_B1_CPFLY: return b1b_copilot_flying() ? 1.0f : 0.0f;
     }
     if (c->action >= ACT_PANEL0 && c->action < ACT_COUNT) {
         int id = c->action - ACT_PANEL0, v = panels_get(id);
@@ -2769,6 +2794,7 @@ static int lit_of(const Ctl *c, const Aircraft *a)
     case ACT_START_L: return a->eng_state[0] != SYS_OFF;
     case ACT_START_R: return a->eng_state[1] != SYS_OFF;
     case ACT_LAUNCH: return carrier_cat() == CAT_HOLD && (int)(g_info_time * 2) % 2 == 0;
+    case ACT_B1_CPFLY: return b1b_copilot_flying();
     case ACT_PANEL0 + SW_FIRE_L: return weapons_engine_fire(0);
     case ACT_PANEL0 + SW_FIRE_R: return weapons_engine_fire(1);
     }
@@ -2918,9 +2944,9 @@ void cockpit_draw(const Aircraft *a, const Xform *plane, const CockpitInfo *in, 
         if (a->type == PLANE_B1B) {
             static int b1_key = -1;
             if (g_repaint) b1_key = -1;
-            int k2 = weapons_armed() | (b1b_bay_open() << 1);
+            int k2 = weapons_armed() | (b1b_bay_open() << 1) | (b1b_copilot_flying() << 2);
             for (int i = 0; i < SW_COUNT; i++) k2 = k2 * 31 + panels_get(i);
-            if (k2 != b1_key) { b1_key = k2; draw_b1bay(g_tex[I_B1BAY], a); }
+            if (k2 != b1_key) { b1_key = k2; draw_b1bay(g_tex[I_B1BAY], a); draw_b1cp(g_tex[I_B1CP]); }
         }
         if (!f18 && (sk != sw_key || fl_key != weapons_flares())) {
             sw_key = sk;
@@ -3170,7 +3196,7 @@ static const char *NAMES[ACT_COUNT] = {"", "Throttle", "Flaps", "Landing gear", 
     "Taxi light", "Cockpit lights", "Drop tank feed", "Crossfeed", "Bingo fuel", "Master caution",
     "Left screen", "Right screen", "Screen button", "Next weapon", "Master arm", "Ejection handle",
     "Laser arm", "Flares", "Take-off trim", "CDU", "CDU key", "Tailhook", "Catapult", "Centre screen",
-    "Wing sweep", "Weapon bay"};
+    "Wing sweep", "Weapon bay", "Copilot flight", "Copilot find targets", "Copilot mark target"};
 
 const char *cockpit_action_name(int act)
 {
@@ -3220,6 +3246,9 @@ const char *cockpit_label(const Aircraft *a)
     case ACT_LAD: snprintf(buf, sizeof buf, "%s: %s", n, PAGE_NAME[g_lad[c->index & 1]]); break;
     case ACT_B1_SWEEP: snprintf(buf, sizeof buf, "%s %d deg", n, (int)(b1b_sweep_deg() + 0.5f)); break;
     case ACT_B1_BAY: snprintf(buf, sizeof buf, "%s %s", n, b1b_bay_open() ? "OPEN" : "SHUT"); break;
+    case ACT_B1_CPFLY: snprintf(buf, sizeof buf, "%s: %s", n, b1b_copilot_flying() ? "COPILOT FLYING" : "you flying"); break;
+    case ACT_B1_CPFIND: snprintf(buf, sizeof buf, "%s: mark nearest targets", n); break;
+    case ACT_B1_CPMARK: snprintf(buf, sizeof buf, "%s: mark what I see", n); break;
     case ACT_GEAR: snprintf(buf, sizeof buf, "%s %s", n, a->gear_down ? "DOWN" : "UP"); break;
     case ACT_PARK: snprintf(buf, sizeof buf, "%s %s", n, a->park_brake ? "SET" : "OFF"); break;
     case ACT_HDG: snprintf(buf, sizeof buf, "%s %03d", n, ((int)(wrap2pi(a->ap_hdg) * 57.2958f + 0.5f)) % 360); break;
@@ -3327,6 +3356,9 @@ int cockpit_tags(const Aircraft *a, CockpitTag *out, int max)
         case ACT_HOOK: t->text = carrier_hook_down() ? "HOOK DN" : "HOOK UP"; t->state = carrier_hook_down() ? 2 : 0; break;
         case ACT_B1_SWEEP: t->text = "WING SWEEP"; t->state = 1; break;
         case ACT_B1_BAY: t->text = b1b_bay_open() ? "BAY OPEN" : "BAY SHUT"; t->state = b1b_bay_open() ? 2 : 0; break;
+        case ACT_B1_CPFLY: t->text = b1b_copilot_flying() ? "COPILOT FLYING" : "COPILOT FLY"; t->state = b1b_copilot_flying() ? 1 : 0; break;
+        case ACT_B1_CPFIND: t->text = "FIND TARGETS"; t->state = 0; break;
+        case ACT_B1_CPMARK: t->text = "MARK MY VIEW"; t->state = 0; break;
         case ACT_LAUNCH: t->text = "LAUNCH"; t->state = carrier_cat() == CAT_HOLD ? 2 : 0; break;
         case ACT_LAD: if (c->index == 0) t->text = "CENTRE"; break;
         case ACT_AP_NAV: if (a->type == PLANE_F18) { t->text = "A/P NAV"; t->state = a->ap_mode == AP_NAV; } break;
