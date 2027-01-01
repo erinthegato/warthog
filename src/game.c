@@ -1318,9 +1318,6 @@ static int hud_button(int b)
     case HB_HOOK: game_action(ACT_HOOK, 0); return 1;
     case HB_LAUNCH: game_action(ACT_LAUNCH, 0); return 1;
     case HB_MARK: hmcs_mark(); return 1;
-    case HB_POD:
-        if (G.ac.type == PLANE_AH64) { cockpit_pod_toggle(); audio_play(SND_CLICK_BUTTON, 0.6f, 1.2f); return 1; }
-        return 0;
     case HB_WING:
         if (G.ac.type == PLANE_AH64) { gunner_order(gunner_mode() == GN_HOLD ? GO_FREE : GO_HOLD); return 1; }
         weapons_wing_order(weapons_wing_state() != WG_ATTACK);
@@ -1444,14 +1441,12 @@ static void fly_input(const Input *in, float dt)
     view_cockpit_input(in, dt);
     /* armed in the air, X O triangle square fire the weapons instead (L+R together arms) */
     unsigned used = weapons_input(in, dt);
-    /* the AH-64's pod view: D-pad left/right zooms, square locks or unlocks, circle closes (unarmed) */
-    if (a->type == PLANE_AH64 && view_in_cockpit() && cockpit_pod_open()) {
+    /* the AH-64's TGP page: D-pad left/right zooms, square locks or unlocks (unarmed) */
+    if (a->type == PLANE_AH64 && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && cockpit_mfd_zoomed() <= 1 &&
+        cockpit_mfd_page(cockpit_mfd_zoomed()) == PG_TGP) {
         if (in->pressed & BTN_RIGHT) { tgp_set_fov(tgp_fov_idx() < TGP_FOVS - 1 ? tgp_fov_idx() + 1 : tgp_fov_idx()); used |= BTN_RIGHT; }
         if (in->pressed & BTN_LEFT) { tgp_set_fov(tgp_fov_idx() > 0 ? tgp_fov_idx() - 1 : 0); used |= BTN_LEFT; }
-        if (!weapons_armed()) {
-            if (in->pressed & BTN_SQUARE) { tgp_track_toggle(); used |= BTN_SQUARE; }
-            if (in->pressed & BTN_CIRCLE) { cockpit_mfd_zoom(-1); used |= BTN_CIRCLE; }
-        }
+        if (!weapons_armed() && (in->pressed & BTN_SQUARE)) { tgp_track_toggle(); used |= BTN_SQUARE; }
     }
 
     float pitch = dead(in->ly, 0.1f), roll = dead(in->lx, 0.1f);

@@ -401,7 +401,7 @@ void tgp_update(float dt)
         static int told;
         if (!told && tgp_live_weapon() && !a->on_ground) {
             told = 1;
-            if (a->type == PLANE_AH64) toast(RGB(140, 240, 160), "TADS: right stick slews, D-pad left/right zooms, square locks");
+            if (a->type == PLANE_AH64) toast(RGB(140, 240, 160), "TGP: right stick slews, D-pad left/right zooms, square locks");
             else toast(RGB(140, 240, 160), "Pod: open the TGP screen for its live picture");
         }
     }

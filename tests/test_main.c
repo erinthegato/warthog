@@ -232,6 +232,8 @@ static void heli_physics_test(const Airport *ap)
 
 
 /* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
+static int tap_action(int act);
+static void tap_osb(int i);
 static void apache_cockpit_test(void);
 static void apache_pod_test(void);
 static void apache_gunner_test(void);
@@ -307,8 +309,8 @@ static void apache_test(void)
     G.set.assist = assist0;
 }
 
-/* the Apache's nose TADS: always fitted, opened from the POD button, live white-hot picture,
- * zoom, lock the vehicle in the cross, and back to the normal cockpit */
+/* the Apache's nose pod on the existing TGP page: zoom the side screen, pick TGP from the
+ * page selector, live white-hot picture, zoom, lock the vehicle in the cross, back to the pages */
 static void apache_pod_test(void)
 {
     int cam = G.cam, shown = G.cam_shown;
@@ -316,11 +318,11 @@ static void apache_pod_test(void)
     weapons_set_armed(0);
     weapons_set_lock(-1);
     CHECK(tgp_have(), "the Apache should always have its nose pod (TADS)");
-    CHECK(!cockpit_pod_open(), "the pod view starts closed");
-    tap_hud_id(HB_POD);
-    CHECK(cockpit_pod_open(), "the POD button opens the TADS view");
-    CHECK(cockpit_tgp_live(NULL, NULL, NULL), "the Apache's TADS view should be live");
-    snap("324a_apache_tads");
+    CHECK(tap_action(ACT_MFD_R), "right screen on view for the Apache's TGP page");
+    tap_osb(3);
+    CHECK(cockpit_mfd_page(1) == PG_TGP, "the TGP button should select the TGP page (%d)", cockpit_mfd_page(1));
+    CHECK(cockpit_tgp_live(NULL, NULL, NULL), "the Apache's TGP page should show the live nose pod view");
+    snap("324a_apache_tgp");
     int f0 = tgp_fov_idx();
     press(BTN_RIGHT);
     CHECK(tgp_fov_idx() == (f0 < TGP_FOVS - 1 ? f0 + 1 : f0), "D-pad right should zoom the pod in (%d -> %d)", f0, tgp_fov_idx());
@@ -334,16 +336,18 @@ static void apache_pod_test(void)
     CHECK(ti >= 0, "a truck at the pod's cross");
     for (int i = 0; i < 3; i++) frame();
     press(BTN_SQUARE);
-    CHECK(tgp_track() == ti && weapons_lock() == ti, "square should lock the vehicle in the TADS cross (%d, %d)", tgp_track(), ti);
-    snap("324b_apache_tads_lock");
+    CHECK(tgp_track() == ti && weapons_lock() == ti, "square should lock the vehicle in the TGP cross (%d, %d)", tgp_track(), ti);
+    snap("324b_apache_tgp_lock");
+    press(BTN_SQUARE);
+    CHECK(tgp_track() < 0, "square should unlock the vehicle again (%d)", tgp_track());
     if (ti >= 0) { weapons_target(ti)->alive = 0; weapons_target(ti)->hidden = 1; }
     weapons_set_lock(-1);
-    press(BTN_CIRCLE);
-    CHECK(!cockpit_pod_open(), "circle closes the pod view with the master arm off");
-    tap_hud_id(HB_POD);
-    CHECK(cockpit_pod_open(), "the POD button opens it again");
-    tap_hud_id(HB_POD);
-    CHECK(!cockpit_pod_open(), "the POD button closes it too");
+    tap_osb(2);
+    CHECK(cockpit_mfd_page(1) == PG_ENG && !cockpit_tgp_live(NULL, NULL, NULL), "the top-row pages should switch away from TGP (%d)", cockpit_mfd_page(1));
+    tap_osb(3);
+    CHECK(cockpit_mfd_page(1) == PG_TGP && cockpit_tgp_live(NULL, NULL, NULL), "the TGP top-row button should bring the live view back");
+    tap(60, 300);
+    CHECK(cockpit_mfd_zoomed() < 0, "tap outside the screen should close it");
     G.cam = cam; G.cam_shown = shown;
 }
 
