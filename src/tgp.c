@@ -25,9 +25,14 @@ static struct {
 
 /* where the pod hangs: under the right wing (station 10), its ball a little below the pylon */
 static const float POD_AT[3] = {4.779f, 0.249f - 0.35f, 1.014f + 1.2f};
+/* the AH-64's TADS is in the nose turret, always part of the aircraft */
+static const float NOSE_AT[3] = {0.0f, -0.40f, 5.42f};
 /* how far it can turn: up to about 8 degrees above the wing, and back to 150 degrees from the nose */
 #define LIM_UP 0.14f
 #define LIM_BACK -0.866f
+/* the nose turret turns further: about 31 degrees up, and 116 degrees back from the nose */
+static float lim_up(void) { return G.ac.type == PLANE_AH64 ? 0.55f : LIM_UP; }
+static float lim_back(void) { return G.ac.type == PLANE_AH64 ? -0.45f : LIM_BACK; }
 
 void tgp_reset(void)
 {
@@ -41,6 +46,7 @@ void tgp_reset(void)
 int tgp_have(void)
 {
     const Aircraft *a = &G.ac;
+    if (a->type == PLANE_AH64) return 1;   /* the TADS is built into the nose, nothing to hang */
     if (a->type != PLANE_A10 && a->type != PLANE_F18) return 0;   /* (the Hornet's pod is on its left intake) */
     for (int i = 0; i < AC_STATIONS; i++) if (a->stores[i] == STORE_TGP) return 1;
     return 0;
@@ -49,7 +55,8 @@ int tgp_have(void)
 /* the pod's ball, in the world: the camera's eye */
 static void pod_pos(double *o)
 {
-    ac_to_world(&G.ac, POD_AT[0], POD_AT[1], POD_AT[2], &o[0], &o[1], &o[2]);
+    const float *at = G.ac.type == PLANE_AH64 ? NOSE_AT : POD_AT;
+    ac_to_world(&G.ac, at[0], at[1], at[2], &o[0], &o[1], &o[2]);
 }
 
 /* where a line from the pod along d first meets the ground; 0 if it never does (within 25 km) */
@@ -98,17 +105,18 @@ static int clamp_gimbal(double *w)
     double b[3];
     to_body(w, b);
     int hit = 0;
-    if (b[1] > LIM_UP) {
-        double h = sqrt(b[0] * b[0] + b[2] * b[2]), k = sqrt(1 - LIM_UP * LIM_UP);
+    float up = lim_up(), back = lim_back();
+    if (b[1] > up) {
+        double h = sqrt(b[0] * b[0] + b[2] * b[2]), k = sqrt(1 - up * up);
         if (h < 1e-6) { b[0] = 0; b[2] = k; } else { b[0] *= k / h; b[2] *= k / h; }
-        b[1] = LIM_UP;
+        b[1] = up;
         hit = 1;
     }
-    if (b[2] < LIM_BACK) {
-        double rest = 1 - LIM_BACK * LIM_BACK;      /* what is left for right and up */
+    if (b[2] < back) {
+        double rest = 1 - back * back;      /* what is left for right and up */
         double s = sqrt(b[0] * b[0] + b[1] * b[1]);
         if (s < 1e-6) { b[0] = sqrt(rest); b[1] = 0; } else { b[0] *= sqrt(rest) / s; b[1] *= sqrt(rest) / s; }
-        b[2] = LIM_BACK;
+        b[2] = back;
         hit = 1;
     }
     if (hit) to_world(b, w);
@@ -198,7 +206,7 @@ void tgp_slew(float dx, float dy)
     double b[3];
     to_body(w, b);
     /* at a stop it goes no further that way, and says so */
-    if (b[1] > LIM_UP || b[2] < LIM_BACK) T.limit = 1;
+    if (b[1] > lim_up() || b[2] < lim_back()) T.limit = 1;
     look_vec(w);
 }
 
@@ -301,14 +309,17 @@ int tgp_project(double x, double y, double z, float *u, float *v, float *dist)
 
 int tgp_live_weapon(void)
 {
+    if (!T.init || !tgp_have() || G.ac.crashed || !panels_tgp_on(&G.ac)) return 0;
+    /* the AH-64's TADS is always a sensor: its zoomed page is the live picture with any weapon */
+    if (G.ac.type == PLANE_AH64) return 1;
     int w = weapons_selected();
-    return T.init && tgp_have() && !G.ac.crashed && panels_tgp_on(&G.ac) && (w == WPN_MAVERICK || w == WPN_GBU12);
+    return w == WPN_MAVERICK || w == WPN_GBU12;
 }
 
 void tgp_camera(R3DCam *c, float frac)
 {
     const Aircraft *a = &G.ac;
-    /* the eye is the pod's own ball under the right wing: the picture moves with the jet */
+    /* the eye is the pod's own ball (or the nose turret): the picture moves with the jet */
     double o[3];
     pod_pos(o);
     double fx = T.p[0] - o[0], fy = T.p[1] - o[1], fz = T.p[2] - o[2];
@@ -371,7 +382,7 @@ static int can_see(const double *p)
     double d = sqrt(dx * dx + dy * dy + dz * dz);
     if (d < 1) return 1;
     double up = (dx * a->rot[3] + dy * a->rot[4] + dz * a->rot[5]) / d;
-    if (up > 0.17) return 0;
+    if (up > lim_up() + 0.03f) return 0;
     for (int k = 1; k < 8; k++) {
         double f = k / 8.0;
         double x = o[0] + dx * f, y = o[1] + dy * f, z = o[2] + dz * f;
@@ -390,7 +401,8 @@ void tgp_update(float dt)
         static int told;
         if (!told && tgp_live_weapon() && !a->on_ground) {
             told = 1;
-            toast(RGB(140, 240, 160), "Pod: open the TGP screen for its live picture");
+            if (a->type == PLANE_AH64) toast(RGB(140, 240, 160), "TADS: right stick slews, D-pad left/right zooms, square locks");
+            else toast(RGB(140, 240, 160), "Pod: open the TGP screen for its live picture");
         }
     }
     const Target *t;
@@ -425,7 +437,7 @@ void tgp_update(float dt)
                 /* still resting against a stop after a slew: say so until it moves off it */
                 double b[3];
                 to_body(w, b);
-                if (was && (b[1] > LIM_UP - 0.01 || b[2] < LIM_BACK + 0.01)) T.limit = 1;
+                if (was && (b[1] > lim_up() - 0.01 || b[2] < lim_back() + 0.01)) T.limit = 1;
             }
         }
         T.limit_toast -= dt;

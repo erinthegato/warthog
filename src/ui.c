@@ -146,6 +146,7 @@ static int hud_items(HudItem *it)
         ADD(HB_TIME, a->ap_on && !a->on_ground, "TIME", NULL);
         ADD(HB_WALK, game_can_walk(), "WALK", NULL);
         ADD(HB_MENU, 1, "PAUSE", NULL);
+        if (a->type == PLANE_AH64 && !a->crashed) ADD(HB_POD, 1, "POD", "TADS");
         if (a->type == PLANE_AH64 && !a->crashed) ADD(HB_WING, 1, "CPG", gunner_mode() == GN_HOLD ? "hold fire" : gunner_mode() == GN_FREE ? "free" : "engage");
         else if (weapons_wing_up()) ADD(HB_WING, 1, "WING", weapons_wing_state() == WG_ATTACK ? "rejoin" : "attack");
     } else if (G.mode == M_WALK) {
@@ -280,7 +281,7 @@ static void draw_buttons(void)
         for (int i = 0; i < n; i++) {
             float ix, iy;
             item_pos(i, n, &ix, &iy);
-            int lit = it[i].id == HB_NVG && G.nvg;
+            int lit = (it[i].id == HB_NVG && G.nvg) || (it[i].id == HB_POD && cockpit_pod_open());
             round_button(ix, iy, ITEM_R, it[i].on, lit, it[i].id == HB_ARM && armed, it[i].label, it[i].sub);
         }
         round_button(hx, hy, HUB_R, 1, 0, 0, "CLOSE", NULL);

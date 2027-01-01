@@ -252,6 +252,13 @@ Training lesson 9 walks through all of it, from a fire to a landing on manual re
 - Tap a vehicle in the picture to lock it, or turn the pod with the right stick. WIDE, NAR and ZOOM change the lens.
 - With other weapons the pod screen shows its simple map picture, as before.
 
+### AH-64D TADS (nose pod)
+
+- The Apache's TADS/PNVS sensor is built into the nose, so it is always on the aircraft.
+- In the cockpit tap the round MENU button, then **POD** (TADS) to open its live sensor view. Tap **POD** again, tap outside the screen, or press Circle (with the master arm off) to close it.
+- Right stick slews the sensor. Tap a vehicle or the ground in the picture to lock or look there. Square locks or unlocks the vehicle in the cross.
+- D-pad left/right zooms out and in; the WIDE, NAR and ZOOM buttons on the screen do the same. TRACK, LASER and BORE are on the left side buttons.
+
 ## The 3D model
 
 The A-10 is in Blender: see [models/README.md](models/README.md) for how to open
