@@ -113,7 +113,7 @@ static float len3(const float *v) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2
 /* ------------------------------------------------------------------ small helpers */
 
 /* what carries weapons: the A-10, the F/A-18E and the Apache (the name is older than the others) */
-static int a10(void) { return G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64; }
+static int a10(void) { return G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64 || G.ac.type == PLANE_B1B; }
 static int apache(void) { return G.ac.type == PLANE_AH64; }
 /* the Apache's 30 mm chain gun: slower, and it needs no spin-up */
 #define AH_GUN_RATE 10.4f       /* rounds a second (625 a minute) */

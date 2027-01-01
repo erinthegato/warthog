@@ -14,6 +14,7 @@
 #include "f18_data.h"
 #include "ah64_data.h"
 #include "heli.h"
+#include "b1b.h"
 #include "carrier.h"
 #include "world.h"
 #include "scene.h"
@@ -104,6 +105,7 @@ const float *ac_station(int type, int i)
 {
     if (i < 0) i = 0;
     if (i >= AC_STATIONS) i = AC_STATIONS - 1;
+    if (type == PLANE_B1B) return b1b_station(i);
     return type == PLANE_F18 ? F18_STATIONS[i] : type == PLANE_AH64 ? AH64_STATIONS[i] : A10_STATIONS[i];
 }
 
@@ -230,6 +232,7 @@ void ac_init(Aircraft *a, int type, double x, double z, float hdg)
     }
     ac_place(a, x, z, hdg);
     if (s->heli) heli_reset(a);
+    if (type == PLANE_B1B) b1b_reset();
 }
 
 void ac_cold(Aircraft *a)
@@ -422,6 +425,11 @@ void ac_eye(int type, float *eye)
     if (type == PLANE_AH64) {
         /* the Apache's pilot, in the back seat (the Blender model's Eye) */
         eye[0] = AH64_EYE[0]; eye[1] = AH64_EYE[1]; eye[2] = AH64_EYE[2];
+        return;
+    }
+    if (type == PLANE_B1B) {
+        /* the B-1B pilot, in the left seat of the walk-in cockpit */
+        eye[0] = B1B_EYE_X; eye[1] = B1B_EYE_Y; eye[2] = B1B_EYE_Z;
         return;
     }
     if (type == PLANE_F18) {
@@ -729,8 +737,11 @@ void ac_step(Aircraft *a, float dt, const Controls *cin, const Env *env)
         float hw = (float)agl + s->gear_h * 0.8f;
         if (hw < span) { float r = 16.0f * (hw > 0 ? hw : 0) / span; r *= r; ge = r / (1.0f + r); }
     }
+    float swf = s->sweep ? b1b_sweep_frac() : 0;
+    if (s->sweep) cl *= 1.0f - 0.10f * swf;   /* wings swept back make less lift and less drag */
     float cd = s->cd0 + st_drag + s->k_ind * ge * cl * cl + s->flap_cd * flapfac
-             + 0.6f * sinf(alpha) * sinf(alpha) + 0.3f * sinf(beta) * sinf(beta);
+             + 0.6f * sinf(alpha) * sinf(alpha) + 0.3f * sinf(beta) * sinf(beta) + 0.010f * swf;
+    if (s->sweep && b1b_bay_open()) cd += 0.012f;   /* the weapon bay doors open: a little more drag */
     if (s->retract) cd += 0.012f * a->gear;
     if (a->stall) cd += 0.08f;
     cd += 0.05f * a->canopy;

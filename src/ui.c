@@ -136,7 +136,7 @@ static int hud_items(HudItem *it)
     int n = 0;
 #define ADD(i, o, l, s) (it[n].id = (i), it[n].on = (o), it[n].label = (l), it[n].sub = (s), n++)
     if (G.mode == M_FLY) {
-        if (a->type == PLANE_A10 || a->type == PLANE_F18 || a->type == PLANE_AH64) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
+        if (a->type == PLANE_A10 || a->type == PLANE_F18 || a->type == PLANE_AH64 || a->type == PLANE_B1B) ADD(HB_ARM, 1, weapons_armed() ? "ARMED" : "ARM", weapons_armed() ? "tap: safe" : NULL);
         if (a->type == PLANE_F18 && carrier_cat() == CAT_HOLD) ADD(HB_LAUNCH, a->throttle >= 0.9f, "LAUNCH", a->throttle < 0.9f ? "power up" : NULL);
         if (a->type == PLANE_F18) ADD(HB_HOOK, carrier_hook_down(), "HOOK", carrier_hook_down() ? "down" : "up");
         if (hmcs_power()) ADD(HB_MARK, hmcs_on(), "MARK", hmcs_aim() >= 0 ? "lock" : NULL);
@@ -273,7 +273,8 @@ static void draw_buttons(void)
         gfx_frame(ex, ey, ew, eh, 2, RGBA(20, 20, 20, 255));
         gfx_text_c(ex + ew / 2, ey + 12, 15, pulse ? RGB(20, 20, 20) : RGB(255, 210, 60), "EJECT");
     }
-    int armed = G.mode == M_FLY && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18) && weapons_armed();
+    int armed = (G.mode == M_FLY || (G.mode == M_CABIN && G.ac.type == PLANE_B1B)) &&
+                (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_B1B) && weapons_armed();
     if (ui_ring_open()) {
         HudItem it[12];
         int n = hud_items(it);
@@ -934,11 +935,11 @@ static int move_cursor(const Input *in, int cur, int n)
 
 /* ---- title ---- */
 
-enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_APACHE, T_SETTINGS, T_HELP };
+enum { T_CONTINUE, T_NEW, T_MAP, T_TRAIN, T_FREE, T_CARRIER, T_APACHE, T_B1B, T_SETTINGS, T_HELP };
 
 /* the main menu: rows from TITLE_Y, TITLE_RH apart */
-#define TITLE_Y 156
-#define TITLE_RH 34
+#define TITLE_Y 148
+#define TITLE_RH 30
 
 static int title_items(Item *it, const char **about)
 {
@@ -955,6 +956,7 @@ static int title_items(Item *it, const char **about)
     ADD(T_FREE, "Free flight", "In the air near the base, no war, nothing saved");
     ADD(T_CARRIER, "Carrier (F/A-18E)", "The Super Hornet on a supercarrier off Gull Coast: catapult off, land on the wires");
     ADD(T_APACHE, "Apache (AH-64D)", "The attack helicopter, with an AI gunner up front, at the main base");
+    ADD(T_B1B, "B-1B Lancer", "The heavy swing-wing bomber: four engines, a walk-in cockpit and a weapon bay, at the main base");
     ADD(T_SETTINGS, "Settings", "Graphics, gameplay, buttons, test log");
     ADD(T_HELP, "Controls", "What every button and touch does");
     #undef ADD
@@ -1020,6 +1022,7 @@ choose:
     case T_FREE: game_practice(PR_FREE); break;
     case T_CARRIER: game_practice(PR_CARRIER); break;
     case T_APACHE: game_practice(PR_APACHE); break;
+    case T_B1B: game_practice(PR_B1B); break;
     case T_SETTINGS: ui_settings_open(M_TITLE); break;
     case T_HELP: help_from = M_TITLE; G.mode = M_HELP; break;
     }
@@ -1063,7 +1066,7 @@ static int pause_items(Item *it)
     if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !(G.ac.eng_state[0] == SYS_RUN && G.ac.eng_state[1] == SYS_RUN))
         ADD(P_AUTOSTART, "Start the engines for me", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground) ADD(P_FUEL, "Refuel", 1);
-    if (at && G.back_mode == M_FLY && G.ac.on_ground && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64)) ADD(P_LOADOUT, "Load weapons", 1);
+    if (at && G.back_mode == M_FLY && G.ac.on_ground && (G.ac.type == PLANE_A10 || G.ac.type == PLANE_F18 || G.ac.type == PLANE_AH64 || G.ac.type == PLANE_B1B)) ADD(P_LOADOUT, "Load weapons", 1);
     if (at && G.back_mode == M_FLY && G.ac.on_ground && crew_jet_hurt() && !(crew_jobs() & CREW_FIX)) ADD(P_FIX, "Fix the jet", 1);
     if (G.back_mode == M_FLY && game_can_walk()) ADD(P_WALK, G.ac.on_ground ? "Get out and walk" : "Walk around the cabin", 1);
     if ((G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) && !G.ac.crashed && !eject_active()) ADD(P_WALK, "Back to the cockpit", 1);
@@ -2121,6 +2124,16 @@ static const HelpPage HELP[] = {
         "The car by the jet drives to the main base:",
         "Shift: go    Ctrl: brake    Enter: get out",
         "Back to the jet: pause > Back to the cockpit"}},
+    {"B-1B", {
+        "Main menu > B-1B Lancer, or pause > Hangar at the main base",
+        "Start: battery on right console, APU on, START L and R (left console)",
+        "Four throttles, wing sweep lever and flap lever: centre pedestal",
+        "Wing sweep: 15 degrees for take-off, sweep back for high speed",
+        "Weapon bay switch and master arm: under the left gauges",
+        "Walk inside: Y or WALK when stopped, or in flight with autopilot on",
+        "In the cabin: WASD to walk, mouse or right stick to look, Enter: cockpit",
+        "Pilot on the left, co-pilot on the right, two crew seats behind",
+        "Keep to the middle aisle between the seats to get to the back"}},
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the game",
@@ -2193,6 +2206,16 @@ static const HelpPage HELP[] = {
         "In the cockpit: tap a switch to flip it, tap a knob's left or right side",
         "Tap a cockpit screen to zoom it, tap outside it to close it",
         "The right stick turns the pod while its screen is zoomed"}},
+    {"B-1B", {
+        "Main menu: B-1B Lancer. Or Hangar at the main base",
+        "Start: battery on, APU on, START L and R (left console)",
+        "Throttles and wing sweep lever: centre pedestal",
+        "Wing sweep: 15 for take-off, sweep back for speed",
+        "Weapon bay and arming: left panel under the gauges",
+        "Fly: autopilot on, then WALK to move around inside",
+        "Left stick: walk   Right stick: look   X: back to the cockpit",
+        "Tap switches and levers to use them while walking",
+        "Use the middle aisle between the seats to get to the back"}},
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
@@ -2508,6 +2531,11 @@ static const char *station_where(int i)
                                              "right middle pylon", "right outer pylon", "right wing tip"};
         return f[i];
     }
+    if (G.ac.type == PLANE_B1B) {
+        static const char *b[AC_STATIONS] = {"bay 1 left", "bay 1 right", "bay 2 left", "bay 2 right", "bay 3 left", "bay 3 right",
+                                             "bay 4 left", "bay 4 right", "bay 5 left", "bay 5 right", "bay 5 centre"};
+        return b[i];
+    }
     return w[i];
 }
 
@@ -2536,6 +2564,7 @@ static void loadout_draw(void)
     int kg = 0;
     for (int i = 0; i < AC_STATIONS; i++) kg += store_mass(a->stores[i]);
     if (a->type == PLANE_AH64) snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier Apache needs more power to hover).  Gun: 1200 rounds", kg);
+    else if (a->type == PLANE_B1B) snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier bomber needs more runway and turns slower).  11 stations in the belly bay", kg);
     else snprintf(buf, sizeof buf, "Weapons weigh %d kg (a heavier jet needs more runway and turns slower).  Gun: %d rounds", kg, GUN_ROUNDS);
     float sz = 14, tw = gfx_text_width(sz, buf);
     if (tw > w - 20) sz *= (w - 20) / tw;

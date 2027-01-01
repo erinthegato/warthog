@@ -81,6 +81,10 @@ void panels_cold_type(int type)
         /* the Apache also has the flight control, countermeasure, oxygen, radio and helmet panels */
         for (int i = SW_ANTISKID; i <= SW_HMCS; i++) if (i != SW_NVG) P.v[i] = 0;
     }
+    if (type == PLANE_B1B) {
+        /* the B-1B has a fixed windscreen: no canopy switch, so it starts shut */
+        P.v[SW_GEAR_EMER] = 0;
+    }
 }
 
 void panels_all_normal(void)

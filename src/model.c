@@ -3,6 +3,7 @@
 #include <string.h>
 #include <math.h>
 #include "model.h"
+#include "b1b.h"
 #include "tex.h"
 #include "scene.h"
 #include "a10_data.h"
@@ -526,6 +527,105 @@ static void build_ah64_far(PlaneModel *pm, const PlaneSpec *s)
     pm->has_stores = 0;
 }
 
+
+/* ---- the B-1B Lancer: a long blended body, four engines in pairs under the wing roots, a tall
+ * swept fin, and swing wings (ail[0] left / ail[1] right) that turn about ail_hinge with the
+ * wing sweep (b1b.c) ---- */
+static const float B1B_LAD_TOP[3] = {-1.55f, 0.25f, 16.2f};
+static const float B1B_LAD_FOOT[3] = {-3.55f, -3.40f, 16.0f};
+static Mesh g_b1b_lad;
+static int g_b1b_lad_built;
+
+static void build_b1b(PlaneModel *pm, const PlaneSpec *s)
+{
+    u32 body = s->col_body, dark = shade_col(body, 0.80f), light = shade_col(body, 1.12f);
+    u32 stripe = s->col_stripe, glass = RGB(38, 50, 62), tire = RGB(28, 28, 30), strut = RGB(150, 154, 158);
+    float th[3] = {0, 0.28f, 0};
+
+    /* the fuselage: pointed nose, wide blended middle, long tapered tail cone */
+    static const float z[13] = {22.1f, 21.0f, 19.4f, 17.6f, 15.4f, 12.5f, 8.0f, 2.0f, -5.0f, -11.0f, -15.5f, -19.5f, -22.1f};
+    static const float y[13] = {0.0f, 0.05f, 0.15f, 0.25f, 0.30f, 0.35f, 0.35f, 0.30f, 0.20f, 0.10f, 0.0f, -0.10f, -0.20f};
+    static const float rx[13] = {0.06f, 0.35f, 0.78f, 1.18f, 1.55f, 2.0f, 2.75f, 3.1f, 3.0f, 2.5f, 1.9f, 1.0f, 0.28f};
+    static const float ry[13] = {0.06f, 0.38f, 0.72f, 0.95f, 1.15f, 1.35f, 1.65f, 1.8f, 1.7f, 1.45f, 1.1f, 0.65f, 0.22f};
+    mesh_tube(&pm->fus, 13, z, y, rx, ry, 10, 0, body, NULL, 1);
+    /* the dorsal hump behind the cockpit and the flat belly where the bays sit */
+    mesh_box(&pm->fus, 0, 1.72f, 12.2f, 0.72f, 0.36f, 3.2f, body);
+    mesh_box(&pm->fus, 0, -1.62f, 0, 1.9f, 0.34f, 8.2f, dark);
+    mesh_box(&pm->fus, 0, -1.94f, 0, 1.15f, 0.03f, 7.6f, shade_col(body, 0.58f));   /* the bay door line */
+    /* the cockpit glazing: windscreen panes (clear glass) and dark side windows */
+    float ws[2][4][3] = {
+        {{-1.02f, 1.18f, 17.0f}, {-0.06f, 1.18f, 17.1f}, {-0.06f, 1.80f, 17.8f}, {-0.70f, 1.80f, 17.75f}},
+        {{0.06f, 1.18f, 17.1f}, {1.02f, 1.18f, 17.0f}, {0.70f, 1.80f, 17.75f}, {0.06f, 1.80f, 17.8f}}
+    };
+    u32 wg = RGB(34, 48, 66);
+    for (int i = 0; i < 2; i++)
+        for (int k = 0; k < 2; k++)
+            mesh_tri3(&pm->glass, ws[i][0], ws[i][1 + k], ws[i][2 + k], NULL, wg);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float g = (float)sd;
+        mesh_box(&pm->fus, g * 1.20f, 1.02f, 17.25f, 0.07f, 0.20f, 0.55f, glass);
+        /* engine pods, two a side under the wing root */
+        float px[2] = {3.9f, 5.9f}, pz[4] = {2.2f, -1.0f, -5.0f, -7.5f};
+        float py[4] = {-0.82f, -0.88f, -0.88f, -0.80f};
+        float prx[4] = {0.52f, 0.62f, 0.60f, 0.48f}, pry[4] = {0.60f, 0.72f, 0.70f, 0.54f};
+        for (int e = 0; e < 2; e++) {
+            mesh_tube(&pm->fus, 4, pz, py, prx, pry, 8, g * px[e], body, NULL, 0);
+            mesh_box(&pm->fus, g * px[e], -0.82f, 2.28f, 0.38f, 0.42f, 0.06f, RGB(22, 24, 26));
+            mesh_box(&pm->fus, g * px[e], -0.80f, -7.62f, 0.32f, 0.36f, 0.10f, RGB(60, 60, 64));
+        }
+        /* wing glove fairing into the fuselage */
+        float gl[4][3] = {{g * 1.2f, 0.62f, 6.4f}, {g * 2.9f, 0.62f, 6.0f}, {g * 2.9f, 0.62f, -2.5f}, {g * 1.2f, 0.62f, -3.6f}};
+        mesh_slab(&pm->fus, gl, th, body);
+        /* main gear: two struts a side */
+        float gx[2] = {3.4f, 4.6f}, gz[2] = {1.9f, -3.4f};
+        for (int k = 0; k < 2; k++) {
+            mesh_box(&pm->gear, g * gx[k], -2.1f, gz[k], 0.09f, 0.75f, 0.09f, strut);
+            mesh_box(&pm->gear, g * gx[k], -2.85f, gz[k], 0.24f, 0.55f, 0.55f, tire);
+        }
+    }
+    /* the tall swept fin and its dark tip band */
+    float fin[4][3] = {{-0.11f, 1.6f, -13.0f}, {-0.11f, 9.2f, -20.4f}, {-0.11f, 9.2f, -21.9f}, {-0.11f, 1.4f, -17.6f}};
+    float foff[3] = {0.22f, 0, 0};
+    mesh_slab(&pm->fus, fin, foff, body);
+    mesh_box(&pm->fus, 0, 9.05f, -21.2f, 0.13f, 0.10f, 0.75f, stripe);
+    /* tailplanes (the all-moving stabilisers move with pitch) */
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float g = (float)sd;
+        float t[4][3] = {{g * 1.0f, 0.50f, -15.0f}, {g * 7.8f, 0.50f, -19.3f}, {g * 7.8f, 0.50f, -20.6f}, {g * 1.0f, 0.50f, -18.2f}};
+        float tth[3] = {0, 0.16f, 0};
+        mesh_slab(&pm->elev, t, tth, body);
+        /* the swing wing, built extended (15 degrees) about its pivot at the root */
+        wing_slab(&pm->ail[sd < 0 ? 0 : 1], g * 2.9f, 0.62f, 6.0f, -2.5f, g * 20.95f, 0.48f, 1.16f, -3.24f, 0.30f, light);
+        pm->ail_hinge[sd < 0 ? 0 : 1][0] = g * 2.9f;
+        pm->ail_hinge[sd < 0 ? 0 : 1][1] = 0.62f;
+        pm->ail_hinge[sd < 0 ? 0 : 1][2] = 2.5f;
+        pm->flap_hinge[sd < 0 ? 0 : 1][0] = g * 2.9f;
+        pm->flap_hinge[sd < 0 ? 0 : 1][1] = 0.62f;
+        pm->flap_hinge[sd < 0 ? 0 : 1][2] = 2.5f;
+    }
+    /* nose gear: twin wheels */
+    mesh_box(&pm->gear, 0, -1.9f, 18.4f, 0.10f, 0.95f, 0.10f, strut);
+    mesh_box(&pm->gear, -0.34f, -2.85f, 18.4f, 0.17f, 0.55f, 0.55f, tire);
+    mesh_box(&pm->gear, 0.34f, -2.85f, 18.4f, 0.17f, 0.55f, 0.55f, tire);
+    /* hinges and lights */
+    pm->elev_hinge[0] = 0; pm->elev_hinge[1] = 0.50f; pm->elev_hinge[2] = -16.0f;
+    pm->rud_hinge[0] = 0; pm->rud_hinge[1] = 5.0f; pm->rud_hinge[2] = -18.0f;
+    pm->canopy_hinge[0] = 0; pm->canopy_hinge[1] = 1.86f; pm->canopy_hinge[2] = 18.1f;
+    pm->light_tip[0][0] = -20.9f; pm->light_tip[0][1] = 0.48f; pm->light_tip[0][2] = -1.0f;
+    pm->light_tip[1][0] = 20.9f; pm->light_tip[1][1] = 0.48f; pm->light_tip[1][2] = -1.0f;
+    pm->light_tail[0] = 0; pm->light_tail[1] = 3.0f; pm->light_tail[2] = -22.0f;
+    pm->light_top[0] = 0; pm->light_top[1] = 2.15f; pm->light_top[2] = 2.0f;
+    pm->light_bottom[0] = 0; pm->light_bottom[1] = -1.95f; pm->light_bottom[2] = 1.0f;
+    pm->light_land[0] = 0; pm->light_land[1] = -2.4f; pm->light_land[2] = 18.8f;
+    pm->span = 41.9f;
+    pm->wing_y = 0.62f;
+    pm->nprops = 0;
+    pm->has_stores = 0;
+    pm->cab_floor_y = -0.10f;
+    pm->cab_eye_h = B1B_WALK_EYE;
+    pm->cab_half_w = B1B_CAB_HALF_W;
+}
+
 static void build(PlaneModel *pm, int type)
 {
     const PlaneSpec *s = &PLANES[type];
@@ -565,6 +665,21 @@ static void build(PlaneModel *pm, int type)
         init_meshes(fm);
         build_ah64_far(fm, s);
         build_cabin(fm, s);
+        fm->built = 1;
+        return;
+    }
+    if (type == PLANE_B1B) {
+        build_b1b(pm, s);
+        pm->built = 1;
+#ifdef WARTHOG_PC
+        PlaneModel *hm = &g_hi[type];
+        init_meshes(hm);
+        build_b1b(hm, s);
+        hm->built = 1;
+#endif
+        PlaneModel *fm = &g_far[type];
+        init_meshes(fm);
+        build_b1b(fm, s);
         fm->built = 1;
         return;
     }
@@ -1112,6 +1227,7 @@ static float g_turret_az, g_turret_el;
 static const Aircraft *g_empty_ac;
 static void draw_f18_ladder(const Xform *xf);
 static void draw_ah_steps(const Xform *xf);
+static void draw_b1b_ladder(const Xform *xf);
 void model_set_empty_seat(const Aircraft *a) { g_empty_ac = a; }
 const Aircraft *model_empty_seat(void) { return g_empty_ac; }
 void model_set_turret(float az, float el) { g_turret_az = az; g_turret_el = el; }
@@ -1179,6 +1295,7 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
         }
         if (near && a->type == PLANE_A10) draw_ladder(xf);
         if (near && a->type == PLANE_F18) draw_f18_ladder(xf);
+        if (near && a->type == PLANE_B1B) draw_b1b_ladder(xf);
         if (near && a->type == PLANE_AH64 && a->on_ground) draw_ah_steps(xf);
     }
     mesh_draw(&pm->wing, xf);
@@ -1187,6 +1304,13 @@ void model_draw_plane(const Aircraft *a, const Xform *xf, int inside, float time
         Xform t;
         float sg = side ? 1.0f : -1.0f;
         float ail = sg * a->ail * 0.35f;
+        if (a->type == PLANE_B1B) {
+            /* the swing wing turns about its root pivot with the sweep lever */
+            xf_local(&t, xf, pm->ail_hinge[side][0], pm->ail_hinge[side][1], pm->ail_hinge[side][2], 1,
+                     sg * (b1b_sweep_rad() - B1B_SWEEP_MIN_DEG * 0.017453292f));
+            mesh_draw(&pm->ail[side], &t);
+            continue;
+        }
         if (a->spd_brake > 0.01f && a->type == PLANE_A10) {
             /* the A-10's speed brakes are its ailerons splitting open, top half up and bottom half down */
             float sp = a->spd_brake * 0.55f;
@@ -1531,6 +1655,12 @@ void model_board_route(int type, BoardRoute *r)
         route_line(r, AH_STEP_FOOT, AH_STEP_TOP, 1);
         return;
     }
+    if (type == PLANE_B1B) {
+        route_line(r, B1B_LAD_FOOT, B1B_LAD_TOP, -1);
+        r->len -= 0.35f;
+        r->lowered = 1;
+        return;
+    }
     if (!g_lad_built) build_ladder();
     memset(r, 0, sizeof *r);
     for (int i = 0; i < 3; i++) { r->foot[i] = g_lad_foot[i]; r->up[i] = g_lad_up[i]; r->out[i] = g_lad_out[i]; }
@@ -1569,6 +1699,34 @@ static void draw_f18_ladder(const Xform *xf)
     /* folded, it lies along the LEX pointing back; it swings down about its top */
     xf_local(&sw, &s, 0, 0, 0, 2, -(1 - smooth01(g_ladder)) * 1.5707963f);
     mesh_draw(&g_f18_lad, &sw);
+}
+
+static void build_b1b_ladder(void)
+{
+    float d[2] = {B1B_LAD_TOP[0] - B1B_LAD_FOOT[0], B1B_LAD_TOP[1] - B1B_LAD_FOOT[1]};
+    float L = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    u32 rail = RGB(150, 154, 156), rung = RGB(64, 66, 66), pad = RGB(36, 36, 36);
+    Mesh *m = &g_b1b_lad;
+    mesh_init(m, NULL, 0);
+    for (int e = -1; e <= 1; e += 2) {
+        mesh_box(m, e * 0.21f, -L / 2, 0, 0.016f, L / 2, 0.024f, rail);
+        mesh_box(m, e * 0.21f, -L + 0.02f, 0, 0.028f, 0.02f, 0.045f, pad);
+    }
+    for (float y = -0.32f; y > -L + 0.12f; y -= 0.32f) mesh_box(m, 0, y, 0, 0.21f, 0.016f, 0.024f, rung);
+    mesh_box(m, 0, 0.02f, -0.04f, 0.24f, 0.03f, 0.05f, RGB(90, 94, 96));
+    g_b1b_lad_built = 1;
+}
+
+static void draw_b1b_ladder(const Xform *xf)
+{
+    if (g_ladder <= 0.001f) return;
+    if (!g_b1b_lad_built) build_b1b_ladder();
+    float d[2] = {B1B_LAD_TOP[0] - B1B_LAD_FOOT[0], B1B_LAD_TOP[1] - B1B_LAD_FOOT[1]};
+    float tilt = atan2f(d[0], d[1]);
+    Xform s, sw;
+    lad_xf(&s, xf, B1B_LAD_TOP, tilt);
+    xf_local(&sw, &s, 0, 0, 0, 2, -(1 - smooth01(g_ladder)) * 1.5707963f);
+    mesh_draw(&g_b1b_lad, &sw);
 }
 
 static void build_ah_steps(void)

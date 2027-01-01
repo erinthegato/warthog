@@ -56,12 +56,14 @@ typedef struct {
     float range_km;            /* rough range with full tanks, used to pick jobs */
     float value;               /* repair costs are a share of this ($) */
     int heli;                  /* 1 = a helicopter: heli.c flies it (rotor, collective, hover) */
+    int sweep;                 /* 1 = swing wings (the B-1B): swept in the model and shown in the cockpit */
 } PlaneSpec;
 
-#define NUM_PLANES 3
+#define NUM_PLANES 4
 #define PLANE_A10 0
 #define PLANE_F18 1
 #define PLANE_AH64 2
+#define PLANE_B1B 3
 /* the throttle past this lights the afterburners (planes that have them) */
 #define AB_DETENT 0.95f
 extern const PlaneSpec PLANES[NUM_PLANES];
