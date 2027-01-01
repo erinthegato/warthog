@@ -1127,7 +1127,7 @@ static void pause_input(const Input *in)
         if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) game_back_to_cockpit();
         else game_start_walk();
         break;
-    case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.mode = M_MAP; break;
+    case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.map_page = 0; G.mode = M_MAP; break;
     case P_SETTINGS: ui_settings_open(M_PAUSE); break;
     case P_HELP: help_from = M_PAUSE; G.mode = M_HELP; break;
     case P_SAVE: game_save(); toast(C_GOOD, "Game saved"); G.mode = G.back_mode; break;
@@ -1397,6 +1397,7 @@ static uint32_t g_map_seed;
 static px16 g_map_lo[MAP_W * MAP_H];
 
 int ui_wants_map(void) { return G.mode == M_MAP; }
+int ui_map_page(void) { return G.map_page; }   /* 0 = world map, 1 = airport map */
 
 static void map_to_screen(double x, double z, float *sx, float *sy)
 {
@@ -1518,8 +1519,11 @@ void ui_map_image(void)
 /* tests: the map picture, MAP_W x MAP_H pixels */
 const uint16_t *ui_map_pixels(void) { return g_map_lo; }
 
+static void airport_map_draw(void);
+
 static void map_draw(void)
 {
+    if (G.map_page == 1) { airport_map_draw(); return; }   /* the airport diagram is page 2 */
     char buf[128];
     map_airports();
     double span = MAP_SPAN[G.map_zoom];
@@ -1584,7 +1588,7 @@ static void map_draw(void)
         /* a free-flight job's destination is only on the map while there is one */
         if (G.job.active) { gfx_ring(lx + 7, ly + 8, 7, 2, C_GOOD); gfx_text(lx + 20, ly, 14, C_DIM, "your job"); }
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 15, C_DIM, "Left stick or drag: move   up/down or L/R: zoom   Triangle: centre   O: back");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 15, C_DIM, "Stick/drag: move  up/down: zoom  L/R: airport map  Triangle: centre  O: back");
 }
 
 static void map_input(const Input *in)
@@ -1592,6 +1596,18 @@ static void map_input(const Input *in)
     static int dragging;
     static float lx, ly;
     static double hold_x, hold_z, shown_x = 1e30, shown_z = 1e30;
+    /* L / R turn between the world map and the airport map; they never zoom */
+    int page0 = G.map_page;
+    if (in->pressed & BTN_R) G.map_page = (G.map_page + 1) % 2;
+    if (in->pressed & BTN_L) G.map_page = (G.map_page + 1) % 2;
+    if (G.map_page != page0) { audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f); return; }
+    if (G.map_page == 1) {   /* airport map: only back (and the focus stay on the current field) */
+        if (in->pressed & (BTN_CIRCLE | BTN_START)) {
+            if (G.back_mode == M_FLY || G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) G.mode = G.back_mode;
+            else G.mode = M_PAUSE;
+        }
+        return;
+    }
     double span = MAP_SPAN[G.map_zoom];
     /* the map sits on whole picture pixels (4 screen pixels across). If something else moved the
        map (opening it, Triangle, the rooms), start again from there */
@@ -1608,8 +1624,8 @@ static void map_input(const Input *in)
         }
         dragging = 1; lx = in->tx; ly = in->ty;
     } else dragging = 0;
-    if ((in->pressed & (BTN_UP | BTN_L)) && G.map_zoom > 0) G.map_zoom--;
-    if ((in->pressed & (BTN_DOWN | BTN_R)) && G.map_zoom < 4) G.map_zoom++;
+    if ((in->pressed & BTN_UP) && G.map_zoom > 0) G.map_zoom--;
+    if ((in->pressed & BTN_DOWN) && G.map_zoom < 4) G.map_zoom++;
     if (in->pressed & BTN_TRIANGLE) here_pos(&hold_x, &hold_z);
     /* round to whole picture pixels and keep what is left for the next frame, so a slow drag
        still moves the map */
@@ -2055,7 +2071,6 @@ static const HelpPage HELP[] = {
         "The car by the jet drives to the main base:",
         "Shift: go    Ctrl: brake    Enter: get out",
         "Back to the jet: pause > Back to the cockpit"}},
-    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the game",
@@ -2128,7 +2143,6 @@ static const HelpPage HELP[] = {
         "In the cockpit: tap a switch to flip it, tap a knob's left or right side",
         "Tap a cockpit screen to zoom it, tap outside it to close it",
         "The right stick turns the pod while its screen is zoomed"}},
-    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
@@ -2136,14 +2150,13 @@ static const HelpPage HELP[] = {
 };
 #endif
 #define HELP_PAGES ((int)(sizeof HELP / sizeof HELP[0]))
-#define HELP_MAP_TAB (HELP_PAGES - 2)   /* MAP: the airport diagram, just before Credits */
 #define HELP_TAB_Y 58
 #define HELP_TAB_H 44
 static int help_page;
 
 static float help_tab_x(int i) { return 40 + i * (SCREEN_W - 80) / (float)HELP_PAGES; }
 
-/* ---- the MAP tab: a top-down diagram of the airfield you are at ----
+/* ---- the airport map page (world map menu, page 2): a top-down diagram of the airfield you are at ----
  * The goal is the same field the tower and ATIS use (the nearest airport within radio range). It is
  * drawn from the airport's real runway length, width and heading, the apron, and the main base's
  * taxi lane and turn-offs (scene.c and traffic.c). The forward strip and any other field have no
@@ -2223,7 +2236,7 @@ static int airport_map_field(Airport *ap)
 static void airport_map_draw(void)
 {
     float px0 = 46, px1 = SCREEN_W - 46;
-    float py0 = HELP_TAB_Y + HELP_TAB_H + 8, py1 = SCREEN_H - 56;
+    float py0 = 52, py1 = SCREEN_H - 56;
     char buf[128];
     gfx_rect(px0, py0, px1 - px0, py1 - py0, RGBA(6, 12, 22, 245));
     gfx_frame(px0, py0, px1 - px0, py1 - py0, 1.5f, RGBA(120, 140, 160, 120));
@@ -2359,6 +2372,11 @@ static void airport_map_draw(void)
             gfx_text_r(px1 - 14, ly, 12, C_WARN, buf);
         }
     }
+    #ifdef WARTHOG_PC
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "Map 2 of 2: airport     L / R: world map     Esc: back");
+    #else
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "Map 2 of 2: airport     L / R: world map     O: back");
+    #endif
 }
 
 static void help_draw(void)
@@ -2375,9 +2393,7 @@ static void help_draw(void)
         if (w > tw - 14) size *= (tw - 14) / w;
         gfx_text_c(x + tw / 2, HELP_TAB_Y + HELP_TAB_H / 2 - size * 0.55f, size, on ? C_TEXT : C_DIM, HELP[i].tab);
     }
-    if (help_page == HELP_MAP_TAB) {
-        airport_map_draw();
-    } else {
+    {
         const HelpPage *pg = &HELP[help_page];
         float y = HELP_TAB_Y + HELP_TAB_H + 18;
         for (int i = 0; i < 13 && pg->lines[i]; i++) {

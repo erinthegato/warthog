@@ -1307,7 +1307,7 @@ static int hud_button(int b)
         if (game_can_walk()) game_start_walk();
         else toast(RGB(255, 210, 120), "Stop the plane to walk (or use the autopilot in an airliner)");
         return 1;
-    case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; return 1;
+    case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; G.map_page = 0; return 1;
     case HB_MENU: open_pause(); return 1;
     case HB_NVG:
         G.nvg = !G.nvg;
@@ -2866,6 +2866,7 @@ void game_init(void)
     G.mode = M_TITLE;
     G.title_cursor = 0;
     G.map_zoom = 1;
+    G.map_page = 0;
     title_demo_setup();
 }
 
