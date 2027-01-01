@@ -44,6 +44,7 @@ add_executable(${PROJECT_NAME}
   src/a10_data.c
   src/f18_data.c
   src/ah64_data.c
+  src/b1b.c
   src/heli.c
   src/gunner.c
   src/carrier.c

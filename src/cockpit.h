@@ -31,6 +31,9 @@ enum {
     ACT_HOOK,                          /* the F/A-18E's tailhook handle */
     ACT_LAUNCH,                        /* fire the carrier's catapult (full power first) */
     ACT_LAD,                           /* the F/A-18E's big centre screen (delta = which half): next page */
+    /* the B-1B Lancer */
+    ACT_B1_SWEEP,                      /* swing wing sweep lever: 15..67.5 degrees */
+    ACT_B1_BAY,                        /* weapon bay doors: open or closed */
     ACT_PANEL0,                        /* ACT_PANEL0 + SW_...: a switch, knob or handle of panels.h */
     ACT_COUNT = ACT_PANEL0 + SW_COUNT
 };

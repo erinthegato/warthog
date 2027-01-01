@@ -16,6 +16,7 @@
 #include "../src/heli.h"
 #include "../src/gunner.h"
 #include "../src/audio.h"
+#include "../src/b1b.h"
 #include "../src/cockpit.h"
 #include "../src/cdu.h"
 #include "../src/r3d.h"
@@ -231,6 +232,91 @@ static void heli_physics_test(const Airport *ap)
 }
 
 
+/* the B-1B Lancer from the main menu: cold on the ramp, started, the swing wing and the weapon bay,
+ * ready on the main base runway, in flight on autopilot, and the walkable cockpit and cabin */
+static void b1b_test(void)
+{
+    printf("b1b\n");
+    int assist0 = G.set.assist;
+    G.set.assist = 0;
+    Aircraft *a = &G.ac;
+    game_enter_title();
+    run(0.2f);
+    int r = ui_title_row("B-1B Lancer");
+    CHECK(r >= 0, "the main menu should have a B-1B Lancer row");
+    if (r < 0) return;
+    clear_toasts();
+    tap(SCREEN_W / 2, 148 + r * 30 + 15);
+    run(0.5f);
+    CHECK(G.mode == M_FLY && G.practice == PR_B1B && a->type == PLANE_B1B, "B-1B Lancer puts you in the B-1B (mode %d type %d)", G.mode, a->type);
+    if (a->type != PLANE_B1B) return;
+    CHECK(a->on_ground && a->eng_state[0] == SYS_OFF && a->eng_state[1] == SYS_OFF && !panels_dc(a),
+          "the B-1B waits cold and dark on the ramp");
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(1);
+    snap("354_b1b_cold_ramp");
+    game_action(ACT_ENGINE, 0);
+    float t = 0;
+    while (t < 200 && !(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN && !G.autostart)) { frame(); t += 1.0f / 60; }
+    printf("  B-1B start-up: %.0f s\n", t);
+    CHECK(a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN, "START brings the B-1B's engines up (%.0f s)", t);
+    CHECK(a->on_ground && ac_speed(a) < 0.5f, "the B-1B stays put on the ramp while it starts");
+    /* swing wing and weapon bay */
+    float sw0 = b1b_sweep_deg();
+    b1b_reset();
+    game_action(ACT_B1_SWEEP, 1);
+    CHECK(b1b_sweep_deg() > sw0, "the wing sweep lever sweeps the wings (%.1f -> %.1f deg)", sw0, b1b_sweep_deg());
+    game_action(ACT_B1_BAY, 0);
+    CHECK(b1b_bay_open(), "the weapon bay switch opens the bay doors");
+    game_action(ACT_B1_BAY, 0);
+    CHECK(!b1b_bay_open(), "and closes them again");
+    b1b_reset();
+    /* ready on the main base runway */
+    game_place_ready(PLANE_B1B);
+    run(0.6f);
+    Airport ap;
+    world_start_airport(&ap);
+    double along, across;
+    airport_local(&ap, a->x, a->z, &along, &across);
+    printf("  B-1B runway: %.0f m long, needs %.0f m, at %.0f along %.0f across\n", ap.len, PLANES[PLANE_B1B].runway_need, along, across);
+    CHECK(a->type == PLANE_B1B && a->on_ground && !a->crashed && a->eng_state[0] == SYS_RUN, "the B-1B sits ready on the main base runway");
+    CHECK(ap.len >= PLANES[PLANE_B1B].runway_need, "the main base runway is long enough for the B-1B (%.0f m)", ap.len);
+    G.cam = CAM_CHASE; G.cam_shown = CAM_CHASE; G.chase_hdg = a->heading;
+    run(1);
+    snap("354_b1b_runway_chase");
+    G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
+    run(0.6f);
+    snap("354_b1b_orbit");
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    run(0.4f);
+    snap("354_b1b_cockpit");
+    /* in flight on autopilot: walk the cockpit and cabin */
+    a->on_ground = 0; a->park_brake = 0; a->gear_down = 0; a->gear = 0; a->flaps = 0;
+    a->y = world_height(a->x, a->z) + 900;
+    rot_from_hpb(a->rot, a->heading, 0, 0);
+    memset(a->rate, 0, sizeof a->rate);
+    for (int k = 0; k < 3; k++) a->vel[k] = a->rot[6 + k] * 250;
+    a->throttle = 0.7f; a->ap_on = 0;
+    ac_ap_engage(a, 1);
+    run(0.5f);
+    CHECK(!a->on_ground && a->ap_on && game_can_walk(), "in flight on autopilot the B-1B can be walked");
+    game_start_walk();
+    run(0.3f);
+    CHECK(G.mode == M_CABIN, "X in flight opens the walkable cockpit (mode %d)", G.mode);
+    snap("354_b1b_cabin_pilot");
+    G.cab_x = 0; G.cab_z = 12.2f; G.cab_yaw = 0; G.look_pitch = 0;
+    run(0.3f);
+    snap("354_b1b_cabin_back");
+    G.cab_x = 0; G.cab_z = 16.0f; G.cab_yaw = 0;
+    run(0.3f);
+    CHECK(G.walk_target == WT_PLANE && strstr(G.walk_prompt, "cockpit") != NULL, "near the front of the cabin: '%s'", G.walk_prompt);
+    press(BTN_CROSS);
+    run(0.3f);
+    CHECK(G.mode == M_FLY, "X goes back to the cockpit (mode %d)", G.mode);
+    G.set.assist = assist0;
+    clear_toasts();
+}
+
 /* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
 static void apache_cockpit_test(void);
 static void apache_gunner_test(void);
@@ -245,7 +331,7 @@ static void apache_test(void)
     CHECK(r >= 0, "the main menu should have an Apache row");
     if (r < 0) return;
     clear_toasts();
-    tap(SCREEN_W / 2, 156 + r * 34 + 17);
+    tap(SCREEN_W / 2, 148 + r * 30 + 15);
     run(0.5f);
     Aircraft *a = &G.ac;
     CHECK(G.mode == M_FLY && G.practice == PR_APACHE && a->type == PLANE_AH64, "Apache should put you in the AH-64D (mode %d type %d)", G.mode, a->type);
@@ -380,7 +466,7 @@ static void carrier_test(void)
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
     clear_toasts();
-    tap(SCREEN_W / 2, 156 + cr * 34 + 17);
+    tap(SCREEN_W / 2, 148 + cr * 30 + 15);
     run(0.5f);
     Aircraft *a = &G.ac;
     CHECK(G.mode == M_FLY && G.practice == PR_CARRIER, "Carrier should put you in the jet (mode %d)", G.mode);
@@ -2829,14 +2915,14 @@ static int radio_said(const char *who, const char *text);
  * it, and the Apache's footholds up to its door; seen from beside the plane, then from your eyes */
 static void board_types_test(void)
 {
-    printf("boarding the A-10, the F-18 and the Apache\n");
-    static const int TYPES[3] = {PLANE_A10, PLANE_F18, PLANE_AH64};
-    static const char *NAME[3] = {"a10", "f18", "ah64"};
+    printf("boarding the A-10, the F-18, the Apache and the B-1B\n");
+    static const int TYPES[4] = {PLANE_A10, PLANE_F18, PLANE_AH64, PLANE_B1B};
+    static const char *NAME[4] = {"a10", "f18", "ah64", "b1b"};
     Aircraft *a = &G.ac;
     G.env.time = env_day(&G.env) * 86400.0 + 10.5 * 3600.0;
     game_new();
     run(0.5f);
-    for (int ti = 0; ti < 3; ti++) {
+    for (int ti = 0; ti < 4; ti++) {
         int type = TYPES[ti];
         if (a->type != type) CHECK(game_switch_plane(type), "%s can be picked at the main base", NAME[ti]);
         run(0.5f);
@@ -3339,7 +3425,7 @@ static void mig_f18_test(void)
     CHECK(cr >= 0, "the main menu should have a Carrier row");
     if (cr < 0) return;
     clear_toasts();
-    tap(SCREEN_W / 2, 156 + cr * 34 + 17);
+    tap(SCREEN_W / 2, 148 + cr * 30 + 15);
     run(0.5f);
     CHECK(a->type == PLANE_F18 && carrier_active(), "Carrier puts you in the Super Hornet at sea (type %d)", a->type);
     if (a->type != PLANE_F18 || !carrier_active()) return;
@@ -3429,7 +3515,7 @@ static void mig_apache_test(void)
     CHECK(r >= 0, "the main menu should have an Apache row");
     if (r < 0) return;
     clear_toasts();
-    tap(SCREEN_W / 2, 156 + r * 34 + 17);
+    tap(SCREEN_W / 2, 148 + r * 30 + 15);
     run(0.5f);
     CHECK(a->type == PLANE_AH64, "Apache puts you in the AH-64D (type %d)", a->type);
     if (a->type != PLANE_AH64) return;
@@ -7206,7 +7292,7 @@ static int pits_hidden(int type, int verbose)
 
 static void pits_survey(void)
 {
-    static const char *TN[NUM_PLANES] = {"a10", "f18", "ah64"};
+    static const char *TN[NUM_PLANES] = {"a10", "f18", "ah64", "b1b"};
     static const struct { float yaw, pit; const char *what; } V[] = {
         {0, -0.15f, "front"}, {0, -0.55f, "panel"}, {-0.75f, -0.7f, "left_console"}, {0.75f, -0.7f, "right_console"},
         {-1.35f, -0.45f, "left_back"}, {1.35f, -0.45f, "right_back"}, {0, 0.35f, "up"}, {0, -0.95f, "low"}};
@@ -7297,12 +7383,12 @@ int main(int argc, char **argv)
         CHECK(tr >= 0 && fr >= 0 && ui_title_row("Settings") >= 0 && ui_title_row("Controls") >= 0,
               "the main menu should list Training, Free flight, Settings and Controls");
         CHECK(ui_title_row(had_save ? "New campaign" : "Campaign") >= 0, "the main menu should start a campaign");
-        tap(SCREEN_W / 2, 156 + tr * 34 + 17);
+        tap(SCREEN_W / 2, 148 + tr * 30 + 15);
         CHECK(G.mode == M_TRAIN && G.practice == PR_TRAIN, "Training on the main menu should open the lesson list (mode %d)", G.mode);
         snap("01b_training_from_menu");
         press(BTN_CIRCLE);
         CHECK(G.mode == M_TITLE && G.practice == PR_NONE, "O on the lesson list should go back to the main menu (mode %d)", G.mode);
-        tap(SCREEN_W / 2, 156 + fr * 34 + 17);
+        tap(SCREEN_W / 2, 148 + fr * 30 + 15);
         run(2);
         CHECK(G.mode == M_FLY && G.practice == PR_FREE, "Free flight should put you in the jet (mode %d)", G.mode);
         CHECK(!G.ac.on_ground && G.ac.y - world_height(G.ac.x, G.ac.z) > 200, "Free flight should start in the air");
@@ -7345,6 +7431,11 @@ int main(int argc, char **argv)
     G.set.crew = 0;   /* the older checks want the loadout and fuel done at once; crew_test turns the crew on */
     if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "apache")) {
         apache_test();
+        printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+    if (getenv("WARTHOG_ONLY") && !strcmp(getenv("WARTHOG_ONLY"), "b1b")) {
+        b1b_test();
         printf(failures ? "\n%d problem(s)\n" : "\nall checks passed\n", failures);
         return failures ? 1 : 0;
     }
@@ -8091,6 +8182,7 @@ int main(int argc, char **argv)
     cold_ramp_test(&ap);
     pits_survey();
     board_types_test();
+    b1b_test();
     two_aircraft_tests(&ap);
 
     if (timing_scenes) printf("  TIME average over %d pictures: %.3f ms\n", timing_scenes, timing_total / timing_scenes);

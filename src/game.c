@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "testlog.h"
 #include "game.h"
+#include "b1b.h"
 #include "career.h"
 #include "weapons.h"
 #include "heli.h"
@@ -356,7 +357,7 @@ int game_load(void)
     env_init(&G.env, d.env_time);
     G.env.mode = G.set.weather;
     G.money = d.money; G.points = d.points; G.deliveries = d.deliveries;
-    G.unlocked = d.unlocked | 1u | (1u << PLANE_F18) | (1u << PLANE_AH64);   /* the Hornet and the Apache are in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
+    G.unlocked = d.unlocked | 1u | (1u << PLANE_F18) | (1u << PLANE_AH64) | (1u << PLANE_B1B);   /* the Hornet and the Apache are in the main base's hangar from the start */ G.job = d.job; G.home_cell = d.home_cell;
     G.tc_idx = 0;
     G.mode = M_FLY;
     G.board_n = 0;
@@ -397,7 +398,8 @@ int game_can_walk(void)
     if (G.ac.crashed == CRASH_LANDED) return 1;   /* a crash landing: climb out and look */
     if (G.ac.crashed || eject_active()) return 0;
     if (ac_stopped(&G.ac)) return 1;
-    return s->cabin && G.ac.ap_on && !G.ac.on_ground;
+    if (s->cabin && G.ac.ap_on && !G.ac.on_ground) return 1;
+    return s->sweep && G.ac.ap_on && !G.ac.on_ground;   /* the B-1B: walk its cockpit and cabin in flight */
 }
 
 float fuel_price(const Airport *ap)
@@ -479,7 +481,7 @@ static void go_cold(void)
  * others cold and dark beside it, further down the line (clear of the AI jets' parking row): the
  * A-10 and the Apache, and on Gull Coast, with the sea next door, the Super Hornet too. Walk up to
  * one and it's yours instead; the one you leave stays parked in its place */
-#define MAX_PARK 2
+#define MAX_PARK 3
 static Aircraft g_park[MAX_PARK];
 static int g_walk_park;   /* which one the walk prompt is for */
 #define PARK_GAP 34.0     /* metres down the flight line: the A-10's wings and the Apache's rotor clear */
@@ -488,10 +490,11 @@ static void park_partner(const Airport *ap)
 {
     g_park_on = 0;
     if (!ap || !airport_has_base(ap) || G.practice) return;
-    int types[3], nt = 0;
+    int types[4], nt = 0;
     types[nt++] = PLANE_A10;
     types[nt++] = PLANE_AH64;
     if (world_map() == MAP_COAST) types[nt++] = PLANE_F18;
+    types[nt++] = PLANE_B1B;
     AirportSpot r = airport_spot_ramp(ap);
     int slot = 0;
     for (int i = 0; i < nt && g_park_on < MAX_PARK; i++) {
@@ -556,7 +559,7 @@ static int inside_parked(double x, double z, float pad)
     return 0;
 }
 
-static const char *short_name(int type) { return type == PLANE_AH64 ? "Apache" : type == PLANE_F18 ? "Super Hornet" : PLANES[type].name; }
+static const char *short_name(int type) { return type == PLANE_AH64 ? "Apache" : type == PLANE_F18 ? "Super Hornet" : type == PLANE_B1B ? "B-1B" : PLANES[type].name; }
 
 int game_take_parked(void)
 {
@@ -619,7 +622,7 @@ void game_new(void)
     G.money = 600;
     G.points = 0;
     G.deliveries = 0;
-    G.unlocked = 1 | (1u << PLANE_F18) | (1u << PLANE_AH64);
+    G.unlocked = 1 | (1u << PLANE_F18) | (1u << PLANE_AH64) | (1u << PLANE_B1B);
     memset(&G.job, 0, sizeof G.job);
     G.tc_idx = 0;
     G.board_n = 0;
@@ -668,8 +671,8 @@ void game_practice(int kind)
     Airport ap;
     world_start_airport(&ap);
     carrier_reset();
-    place_at(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : PLANE_A10, 0.8f,
-             kind == PR_CARRIER || kind == PR_APACHE);   /* the Apache and the Hornet wait on the ramp */
+    place_at(&ap, kind == PR_CARRIER ? PLANE_F18 : kind == PR_APACHE ? PLANE_AH64 : kind == PR_B1B ? PLANE_B1B : PLANE_A10, 0.8f,
+             kind == PR_CARRIER || kind == PR_APACHE || kind == PR_B1B);   /* the Apache, the Hornet and the B-1B wait on the ramp */
     weapons_reset();
     eject_reset();
     campaign_new();              /* a quiet front: no sortie runs, nothing is saved */
@@ -709,6 +712,10 @@ void game_practice(int kind)
         /* the Apache cold and dark on the ramp; the war's front is quiet */
         go_cold();
         toast(RGB(200, 230, 255), "The Apache is cold and dark on the ramp: battery on (right console), then start it up.");
+    } else if (kind == PR_B1B) {
+        /* the B-1B cold on the ramp at the main base */
+        go_cold();
+        toast(RGB(200, 230, 255), "The B-1B is cold and dark on the ramp: battery on (right console), then start its four engines (START L and R).");
     } else if (kind == PR_CARRIER) {
         /* the Super Hornet cold on the carrier's deck, out at sea off the main base */
         if (carrier_place(ap.x, ap.z)) carrier_spawn_deck(&G.ac);
@@ -745,9 +752,9 @@ void game_recover(void)
         return;
     }
     /* the same type you were flying, if it is yours to fly; else the A-10 */
-    int type = G.practice == PR_APACHE ? PLANE_AH64 : G.ac.type;
+    int type = G.practice == PR_APACHE ? PLANE_AH64 : G.practice == PR_B1B ? PLANE_B1B : G.ac.type;
     if (type < 0 || type >= NUM_PLANES || (!G.practice && !(G.unlocked & (1u << type)))) type = PLANE_A10;
-    if (G.practice && G.practice != PR_APACHE) type = PLANE_A10;
+    if (G.practice && G.practice != PR_APACHE && G.practice != PR_B1B) type = PLANE_A10;
     place_cold_on_ramp(&ap, type, 0.8f);
     replay_end();
     eject_reset();
@@ -1114,6 +1121,14 @@ void game_action(int act, int delta)
         else toast(RGB(255, 210, 120), "The catapult button works when the jet is hooked to the catapult");
         break;
     case ACT_LAD: cockpit_lad_next(delta); break;
+    case ACT_B1_SWEEP:
+        b1b_sweep_step(delta ? delta : 1);
+        toast(RGB(200, 230, 255), "Wing sweep %d degrees", (int)(b1b_sweep_deg() + 0.5f));
+        break;
+    case ACT_B1_BAY:
+        b1b_bay_toggle();
+        toast(RGB(200, 230, 255), "Weapon bay doors %s", b1b_bay_open() ? "opening" : "closing");
+        break;
     case ACT_WPN_NEXT: weapons_next(); break;
     case ACT_MASTER_ARM: weapons_set_armed(!weapons_armed()); break;
     case ACT_AP:
@@ -1169,7 +1184,7 @@ void game_action(int act, int delta)
     switch (act) {
     case ACT_ENGINE: case ACT_START_L: case ACT_START_R: case ACT_AP: case ACT_AP_NAV:
     case ACT_MCAUTION: case ACT_MFD_OSB: case ACT_CDU_KEY: case ACT_WPN_NEXT: case ACT_MASTER_ARM: case ACT_FLARE: case ACT_TOTRIM:
-    case ACT_LAUNCH: case ACT_LAD:
+    case ACT_LAUNCH: case ACT_LAD: case ACT_B1_BAY:
         audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f); break;
     case ACT_PANEL0 + KN_UHF_VOL: case ACT_PANEL0 + KN_DEFOG:
         audio_play(SND_CLICK_KNOB, 0.5f, 1.0f); break;
@@ -1194,8 +1209,8 @@ const char *game_start_hint(void)
     const Aircraft *a = &G.ac;
     if (a->crashed || G.autostart) return NULL;
     if (a->eng_state[0] == SYS_RUN && a->eng_state[1] == SYS_RUN) {
-        if (a->on_ground && a->apu_sw) return "Engines running: APU off, close the canopy";
-        if (a->on_ground && a->canopy_open) return "Close the canopy (square), then D-pad up for power";
+        if (a->on_ground && a->apu_sw) return a->type == PLANE_B1B ? "Engines running: APU off, then D-pad up for power" : "Engines running: APU off, close the canopy";
+        if (a->on_ground && a->canopy_open && a->type != PLANE_B1B) return "Close the canopy (square), then D-pad up for power";
         return NULL;
     }
     if (!a->on_ground) return NULL;
@@ -1248,7 +1263,7 @@ static void autostart_update(float dt)
         return;   /* this one is still spinning up */
     }
     if (a->apu_sw) { pad_action(ACT_APU, 0); return; }
-    if (a->canopy_open && a->ias < 25) { pad_action(ACT_CANOPY, 0); return; }
+    if (a->canopy_open && a->type != PLANE_B1B && a->ias < 25) { pad_action(ACT_CANOPY, 0); return; }
     G.autostart = 0;
     toast(RGB(150, 255, 170), "Ready to taxi: D-pad up for power");
 }
@@ -1718,9 +1733,15 @@ void game_start_walk(void)
         G.autostart = 0;
         G.mode = M_WALK;
     } else {
-        G.cab_x = 0;
-        G.cab_z = s->cabin_front - 1.0f;
-        G.cab_yaw = PI_F;
+        if (a->type == PLANE_B1B) {   /* start in the pilot's seat, looking forward */
+            G.cab_x = B1B_EYE_X;
+            G.cab_z = B1B_EYE_Z - 0.12f;
+            G.cab_yaw = 0;
+        } else {
+            G.cab_x = 0;
+            G.cab_z = s->cabin_front - 1.0f;
+            G.cab_yaw = PI_F;
+        }
         G.mode = M_CABIN;
     }
 }
@@ -2433,6 +2454,8 @@ static void cabin_update(const Input *in, float dt)
         if (b == HB_HUB || b == HB_TIME || b == HB_MAP || b == HB_MENU || b == HB_NVG) { hud_button(b); return; }
         if (b == HB_WALK) { game_back_to_cockpit(); return; }
     }
+    int b1 = G.ac.type == PLANE_B1B;
+    if (b1) view_cockpit_input(in, dt);   /* touching the B-1B's switches works while walking too */
     float fwd = -dead(in->ly, 0.15f), side = dead(in->lx, 0.15f);
     if (in->held & BTN_UP) fwd = 1;
     if (in->held & BTN_DOWN) fwd = -1;
@@ -2446,18 +2469,25 @@ static void cabin_update(const Input *in, float dt)
     G.cab_x += (cy * side + sy * fwd) * speed * dt;
     G.cab_z += (cy * fwd - sy * side) * speed * dt;
     float hw = pm->cab_half_w - 0.35f;
+    float front = s->cabin_front - 0.4f, back = s->cabin_back + 0.6f;
+    if (b1) { hw = B1B_CAB_HALF_W - 0.38f; front = B1B_CAB_FRONT - 0.12f; back = B1B_CAB_BACK + 0.25f; }
     if (G.cab_x > hw) G.cab_x = hw;
     if (G.cab_x < -hw) G.cab_x = -hw;
-    if (G.cab_z > s->cabin_front - 0.4f) G.cab_z = s->cabin_front - 0.4f;
-    if (G.cab_z < s->cabin_back + 0.6f) G.cab_z = s->cabin_back + 0.6f;
+    if (G.cab_z > front) G.cab_z = front;
+    if (G.cab_z < back) G.cab_z = back;
+    if (b1 && G.cab_z > 15.45f) {
+        /* in the cockpit part: keep to the aisle between the pilot's and co-pilot's seats */
+        if (G.cab_x > 0.17f) G.cab_x = 0.17f;
+        if (G.cab_x < -0.17f) G.cab_x = -0.17f;
+    }
     if (fwd != 0 || side != 0) G.walk_phase += dt * 6;
     else G.walk_phase = 0;
     G.walk_target = WT_NONE;
     G.walk_prompt[0] = 0;
-    if (G.cab_z > s->cabin_front - 1.3f) {
+    if (G.cab_z > (b1 ? 15.9f : s->cabin_front - 1.3f)) {
         G.walk_target = WT_PLANE;
         snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Back to the cockpit");
-    } else if (G.job.active && G.job.kind == JOB_PAX) {
+    } else if (!b1 && G.job.active && G.job.kind == JOB_PAX) {
         G.walk_target = WT_TALK;
         snprintf(G.walk_prompt, sizeof G.walk_prompt, "X: Talk to a passenger");
     }

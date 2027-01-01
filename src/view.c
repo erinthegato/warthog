@@ -2,6 +2,7 @@
  * and drawing the 3D picture for each frame */
 #include <math.h>
 #include <string.h>
+#include "b1b.h"
 #include "game.h"
 #include "weapons.h"
 #include "eject.h"
@@ -460,7 +461,13 @@ void view_update(const Input *in, float dt)
         plane_xf(a, &xf);
         float bob = sinf(G.walk_phase) * 0.03f;
         double x, y, z;
-        ac_to_world(a, G.cab_x, pm->cab_floor_y + pm->cab_eye_h + bob, G.cab_z, &x, &y, &z);
+        float eye_h = pm->cab_eye_h;
+        if (a->type == PLANE_B1B) {
+            /* in the cockpit part you are in a seat; further back you stand and walk */
+            float k = clampf((15.6f - G.cab_z) / 0.4f, 0.0f, 1.0f);
+            eye_h = B1B_EYE_Y + (B1B_WALK_EYE - B1B_EYE_Y) * k;
+        }
+        ac_to_world(a, G.cab_x, pm->cab_floor_y + eye_h + bob, G.cab_z, &x, &y, &z);
         xf_local(&v1, &xf, 0, 0, 0, 1, G.cab_yaw);
         xf_local(&v2, &v1, 0, 0, 0, 0, G.look_pitch);
         cam_from_xf(&v2, x, y, z, 1.15f, 0.05f);
@@ -560,6 +567,8 @@ void view_update(const Input *in, float dt)
 
 int view_in_cockpit(void)
 {
+    if (G.mode == M_CABIN && G.ac.type == PLANE_B1B)
+        return !G.ac.crashed || G.ac.crashed == CRASH_SLIDE;   /* walking the B-1B: its switches still work */
     return G.mode == M_FLY && G.cam != CAM_CINEMA && G.cam_shown == CAM_COCKPIT && (!G.ac.crashed || G.ac.crashed == CRASH_SLIDE);
 }
 
@@ -650,8 +659,23 @@ void view_draw(void)
         model_draw_plane(a, &xf, 1, G.time_real);
         r3d_flush();
         r3d_clear_depth();
-        int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
-        model_draw_cabin(a, &xf, pax, G.cab_z);
+        if (a->type == PLANE_B1B) {
+            /* the B-1B's walkable cockpit and cabin: the same cockpit as from the seat, seen from
+             * wherever you have walked to */
+            CockpitInfo ci;
+            memset(&ci, 0, sizeof ci);
+            ci.metric = G.set.units;
+            ci.tc = game_tc();
+            ci.daylight = env_light(&G.env, a->x, a->z);
+            ci.autostart = G.autostart;
+            ci.master_caution = G.master_caution;
+            ci.armed = weapons_armed();
+            cockpit_draw(a, &xf, &ci, g_dt);
+            rain_draw_glass(a, &xf);
+        } else {
+            int pax = G.job.active && G.job.kind == JOB_PAX ? G.job.pax : 0;
+            model_draw_cabin(a, &xf, pax, G.cab_z);
+        }
     } else if ((m == M_FLY && G.cam_shown == CAM_COCKPIT && (!a->crashed || a->crashed == CRASH_SLIDE)) || (m == M_BOARD && G.board_phase >= B_STRAP) ||
                (m == M_BOARD && G.board_phase == B_STEPIN && board_over_pit())) {
         /* stepping over the sill you look down into the cockpit from above: the whole jet first,
