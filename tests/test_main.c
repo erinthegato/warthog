@@ -318,13 +318,18 @@ static void b1b_test(void)
 }
 
 /* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
+static int tap_action(int act);
+static void tap_osb(int i);
+static void file_gone(const char *name);
 static void apache_cockpit_test(void);
+static void apache_pod_test(void);
 static void apache_gunner_test(void);
 static void apache_test(void)
 {
     printf("apache\n");
     int assist0 = G.set.assist;
     G.set.assist = 0;   /* easy flying */
+    file_gone("save.bin");   /* no old save: the practice world is the fixed one, the same every run */
     G.mode = M_TITLE;
     run(0.2f);
     int r = ui_title_row("Apache (AH-64D)");
@@ -387,8 +392,51 @@ static void apache_test(void)
     G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
     run(0.5f);
     snap("324_apache_hover_orbit");
+    apache_pod_test();
     apache_gunner_test();
     G.set.assist = assist0;
+}
+
+/* the Apache's nose pod on the existing TGP page: zoom the side screen, pick TGP from the
+ * page selector, live white-hot picture, zoom, lock the vehicle in the cross, back to the pages */
+static void apache_pod_test(void)
+{
+    int cam = G.cam, shown = G.cam_shown;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    weapons_set_armed(0);
+    weapons_set_lock(-1);
+    CHECK(tgp_have(), "the Apache should always have its nose pod (TADS)");
+    CHECK(tap_action(ACT_MFD_R), "right screen on view for the Apache's TGP page");
+    tap_osb(3);
+    CHECK(cockpit_mfd_page(1) == PG_TGP, "the TGP button should select the TGP page (%d)", cockpit_mfd_page(1));
+    CHECK(cockpit_tgp_live(NULL, NULL, NULL), "the Apache's TGP page should show the live nose pod view");
+    snap("324a_apache_tgp");
+    int f0 = tgp_fov_idx();
+    press(BTN_RIGHT);
+    CHECK(tgp_fov_idx() == (f0 < TGP_FOVS - 1 ? f0 + 1 : f0), "D-pad right should zoom the pod in (%d -> %d)", f0, tgp_fov_idx());
+    press(BTN_LEFT);
+    CHECK(tgp_fov_idx() == f0, "D-pad left should zoom back out");
+    tgp_bore();
+    for (int i = 0; i < 3; i++) frame();
+    double p[3];
+    tgp_point(p);
+    int ti = weapons_add_target(TGT_TRUCK, p[0], p[2], 0);
+    CHECK(ti >= 0, "a truck at the pod's cross");
+    for (int i = 0; i < 3; i++) frame();
+    press(BTN_SQUARE);
+    CHECK(tgp_track() == ti && weapons_lock() == ti, "square should lock the vehicle in the TGP cross (%d, %d)", tgp_track(), ti);
+    snap("324b_apache_tgp_lock");
+    press(BTN_SQUARE);
+    CHECK(tgp_track() < 0, "square should unlock the vehicle again (%d)", tgp_track());
+    if (ti >= 0) { weapons_target(ti)->alive = 0; weapons_target(ti)->hidden = 1; }
+    weapons_set_lock(-1);
+    tap_osb(2);
+    CHECK(cockpit_mfd_page(1) == PG_ENG && !cockpit_tgp_live(NULL, NULL, NULL), "the top-row pages should switch away from TGP (%d)", cockpit_mfd_page(1));
+    tap_osb(3);
+    CHECK(cockpit_mfd_page(1) == PG_TGP && cockpit_tgp_live(NULL, NULL, NULL), "the TGP top-row button should bring the live view back");
+    tap(60, 300);
+    CHECK(cockpit_mfd_zoomed() < 0, "tap outside the screen should close it");
+    G.cam = cam; G.cam_shown = shown;
 }
 
 /* the Apache's gunner: he calls a contact, shoots the gun when weapons free, and fires a Hellfire on
@@ -8034,26 +8082,37 @@ int main(int argc, char **argv)
         snap("36c_help_credits");
         tap(40 + tw * 2 + tw / 2, 58 + 22); run(0.1f);
         snap("36d_help_weapons");
-        /* the MAP tab (just before Credits): the airport diagram, with the live aircraft mark */
+        /* the controls tabs are back to how they were: no MAP tab (plus the B-1B page = 8) */
+        CHECK(n == 8, "the controls should have their usual pages again (%d)", n);
+        /* the airport diagram is page 2 of the world map (MAP button in the radial menu): L / R switch pages, never zoom */
         {
-            int mi = n - 2;
             Airport mapap;
             world_start_airport(&mapap);
             double ox = G.ac.x, oz = G.ac.z;
             float ohdg = G.ac.heading;
             G.ac.x = mapap.x; G.ac.z = mapap.z; G.ac.heading = mapap.hdg;
-            tap(40 + tw * mi + tw / 2, 58 + 22); run(0.1f);
-            CHECK(ui_help_page() == mi && G.mode == M_HELP, "the MAP tab should show the airport map (%d of %d)", ui_help_page(), n);
-            snap("36e_help_map");
-            press(BTN_R); run(0.05f);
-            CHECK(ui_help_page() == (mi + 1) % n, "R should turn from MAP to the next tab (%d)", ui_help_page());
-            press(BTN_L); run(0.05f);
-            CHECK(ui_help_page() == mi, "L should turn back to MAP (%d)", ui_help_page());
+            G.back_mode = M_FLY; G.mode = M_MAP; G.map_cx = mapap.x; G.map_cz = mapap.z; G.map_zoom = 1; G.map_page = 0;
+            run(0.1f);
+            int z0 = G.map_zoom;
+            press(BTN_R); run(0.1f);
+            CHECK(ui_map_page() == 1 && G.mode == M_MAP, "R in the world map should show the airport map (%d)", ui_map_page());
+            CHECK(G.map_zoom == z0, "R should not zoom the map (%d)", G.map_zoom);
+            snap("36e_map_airport");
+            press(BTN_L); run(0.1f);
+            CHECK(ui_map_page() == 0 && G.mode == M_MAP, "L should turn back to the world map (%d)", ui_map_page());
+            CHECK(G.map_zoom == z0, "L should not zoom the map (%d)", G.map_zoom);
+            press(BTN_DOWN); run(0.1f);
+            CHECK(G.map_zoom == z0 + 1, "up/down should still zoom the world map (%d)", G.map_zoom);
+            press(BTN_UP); run(0.1f);
+            press(BTN_R); run(0.1f);
             /* away from the field: the mark clamps to the edge and the distance is shown */
             G.ac.x = mapap.x + 9000; G.ac.z = mapap.z;
             run(0.05f);
-            snap("36f_help_map_away");
+            snap("36f_map_airport_away");
+            press(BTN_CIRCLE); run(0.1f);
+            CHECK(G.mode == M_FLY, "O should leave the airport map back to flying (%d)", G.mode);
             G.ac.x = ox; G.ac.z = oz; G.ac.heading = ohdg;
+            G.mode = M_HELP;
         }
         press(BTN_CIRCLE); run(0.1f);
         CHECK(G.mode != M_HELP, "O should close the controls");

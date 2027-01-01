@@ -512,7 +512,7 @@ void rooms_use(int target)
 {
     switch (target) {
     case WT_MAPTABLE:
-        G.back_mode = M_WALK; G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z;
+        G.back_mode = M_WALK; G.mode = M_MAP; G.map_cx = G.walk_x; G.map_cz = G.walk_z; G.map_page = 0;
         break;
     case WT_MEAL: {
         int day = CAMP.day > 0 ? CAMP.day : env_day(&G.env) + 1;

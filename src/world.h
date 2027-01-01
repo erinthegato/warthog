@@ -44,6 +44,11 @@ double world_height_raw(double x, double z);  /* the land before airports flatte
  * there (in the main base's square). world_set_seed takes it away too. */
 int world_set_extra_airport(const Airport *in);
 int world_extra_airport(Airport *out);
+/* more airports the campaign places itself (friendly bases and enemy airfields). They stay
+ * until world_clear_extra_airports(), world_set_seed() or world_set_map(). */
+#define WORLD_EXTRA_MAX 12
+int world_add_extra_airport(const Airport *in);
+void world_clear_extra_airports(void);
 
 int64_t world_cell_id(int32_t cx, int32_t cz);
 void world_cell_of(double x, double z, int32_t *cx, int32_t *cz);

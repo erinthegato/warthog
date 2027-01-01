@@ -19,11 +19,15 @@ static CacheSlot g_cache[512];
 /* one more airport that the game places itself (the forward strip near the front) */
 static Airport g_extra;
 static int g_extra_on;
+/* campaign bases and enemy airfields (war.c) */
+static Airport g_xap[WORLD_EXTRA_MAX];
+static int g_xap_n;
 
 void world_set_seed(uint32_t seed)
 {
     g_seed = seed;
     g_extra_on = 0;
+    g_xap_n = 0;
     memset(g_cache, 0, sizeof g_cache);
     g_gen++;
 }
@@ -33,6 +37,7 @@ void world_set_map(int map)
     if (map < 0 || map >= WORLD_MAPS) map = MAP_PLAINS;
     g_map = map;
     g_extra_on = 0;
+    g_xap_n = 0;
     memset(g_cache, 0, sizeof g_cache);
     g_gen++;
 }
@@ -318,6 +323,8 @@ static int airport_compute(int32_t cx, int32_t cz, Airport *a)
     a->cx = cx; a->cz = cz;
     a->cell = world_cell_id(cx, cz);
     if (g_extra_on && g_extra.cx == cx && g_extra.cz == cz) { *a = g_extra; return 1; }
+    for (int i = 0; i < g_xap_n; i++)
+        if (g_xap[i].cx == cx && g_xap[i].cz == cz) { *a = g_xap[i]; return 1; }
     /* milestone 1: one air base, in the middle of the first square */
     if (cx != 0 || cz != 0) return 0;
     a->size = AP_INTERNATIONAL;
@@ -382,6 +389,7 @@ int world_set_extra_airport(const Airport *in)
     Airport a = *in;
     world_cell_of(a.x, a.z, &a.cx, &a.cz);
     if (a.cx == 0 && a.cz == 0) return 0;   /* the main base's square */
+    for (int i = 0; i < g_xap_n; i++) if (g_xap[i].cx == a.cx && g_xap[i].cz == a.cz) return 0;
     a.cell = world_cell_id(a.cx, a.cz);
     a.elev = zone_elev(&a);
     a.valid = 1;
@@ -395,6 +403,31 @@ int world_extra_airport(Airport *out)
     if (!g_extra_on) return 0;
     if (out) *out = g_extra;
     return 1;
+}
+
+int world_add_extra_airport(const Airport *in)
+{
+    if (!in || g_xap_n >= WORLD_EXTRA_MAX) return 0;
+    Airport a = *in;
+    world_cell_of(a.x, a.z, &a.cx, &a.cz);
+    if (a.cx == 0 && a.cz == 0) return 0;   /* the main base's square */
+    if (g_extra_on && g_extra.cx == a.cx && g_extra.cz == a.cz) return 0;
+    for (int i = 0; i < g_xap_n; i++) if (g_xap[i].cx == a.cx && g_xap[i].cz == a.cz) return 0;
+    a.cell = world_cell_id(a.cx, a.cz);
+    a.elev = zone_elev(&a);
+    a.valid = 1;
+    g_xap[g_xap_n++] = a;
+    memset(g_cache, 0, sizeof g_cache);
+    g_gen++;
+    return 1;
+}
+
+void world_clear_extra_airports(void)
+{
+    if (!g_xap_n) return;
+    g_xap_n = 0;
+    memset(g_cache, 0, sizeof g_cache);
+    g_gen++;
 }
 
 /* while several cores build terrain at once nobody may write the cache: a miss is worked out and not kept */

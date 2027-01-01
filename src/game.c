@@ -1322,7 +1322,7 @@ static int hud_button(int b)
         if (game_can_walk()) game_start_walk();
         else toast(RGB(255, 210, 120), "Stop the plane to walk (or use the autopilot in an airliner)");
         return 1;
-    case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; return 1;
+    case HB_MAP: G.back_mode = G.mode; G.mode = M_MAP; G.map_cx = G.ac.x; G.map_cz = G.ac.z; G.map_page = 0; return 1;
     case HB_MENU: open_pause(); return 1;
     case HB_NVG:
         G.nvg = !G.nvg;
@@ -1456,6 +1456,13 @@ static void fly_input(const Input *in, float dt)
     view_cockpit_input(in, dt);
     /* armed in the air, X O triangle square fire the weapons instead (L+R together arms) */
     unsigned used = weapons_input(in, dt);
+    /* the AH-64's TGP page: D-pad left/right zooms, square locks or unlocks (unarmed) */
+    if (a->type == PLANE_AH64 && view_in_cockpit() && cockpit_mfd_zoomed() >= 0 && cockpit_mfd_zoomed() <= 1 &&
+        cockpit_mfd_page(cockpit_mfd_zoomed()) == PG_TGP) {
+        if (in->pressed & BTN_RIGHT) { tgp_set_fov(tgp_fov_idx() < TGP_FOVS - 1 ? tgp_fov_idx() + 1 : tgp_fov_idx()); used |= BTN_RIGHT; }
+        if (in->pressed & BTN_LEFT) { tgp_set_fov(tgp_fov_idx() > 0 ? tgp_fov_idx() - 1 : 0); used |= BTN_LEFT; }
+        if (!weapons_armed() && (in->pressed & BTN_SQUARE)) { tgp_track_toggle(); used |= BTN_SQUARE; }
+    }
 
     float pitch = dead(in->ly, 0.1f), roll = dead(in->lx, 0.1f);
     if (G.set.invert_pitch) pitch = -pitch;
@@ -2896,6 +2903,7 @@ void game_init(void)
     G.mode = M_TITLE;
     G.title_cursor = 0;
     G.map_zoom = 1;
+    G.map_page = 0;
     title_demo_setup();
 }
 

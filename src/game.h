@@ -88,7 +88,8 @@ enum {
     M_TRAIN,              /* the list of flying lessons (training.c) */
     M_REPLAY,             /* watching the last sortie again (replay.c) */
     M_WAREND,             /* the war is over: won or lost, and a new one to start */
-    M_STORE               /* the Base Exchange: helmets and nose art (store.c, ui.c) */
+    M_STORE,              /* the Base Exchange: helmets and nose art (store.c, ui.c) */
+    M_TARGETS             /* the campaign targets page: airfields, factories and supply lines */
 };
 
 /* what X would use while walking (G.walk_target) */
@@ -156,6 +157,7 @@ typedef struct {
     int board_day;
     double map_cx, map_cz;
     int map_zoom;
+    int map_page;         /* 0 = world map, 1 = airport map */
     int fuel_choice;
     /* effects */
     float time_real;
@@ -282,6 +284,7 @@ float game_enemy(float easy, float normal, float hard);
 int ui_help_page(void);                     /* the controls page showing, for the tests */
 int ui_help_pages(void);        /* the main menu row with this label, or -1, for the tests */
 int ui_wants_map(void);                      /* the map is on screen: no 3D picture needed */
+int ui_map_page(void);                       /* 0 = world map, 1 = airport map (tests) */
 void ui_map_image(void);                     /* draw the map picture (instead of the 3D one) */
 const uint16_t *ui_map_pixels(void);         /* tests: the map picture, 240 x 136 pixels (MAP_W x MAP_H) */
 void fmt_speed(char *buf, int n, float ms);

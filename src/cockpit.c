@@ -859,6 +859,7 @@ int cockpit_mfd_osb(int i, int *delta)
             toast(RGB(140, 240, 160), "Pod: tap the picture to look there or lock a vehicle. Right stick turns it");
         }
         g_page[side] = i;
+        if (i == PG_TGP && G.ac.type == PLANE_AH64) tgp_bore();
         return ACT_NONE;
     }
     if (pg == PG_TAD && i >= 5 && i < 8) { g_tad_rng = i - 5; return ACT_NONE; }
@@ -978,7 +979,8 @@ static void draw_tgp_live(void)
     int sel = weapons_selected();
     float ty = ZY + 12.8f * ZS, by = ZY + 47.5f * ZS;
     char b[40];
-    snprintf(b, sizeof b, "%s   %s", sel == WPN_MAVERICK ? "MAV" : "GBU-12", trk >= 0 ? "POINT" : "AREA");
+    if (G.ac.type == PLANE_AH64) snprintf(b, sizeof b, "TGP   %s", trk >= 0 ? "POINT" : "AREA");
+    else snprintf(b, sizeof b, "%s   %s", sel == WPN_MAVERICK ? "MAV" : "GBU-12", trk >= 0 ? "POINT" : "AREA");
     float tw = gfx_text_width(15, b);
     gfx_rect(cx - tw / 2 - 6, ty - 3, tw + 12, 21, RGBA(0, 0, 0, 140));
     gfx_text_c(cx, ty, 15, lt, b);

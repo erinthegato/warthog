@@ -27,6 +27,7 @@
 #include "carrier.h"
 #include "exchange.h"
 #include "traffic.h"
+#include "war.h"
 #include "font5x7.h"
 
 /* the day on screen: the day of the war in the campaign, the clock's own day in training and free flight */
@@ -1041,7 +1042,7 @@ int ui_title_row(const char *label)
 
 static void loadout_open(int from_brief);
 
-enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP, P_FIX, P_REPLAY };
+enum { P_RESUME, P_MISSIONS, P_ABORT, P_AUTOSTART, P_FUEL, P_LOADOUT, P_WALK, P_MAP, P_SETTINGS, P_HELP, P_SAVE, P_TITLE, P_EJECT, P_PICKUP, P_NEWJET, P_MIGS, P_TRAIN, P_TRAIN_STOP, P_FIX, P_REPLAY, P_TARGETS, P_SABOTAGE };
 
 static int pause_items(Item *it)
 {
@@ -1052,6 +1053,10 @@ static int pause_items(Item *it)
     ADD(P_RESUME, "Resume", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active() && !G.practice)
         ADD(P_MISSIONS, "Missions", 1);
+    if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && campaign_at_base() && !training_active() && !G.practice)
+        ADD(P_TARGETS, "Campaign targets", 1);
+    if (G.back_mode == M_FLY && G.ac.on_ground && !G.ac.crashed && !G.practice && war_sabotage_near(G.ac.x, G.ac.z) >= 0)
+        ADD(P_SABOTAGE, "Sabotage supply line", 1);
     if (G.back_mode == M_FLY && CAMP.state == CS_NONE && G.ac.on_ground && !G.ac.crashed && replay_available() && !training_active())
         ADD(P_REPLAY, "Watch the last sortie", 1);
     if (training_active()) ADD(P_TRAIN_STOP, "Stop this lesson", 1);
@@ -1082,7 +1087,7 @@ static int pause_items(Item *it)
 /* the label of pause menu line i ("" past the end), for the tests */
 const char *ui_pause_label(int i)
 {
-    static Item it[22];
+    static Item it[24];
     int n = pause_items(it);
     return i >= 0 && i < n ? it[i].label : "";
 }
@@ -1092,7 +1097,7 @@ static float pause_row(int n) { float r = (SCREEN_H - 70) / (float)(n > 0 ? n : 
 
 static void pause_draw(void)
 {
-    Item it[22];
+    Item it[24];
     int n = pause_items(it);
     float rh = pause_row(n), h = 60 + n * rh;
     menu_box(SCREEN_W / 2 - 200, SCREEN_H / 2 - h / 2, 400, h, "Paused");
@@ -1101,7 +1106,7 @@ static void pause_draw(void)
 
 static void pause_input(const Input *in)
 {
-    Item it[22];
+    Item it[24];
     int n = pause_items(it);
     G.cursor = move_cursor(in, G.cursor, n);
     if ((in->pressed & (BTN_CIRCLE | BTN_START))) { G.mode = G.back_mode; return; }
@@ -1120,6 +1125,14 @@ static void pause_input(const Input *in)
         for (int i = 0; i < MAX_TOASTS; i++) G.toast[i].t = 0;   /* the briefing has the screen */
         break;
     case P_ABORT: campaign_abort(); G.mode = G.back_mode; break;
+    case P_TARGETS: G.mode = M_TARGETS; G.cursor2 = 0; break;
+    case P_SABOTAGE: {
+        int ri = war_sabotage_near(G.ac.x, G.ac.z);
+        char wm[96];
+        if (war_sabotage(ri, wm, sizeof wm)) toast(C_GOOD, "%s", wm);
+        G.mode = G.back_mode;
+        break;
+    }
     case P_LOADOUT: loadout_open(0); break;
     case P_FIX:
         if (G.set.crew && crew_start(CREW_FIX, NULL, 0)) toast(C_GOOD, "The crew chief is on the way to look at the jet");
@@ -1130,7 +1143,7 @@ static void pause_input(const Input *in)
         if (G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) game_back_to_cockpit();
         else game_start_walk();
         break;
-    case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.mode = M_MAP; break;
+    case P_MAP: here_pos(&G.map_cx, &G.map_cz); G.map_page = 0; G.mode = M_MAP; break;
     case P_SETTINGS: ui_settings_open(M_PAUSE); break;
     case P_HELP: help_from = M_PAUSE; G.mode = M_HELP; break;
     case P_SAVE: game_save(); toast(C_GOOD, "Game saved"); G.mode = G.back_mode; break;
@@ -1400,6 +1413,7 @@ static uint32_t g_map_seed;
 static px16 g_map_lo[MAP_W * MAP_H];
 
 int ui_wants_map(void) { return G.mode == M_MAP; }
+int ui_map_page(void) { return G.map_page; }   /* 0 = world map, 1 = airport map */
 
 static void map_to_screen(double x, double z, float *sx, float *sy)
 {
@@ -1521,8 +1535,47 @@ void ui_map_image(void)
 /* tests: the map picture, MAP_W x MAP_H pixels */
 const uint16_t *ui_map_pixels(void) { return g_map_lo; }
 
+static void airport_map_draw(void);
+
+/* a short, readable list of the campaign targets on the world map page */
+static void war_panel_draw(float x, float y, float w, float h)
+{
+    char buf[96], st[40];
+    gfx_rect(x, y, w, h, RGBA(6, 12, 20, 200));
+    gfx_frame(x, y, w, h, 1, RGBA(140, 200, 255, 110));
+    gfx_text(x + 8, y + 5, 12, RGB(255, 220, 120), "CAMPAIGN TARGETS");
+    float ly = y + 22;
+    for (int i = WAR_ENEMY0; i < war_field_count(); i++) {
+        const WarField *f = war_field(i);
+        if (!f || !f->active) continue;
+        if (f->enemy) snprintf(buf, sizeof buf, "%s  enemy %d%%", f->code, (int)f->damage);
+        else snprintf(buf, sizeof buf, "%s  captured (friendly)", f->code);
+        gfx_text(x + 8, ly, 10, f->enemy ? RGB(255, 110, 100) : RGB(110, 185, 255), buf);
+        ly += 12;
+    }
+    for (int i = 0; i < war_factory_count(); i++) {
+        const WarFactory *f = war_factory(i);
+        if (!f || !f->active) continue;
+        snprintf(buf, sizeof buf, "%s  %s  made %d sent %d", f->name, f->destroyed ? "destroyed" : "working", f->made, f->sent);
+        gfx_text(x + 8, ly, 10, f->destroyed ? RGB(160, 160, 160) : RGB(255, 180, 90), buf);
+        ly += 12;
+    }
+    for (int i = 0; i < war_route_count(); i++) {
+        const WarRoute *r = war_route(i);
+        if (!r || !r->active) continue;
+        war_route_state(r, st, sizeof st);
+        snprintf(buf, sizeof buf, "Line %d (%s)  %s", i + 1, war_carry_name(r->carries), st);
+        gfx_text(x + 8, ly, 10, r->cut_days > 0 ? RGB(255, 170, 100) : RGB(130, 220, 150), buf);
+        ly += 12;
+    }
+    war_next_target(st, sizeof st, NULL, NULL);
+    snprintf(buf, sizeof buf, "NEXT: %s", st[0] ? st : "none");
+    gfx_text(x + 8, ly + 2, 10, RGB(255, 230, 140), buf);
+}
+
 static void map_draw(void)
 {
+    if (G.map_page == 1) { airport_map_draw(); return; }   /* the airport diagram is page 2 */
     char buf[128];
     map_airports();
     double span = MAP_SPAN[G.map_zoom];
@@ -1538,6 +1591,7 @@ static void map_draw(void)
         if (G.map_zoom <= 1 || m->size >= AP_REGIONAL) gfx_text_c(px, py + r + 2, 12, col, m->code);
     }
     campaign_map(map_to_screen);
+    war_panel_draw(SCREEN_W - 296, 52, 284, 198);   /* the campaign targets, simple and short */
     /* the job's destination, even when far away */
     if (G.job.active) {
         float px, py;
@@ -1587,7 +1641,7 @@ static void map_draw(void)
         /* a free-flight job's destination is only on the map while there is one */
         if (G.job.active) { gfx_ring(lx + 7, ly + 8, 7, 2, C_GOOD); gfx_text(lx + 20, ly, 14, C_DIM, "your job"); }
     }
-    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 15, C_DIM, "Left stick or drag: move   up/down or L/R: zoom   Triangle: centre   O: back");
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 30, 15, C_DIM, "Stick/drag: move  up/down: zoom  L/R: airport map  Triangle: centre  O: back");
 }
 
 static void map_input(const Input *in)
@@ -1595,6 +1649,18 @@ static void map_input(const Input *in)
     static int dragging;
     static float lx, ly;
     static double hold_x, hold_z, shown_x = 1e30, shown_z = 1e30;
+    /* L / R turn between the world map and the airport map; they never zoom */
+    int page0 = G.map_page;
+    if (in->pressed & BTN_R) G.map_page = (G.map_page + 1) % 2;
+    if (in->pressed & BTN_L) G.map_page = (G.map_page + 1) % 2;
+    if (G.map_page != page0) { audio_play(SND_CLICK_BUTTON, 0.5f, 1.1f); return; }
+    if (G.map_page == 1) {   /* airport map: only back (and the focus stay on the current field) */
+        if (in->pressed & (BTN_CIRCLE | BTN_START)) {
+            if (G.back_mode == M_FLY || G.back_mode == M_WALK || G.back_mode == M_CABIN || G.back_mode == M_DRIVE) G.mode = G.back_mode;
+            else G.mode = M_PAUSE;
+        }
+        return;
+    }
     double span = MAP_SPAN[G.map_zoom];
     /* the map sits on whole picture pixels (4 screen pixels across). If something else moved the
        map (opening it, Triangle, the rooms), start again from there */
@@ -1611,8 +1677,8 @@ static void map_input(const Input *in)
         }
         dragging = 1; lx = in->tx; ly = in->ty;
     } else dragging = 0;
-    if ((in->pressed & (BTN_UP | BTN_L)) && G.map_zoom > 0) G.map_zoom--;
-    if ((in->pressed & (BTN_DOWN | BTN_R)) && G.map_zoom < 4) G.map_zoom++;
+    if ((in->pressed & BTN_UP) && G.map_zoom > 0) G.map_zoom--;
+    if ((in->pressed & BTN_DOWN) && G.map_zoom < 4) G.map_zoom++;
     if (in->pressed & BTN_TRIANGLE) here_pos(&hold_x, &hold_z);
     /* round to whole picture pixels and keep what is left for the next frame, so a slow drag
        still moves the map */
@@ -2068,7 +2134,6 @@ static const HelpPage HELP[] = {
         "In the cabin: WASD to walk, mouse or right stick to look, Enter: cockpit",
         "Pilot on the left, co-pilot on the right, two crew seats behind",
         "Keep to the middle aisle between the seats to get to the back"}},
-    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the game",
@@ -2151,7 +2216,6 @@ static const HelpPage HELP[] = {
         "Left stick: walk   Right stick: look   X: back to the cockpit",
         "Tap switches and levers to use them while walking",
         "Use the middle aisle between the seats to get to the back"}},
-    {"MAP", {NULL}},   /* the airport diagram (airport_map_draw), just before Credits */
     {"Credits", {
         "A-10 model: \"A-10 Thunderbolt II - Free\" by bohmerang (skfb.ly/oLXBn)",
         "License: CC BY-NC-SA 4.0, remade low-poly for the Vita",
@@ -2159,14 +2223,13 @@ static const HelpPage HELP[] = {
 };
 #endif
 #define HELP_PAGES ((int)(sizeof HELP / sizeof HELP[0]))
-#define HELP_MAP_TAB (HELP_PAGES - 2)   /* MAP: the airport diagram, just before Credits */
 #define HELP_TAB_Y 58
 #define HELP_TAB_H 44
 static int help_page;
 
 static float help_tab_x(int i) { return 40 + i * (SCREEN_W - 80) / (float)HELP_PAGES; }
 
-/* ---- the MAP tab: a top-down diagram of the airfield you are at ----
+/* ---- the airport map page (world map menu, page 2): a top-down diagram of the airfield you are at ----
  * The goal is the same field the tower and ATIS use (the nearest airport within radio range). It is
  * drawn from the airport's real runway length, width and heading, the apron, and the main base's
  * taxi lane and turn-offs (scene.c and traffic.c). The forward strip and any other field have no
@@ -2246,7 +2309,7 @@ static int airport_map_field(Airport *ap)
 static void airport_map_draw(void)
 {
     float px0 = 46, px1 = SCREEN_W - 46;
-    float py0 = HELP_TAB_Y + HELP_TAB_H + 8, py1 = SCREEN_H - 56;
+    float py0 = 52, py1 = SCREEN_H - 56;
     char buf[128];
     gfx_rect(px0, py0, px1 - px0, py1 - py0, RGBA(6, 12, 22, 245));
     gfx_frame(px0, py0, px1 - px0, py1 - py0, 1.5f, RGBA(120, 140, 160, 120));
@@ -2361,11 +2424,17 @@ static void airport_map_draw(void)
         gfx_tri(asx + sn * 12 * k, asy - cs * 12 * k, asx - cs * 7 * k - sn * 7 * k, asy - sn * 7 * k + cs * 7 * k,
                 asx + cs * 7 * k - sn * 7 * k, asy + sn * 7 * k + cs * 7 * k, RGB(120, 220, 255));
     }
-    /* the field's name and runway pair at the top */
+    /* the field's name, code, ownership state and runway pair at the top */
     gfx_text(px0 + 14, py0 + 8, 18, C_ACC, ap.name);
     gfx_text(px0 + 14 + gfx_text_width(18, ap.name) + 10, py0 + 12, 13, C_DIM, ap.code);
-    snprintf(buf, sizeof buf, "RWY %02d/%02d   north up", num, num2);
-    gfx_text_r(px1 - 14, py0 + 12, 13, C_DIM, buf);
+    {
+        char ws[48];
+        u32 wc = C_DIM;
+        war_airport_state(&ap, ws, sizeof ws, &wc);
+        if (ws[0]) gfx_text_r(px1 - 14, py0 + 6, 14, wc, ws);
+        snprintf(buf, sizeof buf, "RWY %02d/%02d   north up", num, num2);
+        gfx_text_r(px1 - 14, py0 + 24, 12, C_DIM, buf);
+    }
     /* small legend inside the map, and the distance to the field when the arrow is at the edge */
     {
         float ly = py1 - 18, lx = px0 + 14;
@@ -2382,6 +2451,11 @@ static void airport_map_draw(void)
             gfx_text_r(px1 - 14, ly, 12, C_WARN, buf);
         }
     }
+    #ifdef WARTHOG_PC
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "Map 2 of 2: airport     L / R: world map     Esc: back");
+    #else
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 40, 14, C_DIM, "Map 2 of 2: airport     L / R: world map     O: back");
+    #endif
 }
 
 static void help_draw(void)
@@ -2398,9 +2472,7 @@ static void help_draw(void)
         if (w > tw - 14) size *= (tw - 14) / w;
         gfx_text_c(x + tw / 2, HELP_TAB_Y + HELP_TAB_H / 2 - size * 0.55f, size, on ? C_TEXT : C_DIM, HELP[i].tab);
     }
-    if (help_page == HELP_MAP_TAB) {
-        airport_map_draw();
-    } else {
+    {
         const HelpPage *pg = &HELP[help_page];
         float y = HELP_TAB_Y + HELP_TAB_H + 18;
         for (int i = 0; i < 13 && pg->lines[i]; i++) {
@@ -3416,6 +3488,108 @@ static void day_card_draw(void)
     gfx_text_c(SCREEN_W / 2, 250, 18, RGBA(180, 200, 220, a), buf);
 }
 
+/* ---- the campaign targets page: enemy airfields, factories and supply lines ---- */
+
+typedef struct { int kind, id; } TargetRow;
+
+static int target_rows(TargetRow *out)
+{
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        const WarField *f = war_field(WAR_ENEMY0 + i);
+        if (f && f->active) { out[n].kind = 0; out[n].id = i; n++; }
+    }
+    for (int i = 0; i < war_factory_count(); i++) {
+        const WarFactory *f = war_factory(i);
+        if (f && f->active) { out[n].kind = 1; out[n].id = i; n++; }
+    }
+    for (int i = 0; i < war_route_count(); i++) {
+        const WarRoute *r = war_route(i);
+        if (r && r->active) { out[n].kind = 2; out[n].id = i; n++; }
+    }
+    return n;
+}
+
+static int target_can_strike(const TargetRow *t)
+{
+    if (t->kind == 0) { const WarField *f = war_field(WAR_ENEMY0 + t->id); return f && f->active && f->enemy; }
+    if (t->kind == 1) { const WarFactory *f = war_factory(t->id); return f && f->active && !f->destroyed; }
+    return war_route_can_strike(t->id);
+}
+
+static void targets_draw(void)
+{
+    char buf[160], st[48];
+    TargetRow rows[16];
+    int n = target_rows(rows);
+    menu_box(30, 14, SCREEN_W - 60, SCREEN_H - 28, "Campaign targets");
+    int nk = -1, ni = -1;
+    war_next_target(st, sizeof st, &nk, &ni);
+    snprintf(buf, sizeof buf, "Next useful target: %s", st[0] ? st : "none");
+    gfx_text(50, 58, 14, RGB(255, 225, 130), buf);
+    if (G.cursor2 < 0 || G.cursor2 >= n) G.cursor2 = 0;
+    float top = 80, bottom = SCREEN_H - 46;
+    float rh = (bottom - top) / (n > 0 ? n : 1);
+    if (rh > 36) rh = 36;
+    for (int i = 0; i < n; i++) {
+        float y = top + i * rh;
+        const TargetRow *t = &rows[i];
+        int next = t->kind == nk && t->id == ni;
+        if (i == G.cursor2) gfx_rect(44, y - 1, SCREEN_W - 88, rh - 2, RGBA(80, 160, 230, 110));
+        else if (next) gfx_rect(44, y - 1, SCREEN_W - 88, rh - 2, RGBA(255, 220, 110, 35));
+        const char *label = "";
+        u32 col = C_TEXT;
+        if (t->kind == 0) {
+            const WarField *f = war_field(WAR_ENEMY0 + t->id);
+            snprintf(buf, sizeof buf, "%s  %s", f->name, f->code);
+            if (f->enemy) snprintf(st, sizeof st, "Enemy airfield - %d%% damaged", (int)f->damage);
+            else snprintf(st, sizeof st, "Captured - friendly base");
+            col = f->enemy ? (f->damage >= 60 ? RGB(255, 190, 100) : RGB(255, 110, 100)) : RGB(110, 185, 255);
+        } else if (t->kind == 1) {
+            const WarFactory *f = war_factory(t->id);
+            snprintf(buf, sizeof buf, "%s", f->name);
+            snprintf(st, sizeof st, "%s - %d made, %d sent", f->destroyed ? "Destroyed" : "Working", f->made, f->sent);
+            col = f->destroyed ? RGB(160, 160, 160) : RGB(255, 180, 90);
+        } else {
+            const WarRoute *r = war_route(t->id);
+            if (r->to_field >= 0) snprintf(buf, sizeof buf, "Supply line %d: factory to %s (%s)", t->id + 1, war_field(r->to_field) ? war_field(r->to_field)->code : "airfield", war_carry_name(r->carries));
+            else snprintf(buf, sizeof buf, "Supply line %d: factory to the front (%s)", t->id + 1, war_carry_name(r->carries));
+            war_route_state(r, st, sizeof st);
+            col = r->cut_days > 0 ? RGB(255, 170, 100) : RGB(130, 220, 150);
+        }
+        gfx_text(58, y + (rh - 18) / 2, 15, col, buf);
+        gfx_text_r(SCREEN_W - 58, y + (rh - 16) / 2, 13, col, st);
+        if (next) gfx_text(48, y + (rh - 14) / 2, 11, RGB(255, 225, 130), "NEXT");
+        (void)label;
+    }
+    gfx_text_c(SCREEN_W / 2, SCREEN_H - 34, 14, C_DIM, "up/down: choose   X: fly a strike mission   O: back   (land near a route to sabotage it)");
+}
+
+static void targets_input(const Input *in)
+{
+    TargetRow rows[16];
+    int n = target_rows(rows);
+    if (n <= 0) { if (in->pressed & (BTN_CIRCLE | BTN_START)) G.mode = M_PAUSE; return; }
+    G.cursor2 = move_cursor(in, G.cursor2, n);
+    int pick = (in->pressed & BTN_CROSS) != 0;
+    if (in->tapped) {
+        float top = 80, bottom = SCREEN_H - 46, rh = (bottom - top) / n;
+        if (rh > 36) rh = 36;
+        for (int i = 0; i < n; i++) if (in->ty >= top + i * rh - 1 && in->ty < top + (i + 1) * rh - 1 && in->tx > 44 && in->tx < SCREEN_W - 44) {
+            if (G.cursor2 == i) pick = 1;
+            G.cursor2 = i;
+        }
+    }
+    if (in->pressed & (BTN_CIRCLE | BTN_START)) { G.mode = M_PAUSE; return; }
+    if (!pick) return;
+    TargetRow *t = &rows[G.cursor2];
+    if (!target_can_strike(t)) { toast(C_WARN, "That target is already done"); return; }
+    campaign_pick_target(t->kind, t->id);
+    audio_play(SND_CLICK_BUTTON, 0.6f, 1.0f);
+    loadout_open(1);
+    G.cursor2 = 0;
+}
+
 /* ------------------------------------------------------------------ dispatch */
 
 void ui_draw_mode(void)
@@ -3438,6 +3612,7 @@ void ui_draw_mode(void)
     case M_REPLAY: replay_ui(); break;
     case M_WAREND: warend_draw(); break;
     case M_STORE: bx_draw(); break;
+    case M_TARGETS: targets_draw(); break;
     default: break;
     }
     if (G.mode == M_WALK && G.day_card_t > 0) day_card_draw();
@@ -3468,6 +3643,7 @@ void ui_input(const Input *in)
     case M_DEBRIEF: debrief_input(in); break;
     case M_WAREND: warend_input(in); break;
     case M_STORE: bx_input(in); break;
+    case M_TARGETS: targets_input(in); break;
     case M_CONFIRM_NEW:
         if (in->pressed & BTN_CROSS) game_new();
         else if (in->pressed & BTN_CIRCLE) G.mode = M_TITLE;
