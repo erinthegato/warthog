@@ -88,7 +88,8 @@ enum {
     M_TRAIN,              /* the list of flying lessons (training.c) */
     M_REPLAY,             /* watching the last sortie again (replay.c) */
     M_WAREND,             /* the war is over: won or lost, and a new one to start */
-    M_STORE               /* the Base Exchange: helmets and nose art (store.c, ui.c) */
+    M_STORE,              /* the Base Exchange: helmets and nose art (store.c, ui.c) */
+    M_TARGETS             /* the campaign targets page: airfields, factories and supply lines */
 };
 
 /* what X would use while walking (G.walk_target) */

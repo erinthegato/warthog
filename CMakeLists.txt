@@ -72,6 +72,7 @@ add_executable(${PROJECT_NAME}
   src/damage.c
   src/tanker.c
   src/fob.c
+  src/war.c
   src/towns.c
   src/replay.c
   src/testlog.c
