@@ -233,6 +233,7 @@ static void heli_physics_test(const Airport *ap)
 
 /* the AH-64D from the main menu: on the runway with the rotor turning, lift off, hover, pictures */
 static void apache_cockpit_test(void);
+static void apache_pod_test(void);
 static void apache_gunner_test(void);
 static void apache_test(void)
 {
@@ -301,8 +302,49 @@ static void apache_test(void)
     G.cam = CAM_ORBIT; G.cam_shown = CAM_ORBIT;
     run(0.5f);
     snap("324_apache_hover_orbit");
+    apache_pod_test();
     apache_gunner_test();
     G.set.assist = assist0;
+}
+
+/* the Apache's nose TADS: always fitted, opened from the POD button, live white-hot picture,
+ * zoom, lock the vehicle in the cross, and back to the normal cockpit */
+static void apache_pod_test(void)
+{
+    int cam = G.cam, shown = G.cam_shown;
+    G.cam = CAM_COCKPIT; G.cam_shown = CAM_COCKPIT;
+    weapons_set_armed(0);
+    weapons_set_lock(-1);
+    CHECK(tgp_have(), "the Apache should always have its nose pod (TADS)");
+    CHECK(!cockpit_pod_open(), "the pod view starts closed");
+    tap_hud_id(HB_POD);
+    CHECK(cockpit_pod_open(), "the POD button opens the TADS view");
+    CHECK(cockpit_tgp_live(NULL, NULL, NULL), "the Apache's TADS view should be live");
+    snap("324a_apache_tads");
+    int f0 = tgp_fov_idx();
+    press(BTN_RIGHT);
+    CHECK(tgp_fov_idx() == (f0 < TGP_FOVS - 1 ? f0 + 1 : f0), "D-pad right should zoom the pod in (%d -> %d)", f0, tgp_fov_idx());
+    press(BTN_LEFT);
+    CHECK(tgp_fov_idx() == f0, "D-pad left should zoom back out");
+    tgp_bore();
+    for (int i = 0; i < 3; i++) frame();
+    double p[3];
+    tgp_point(p);
+    int ti = weapons_add_target(TGT_TRUCK, p[0], p[2], 0);
+    CHECK(ti >= 0, "a truck at the pod's cross");
+    for (int i = 0; i < 3; i++) frame();
+    press(BTN_SQUARE);
+    CHECK(tgp_track() == ti && weapons_lock() == ti, "square should lock the vehicle in the TADS cross (%d, %d)", tgp_track(), ti);
+    snap("324b_apache_tads_lock");
+    if (ti >= 0) { weapons_target(ti)->alive = 0; weapons_target(ti)->hidden = 1; }
+    weapons_set_lock(-1);
+    press(BTN_CIRCLE);
+    CHECK(!cockpit_pod_open(), "circle closes the pod view with the master arm off");
+    tap_hud_id(HB_POD);
+    CHECK(cockpit_pod_open(), "the POD button opens it again");
+    tap_hud_id(HB_POD);
+    CHECK(!cockpit_pod_open(), "the POD button closes it too");
+    G.cam = cam; G.cam_shown = shown;
 }
 
 /* the Apache's gunner: he calls a contact, shoots the gun when weapons free, and fires a Hellfire on

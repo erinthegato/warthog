@@ -292,7 +292,7 @@ int ui_hud_touch(float x, float y);   /* one of HB_* or 0 */
 void ui_settings_open(int from);   /* opens Settings at its top page (Graphics / Gameplay), O goes back to mode from */
 int ui_in_title_menus(void);          /* the title screen or a menu opened from it */
 enum { HB_NONE, HB_CAM, HB_TIME, HB_WALK, HB_MAP, HB_MENU, HB_NVG, HB_ARM, HB_WING, HB_EJECT, HB_RADIO,
-       HB_HUB, HB_MARK, HB_HOOK, HB_LAUNCH };   /* HB_MARK: the helmet sight marks what the pilot looks at */   /* HB_HUB: the corner button itself, or a tap that only closed its rings */
+       HB_HUB, HB_MARK, HB_HOOK, HB_LAUNCH, HB_POD };   /* HB_MARK: the helmet sight marks what the pilot looks at */   /* HB_HUB: the corner button itself, or a tap that only closed its rings */
 void ui_hub_pos(float *x, float *y);             /* the round menu button in the bottom right corner */
 int ui_hub_hit(float x, float y);
 int ui_ring_open(void);                          /* its rings of buttons are showing */

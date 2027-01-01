@@ -66,6 +66,9 @@ int cockpit_mfd_zoomed(void);            /* which is zoomed, or -1 */
  * the 3D view is then drawn from the pod, and the picture fills this square of the screen */
 int cockpit_tgp_live(float *x, float *y, float *w);
 int cockpit_mfd_page(int side);
+/* the AH-64's nose pod: open or close its zoomed TADS view (right screen, page TGP) */
+int cockpit_pod_open(void);
+void cockpit_pod_toggle(void);
 /* a tap while zoomed: returns ACT_MFD_OSB with *osb set, ACT_CDU_KEY with *osb the key (the CDU
  * zoomed), or ACT_NONE (a tap outside closes it) */
 int cockpit_mfd_touch(float tx, float ty, int *osb);

@@ -303,6 +303,8 @@ static void pn_text_r(const Pen *p, float rx, float y, u32 c, const char *s) { p
 #define MRED RGB(250, 80, 60)
 
 static const char *PAGE_NAME[PG_COUNT] = {"TAD", "WPN", "ENG", "TGP", "CDU"};
+/* the AH-64's own pod page is TADS */
+static const char *page_name(int pg) { return pg == PG_TGP && G.ac.type == PLANE_AH64 ? "TADS" : PAGE_NAME[pg]; }
 static int g_page[2] = {PG_TAD, PG_ENG};
 static int g_zoom = -1;
 static const float TAD_KM[3] = {10, 20, 40};
@@ -665,7 +667,7 @@ static void draw_mfd(R3DTex *t, int side, const Aircraft *a, const CockpitInfo *
 {
     mfd_bezel(t);
     Pen p = {t, 0, 0, 1, 7};
-    pn_text_c(&p, 32, 6, MG, PAGE_NAME[g_page[side]]);
+    pn_text_c(&p, 32, 6, MG, page_name(g_page[side]));
     mfd_page(&p, g_page[side], a, in, dt);
 }
 
@@ -695,7 +697,7 @@ static const char *osb_label(int side, int i, int *lit)
     int pg = g_page[side];
     *lit = 0;
     if (i < 5) {
-        if (i < PG_COUNT) { *lit = pg == i; return PAGE_NAME[i]; }
+        if (i < PG_COUNT) { *lit = pg == i; return page_name(i); }
         return "";
     }
     if (pg == PG_CDU) {
@@ -801,6 +803,17 @@ void cockpit_mfd_zoom(int side) { g_zoom = side < 0 || side > ZOOM_CDU ? -1 : si
 int cockpit_mfd_zoomed(void) { return g_zoom; }
 int cockpit_mfd_page(int side) { return g_page[side & 1]; }
 
+/* the AH-64's TADS view: the right screen zoomed on its pod page */
+int cockpit_pod_open(void) { return G.ac.type == PLANE_AH64 && g_zoom == 1 && g_page[1] == PG_TGP; }
+void cockpit_pod_toggle(void)
+{
+    if (G.ac.type != PLANE_AH64) return;
+    if (cockpit_pod_open()) { g_zoom = -1; return; }
+    g_page[1] = PG_TGP;
+    g_zoom = 1;
+    tgp_bore();   /* start looking ahead of the nose, not where the pod was left */
+}
+
 int cockpit_mfd_touch(float tx, float ty, int *osb)
 {
     *osb = -1;
@@ -857,6 +870,7 @@ int cockpit_mfd_osb(int i, int *delta)
             toast(RGB(140, 240, 160), "Pod: tap the picture to look there or lock a vehicle. Right stick turns it");
         }
         g_page[side] = i;
+        if (i == PG_TGP && G.ac.type == PLANE_AH64) tgp_bore();
         return ACT_NONE;
     }
     if (pg == PG_TAD && i >= 5 && i < 8) { g_tad_rng = i - 5; return ACT_NONE; }
@@ -976,7 +990,8 @@ static void draw_tgp_live(void)
     int sel = weapons_selected();
     float ty = ZY + 12.8f * ZS, by = ZY + 47.5f * ZS;
     char b[40];
-    snprintf(b, sizeof b, "%s   %s", sel == WPN_MAVERICK ? "MAV" : "GBU-12", trk >= 0 ? "POINT" : "AREA");
+    if (G.ac.type == PLANE_AH64) snprintf(b, sizeof b, "TADS   %s", trk >= 0 ? "POINT" : "AREA");
+    else snprintf(b, sizeof b, "%s   %s", sel == WPN_MAVERICK ? "MAV" : "GBU-12", trk >= 0 ? "POINT" : "AREA");
     float tw = gfx_text_width(15, b);
     gfx_rect(cx - tw / 2 - 6, ty - 3, tw + 12, 21, RGBA(0, 0, 0, 140));
     gfx_text_c(cx, ty, 15, lt, b);
@@ -2988,7 +3003,7 @@ const char *cockpit_label(const Aircraft *a)
         break;
     case ACT_MCAUTION: snprintf(buf, sizeof buf, "%s: %s", n, g_info.master_caution ? "press to reset" : "off"); break;
     case ACT_EJECT: snprintf(buf, sizeof buf, "%s: pull twice to eject", n); break;
-    case ACT_MFD_L: case ACT_MFD_R: snprintf(buf, sizeof buf, "%s: %s", n, PAGE_NAME[g_page[c->action == ACT_MFD_R]]); break;
+    case ACT_MFD_L: case ACT_MFD_R: snprintf(buf, sizeof buf, "%s: %s", n, page_name(g_page[c->action == ACT_MFD_R])); break;
     case ACT_MASTER_ARM: snprintf(buf, sizeof buf, "%s %s", n, weapons_armed() ? "ARM" : "SAFE"); break;
     case ACT_LASER: snprintf(buf, sizeof buf, "%s %s", n, tgp_laser_armed() ? "ARM" : "SAFE"); break;
     case ACT_FLARE: snprintf(buf, sizeof buf, "%s: %d left", n, weapons_flares()); break;
