@@ -213,9 +213,11 @@ void audio_play(int id, float vol, float pitch)
     int best = 0;
     double far = -1;
     for (int i = 0; i < MAX_VOICES; i++) {
-        if (voices[i].id < 0) { best = i; break; }
-        /* all busy: take over the one that has played the longest */
-        if (voices[i].pos > far) { far = voices[i].pos; best = i; }
+        if (voices[i].id == -1) { best = i; break; }
+        /* all busy: take over the one that has played the longest (clips have negative ids too) */
+        double lim = voices[i].id <= -2 ? clips[-voices[i].id - 2].s.len : snd[voices[i].id].len;
+        double done = lim > 0 ? voices[i].pos / lim : 0;
+        if (done > far) { far = done; best = i; }
     }
     voices[best].id = id;
     voices[best].pos = 0;
@@ -232,8 +234,10 @@ static int play_clip(int slot, float vol)
     int best = 0;
     double far = -1;
     for (int i = 0; i < MAX_VOICES; i++) {
-        if (voices[i].id < 0) { best = i; break; }
-        if (voices[i].pos > far) { far = voices[i].pos; best = i; }
+        if (voices[i].id == -1) { best = i; break; }
+        double lim = voices[i].id <= -2 ? clips[-voices[i].id - 2].s.len : snd[voices[i].id].len;
+        double done = lim > 0 ? voices[i].pos / lim : 0;
+        if (done > far) { far = done; best = i; }
     }
     voices[best].id = -(slot + 2);   /* negative ids are voice clips: -(slot + 2) */
     voices[best].pos = 0;

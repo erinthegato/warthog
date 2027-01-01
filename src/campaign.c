@@ -81,12 +81,32 @@ static void own_callsign(const char *in, char *out, size_t n)
     out[o] = 0;
 }
 
+/* the text with your own callsign written as "Warthog 1", which is how the recorded lines are written
+ * (the Hornet and Apache say "Rhino 1" and "Gunfighter 1" on the radio box, but use the same clips) */
+static void match_callsign(const char *in, char *out, size_t n)
+{
+    const char *cs = migs_callsign();
+    if (strcmp(cs, "Warthog") == 0) { snprintf(out, n, "%s", in); return; }
+    size_t cl = strlen(cs), o = 0;
+    while (*in && o + 1 < n) {
+        int hit = strncmp(in, cs, cl) == 0;
+        char e = in[cl];
+        if (hit && (e == 0 || e == ' ' || e == ',' || e == '.' || e == '!' || e == '?')) {
+            static const char *const w = "Warthog";
+            for (const char *c = w; *c && o + 1 < n; c++) out[o++] = *c;
+            in += cl;
+        } else out[o++] = *in++;
+    }
+    out[o] = 0;
+}
+
 static void radio_line_voice(const char *who_in, const char *text_in, int keep, const char *clip_name)
 {
-    char who[24], text[128], clip[64];
+    char who[24], text[128], match[128], clip[64];
     int spoken = 0;
     own_callsign(who_in, who, sizeof who);
     own_callsign(text_in, text, sizeof text);
+    match_callsign(text, match, sizeof match);
     for (int i = CAMP_RADIO - 1; i > 0; i--) C.radio[i] = C.radio[i - 1];
     snprintf(C.radio[0].who, sizeof C.radio[0].who, "%s", who);
     snprintf(C.radio[0].text, sizeof C.radio[0].text, "%s", text);
@@ -103,7 +123,7 @@ static void radio_line_voice(const char *who_in, const char *text_in, int keep, 
         clip_spoken[0] = spoken;
     } else if (clip_ready && G.set.voices) {
         RadioParts vp;
-        int line = radio_voice(text, &vp);
+        int line = radio_voice(match, &vp);
         if (line >= 0) { radio_voice_play(line, &vp, clip, sizeof clip); spoken = audio_clip_play(clip, 1.0f); }
         clip_spoken[0] = spoken;
     }

@@ -98,6 +98,9 @@ static int part_runs(int kind, const char *text, int ti, int *lens, int max)
          * inside it ("Anvil Strip (ANVL)" is one part), but never ends at a comma: the comma and space that
          * follow the part in the line are its fixed text. */
         for (int k = 1; t[k]; k++) {
+            /* a part may end right before a comma: the comma and space that follow it in the line
+             * are its fixed text ("Runway 36, wind ...") */
+            if (t[k] == ',') { if (n < max) lens[n++] = k; continue; }
             if (!(t[k] == ' ' || t[k] == '.' || t[k] == '!' || t[k] == '?')) continue;
             if (n < max) lens[n++] = k;
             int j = k;
