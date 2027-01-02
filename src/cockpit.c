@@ -1932,7 +1932,7 @@ static void tube_path(Cockpit *ck, const float (*pts)[3], int n, float r, u32 co
 static void arch(const float *a, const float *b, const float *top, int n, float (*o)[3])
 {
     for (int i = 0; i < n; i++) {
-        float th = PI_F * i / (n - 1), c = cosf(th), sn = powf(sinf(th), 0.8f);
+        float th = PI_F * i / (n - 1), c = cosf(th), sn = powf(fmaxf(0.0f, sinf(th)), 0.8f);
         for (int q = 0; q < 3; q++) {
             float m = (a[q] + b[q]) / 2;
             o[i][q] = m + (a[q] - b[q]) / 2 * c + (top[q] - m) * sn;
@@ -2251,13 +2251,35 @@ static void build_ah64_canopy(Cockpit *ck, float cw, float hw, float ysill, floa
  * panel with the two side screens and the gauges between them, the left and right consoles, an
  * overhead panel, and behind the seats a walk-in cabin with two more seats and equipment racks.
  * The player can walk around in here in flight (M_CABIN in view.c/game.c) */
+/* a bar with rounded edges (in the x-y section, running along z): the B-1B's seats, consoles,
+ * racks and roof fittings use this so they read as soft equipment, not sharp bricks */
+static void rbox(Cockpit *ck, float cx, float cy, float cz, float hx, float hy, float hz, float r, u32 col)
+{
+    enum { K = 4, NP = 4 * K };
+    if (r > fminf(hx, hy) * 0.95f) r = fminf(hx, hy) * 0.95f;
+    if (r < 0.002f) r = 0.002f;
+    float P[(NP + 1) * 4][3], in[3] = {cx, cy, cz};
+    for (int i = 0; i <= NP; i++) {
+        int c = (i % NP) / K, k = (i % NP) % K;
+        float an = (c * 0.5f + (float)k / K * 0.5f) * PI_F;
+        float sx = (c == 0 || c == 3) ? hx - r : -(hx - r);
+        float sy = (c < 2) ? hy - r : -(hy - r);
+        float x = sx + r * cosf(an), y = sy + r * sinf(an);
+        P[i * 4 + 0][0] = cx + x * 0.03f; P[i * 4 + 0][1] = cy + y * 0.03f; P[i * 4 + 0][2] = cz - hz;
+        P[i * 4 + 1][0] = cx + x;         P[i * 4 + 1][1] = cy + y;         P[i * 4 + 1][2] = cz - hz;
+        P[i * 4 + 2][0] = cx + x;         P[i * 4 + 2][1] = cy + y;         P[i * 4 + 2][2] = cz + hz;
+        P[i * 4 + 3][0] = cx + x * 0.03f; P[i * 4 + 3][1] = cy + y * 0.03f; P[i * 4 + 3][2] = cz + hz;
+    }
+    surf(ck, NP + 1, 4, P, in, col);
+}
+
 static void build_b1b_cockpit(Cockpit *ck)
 {
     float E[3];
     ac_eye(PLANE_B1B, E);
     memcpy(ck->eye, E, sizeof E);
-    u32 panel = RGB(44, 46, 48), frame = RGB(40, 42, 44), dark = RGB(18, 19, 20), wall = RGB(66, 72, 74);
-    u32 console = RGB(48, 52, 54), bez = RGB(26, 27, 29), seatc = RGB(50, 52, 50);
+    u32 panel = RGB(44, 46, 48), frame = RGB(40, 42, 44), dark = RGB(18, 19, 20), wall = RGB(84, 90, 92);
+    u32 console = RGB(52, 56, 58), bez = RGB(26, 27, 29), seatc = RGB(58, 60, 58);
     ck->fr[FR_PLANE] = (Xform){0, 0, 0, {1, 0, 0, 0, 1, 0, 0, 0, 1}};
     ck->fr[FR_PANEL] = frame_tilt(0, 0.62f, 16.62f, 0.16f);
     ck->fr[FR_PEDESTAL] = frame_tilt(0, 0.51f, 16.05f, 0.0f);              /* centre pedestal: levers stand up */
@@ -2313,36 +2335,142 @@ static void build_b1b_cockpit(Cockpit *ck)
     add_ctl(ck, K_HOT, ACT_CDU, FR_PANEL, 0.0f, -0.105f, -0.012f, 0);
     face(ck, FR_PANEL, I_UFC, 0.19f, -0.105f, 0.13f, 0.032f);
 
-    /* ---- structure: walls, floor, ceiling, back bulkhead, consoles, pedestal, overhead housing ---- */
-    fbox(ck, FR_PLANE, -0.97f, 0.82f, 14.0f, 0.03f, 0.95f, 2.6f, wall);
-    fbox(ck, FR_PLANE, 0.97f, 0.82f, 14.0f, 0.03f, 0.95f, 2.6f, wall);
-    fbox(ck, FR_PLANE, 0, -0.12f, 14.0f, 0.97f, 0.02f, 2.6f, RGB(38, 40, 42));
-    fbox(ck, FR_PLANE, 0, 1.77f, 14.0f, 0.97f, 0.02f, 2.6f, RGB(58, 62, 64));
-    fbox(ck, FR_PLANE, 0, 0.82f, 11.38f, 0.97f, 0.98f, 0.03f, RGB(58, 62, 64));
-    fbox(ck, FR_PLANE, 0, 0.10f, 16.70f, 0.97f, 0.25f, 0.03f, RGB(40, 42, 44));
-    fbox(ck, FR_PLANE, -0.875f, 0.62f, 16.63f, 0.08f, 0.20f, 0.045f, RGB(44, 46, 48));
-    fbox(ck, FR_PLANE, 0.875f, 0.62f, 16.63f, 0.08f, 0.20f, 0.045f, RGB(44, 46, 48));
-    fbox(ck, FR_PLANE, -0.82f, 0.37f, 16.10f, 0.15f, 0.13f, 0.44f, console);
-    fbox(ck, FR_PLANE, 0.82f, 0.37f, 16.10f, 0.15f, 0.13f, 0.44f, console);
-    fbox(ck, FR_PLANE, 0, 0.35f, 15.90f, 0.15f, 0.16f, 0.42f, console);
-    fbox(ck, FR_PLANE, 0, 0.513f, 15.90f, 0.15f, 0.006f, 0.42f, RGB(38, 40, 42));
-    fbox(ck, FR_PLANE, 0, 1.48f, 16.00f, 0.30f, 0.025f, 0.16f, RGB(40, 42, 44));
+    /* ---- structure: curved side walls, arched roof, floor, arched back bulkhead, front shroud ---- */
+    {
+        const float zb = 11.42f, zf = 16.62f, yfl = -0.12f, ys = 1.32f, yc = 1.76f, hw = 0.94f;
+        enum { NZ = 5, NY = 7, NA = 11 };
+        fbox(ck, FR_PLANE, 0, yfl - 0.02f, (zb + zf) / 2, hw + 0.02f, 0.02f, (zf - zb) / 2 + 0.02f, RGB(38, 40, 42));
+        /* side walls: belly out a little and curve in to the shoulders */
+        for (int sd = -1; sd <= 1; sd += 2) {
+            float P[NZ * NY][3];
+            for (int i = 0; i < NZ; i++) {
+                float z = zb + (zf - zb) * i / (NZ - 1);
+                for (int j = 0; j < NY; j++) {
+                    float t = (float)j / (NY - 1), y = yfl + (ys - yfl) * t;
+                    P[i * NY + j][0] = sd * (hw + 0.035f * sinf(t * PI_F * 0.9f));
+                    P[i * NY + j][1] = y; P[i * NY + j][2] = z;
+                }
+            }
+            float out[3] = {sd * 5.0f, (yfl + ys) / 2, (zb + zf) / 2};
+            surf(ck, NZ, NY, P, out, wall);
+            /* round trim strip along the shoulder (in short steps so the part near the walk camera draws) */
+            float trim[6][3];
+            for (int i = 0; i < 6; i++) { trim[i][0] = sd * hw; trim[i][1] = ys; trim[i][2] = zb + (zf - zb) * i / 5; }
+            tube_path(ck, trim, 6, 0.024f, RGB(48, 52, 54));
+        }
+        /* arched roof: smooth from shoulder to shoulder, highest in the middle */
+        {
+            enum { NZR = 5 };
+            float row[NA][3], P[NA * NZR][3];
+            for (int k = 0; k < NZR; k++) {
+                float z = zb + (zf - zb) * k / (NZR - 1);
+                float a[3] = {-hw, ys, z}, b[3] = {hw, ys, z}, top[3] = {0, yc, z};
+                arch(a, b, top, NA, row);
+                for (int i = 0; i < NA; i++) memcpy(P[i * NZR + k], row[i], 12);
+            }
+            float outside[3] = {0, 5.0f, (zb + zf) / 2};
+            surf(ck, NA, NZR, P, outside, RGB(78, 84, 86));
+
+        }
+        /* back bulkhead: an arched wall behind the seats, closed all the way up to the roof */
+        {
+            float row[NA][3], P[NA * 2][3];
+            float a[3] = {-hw, yfl, zb - 0.01f}, b[3] = {hw, yfl, zb - 0.01f}, top[3] = {0, yc, zb - 0.01f};
+            arch(a, b, top, NA, row);
+            for (int i = 0; i < NA; i++) {
+                P[i * 2][0] = row[i][0] * 0.4f; P[i * 2][1] = yfl + (row[i][1] - yfl) * 0.4f; P[i * 2][2] = zb - 0.01f;
+                memcpy(P[i * 2 + 1], row[i], 12);
+            }
+            float behind[3] = {0, (yfl + yc) / 2, zb - 5.0f};
+            surf(ck, NA, 2, P, behind, RGB(74, 80, 82));
+            /* a rounded doorway frame at the middle of the bulkhead */
+            static const float DZ = 11.415f;
+            float dl[2][3] = {{-0.42f, 0.0f, DZ}, {-0.42f, 1.42f, DZ}};
+            float dr[2][3] = {{0.42f, 0.0f, DZ}, {0.42f, 1.42f, DZ}};
+            float dt[2][3] = {{-0.42f, 1.42f, DZ}, {0.42f, 1.42f, DZ}};
+            tube_path(ck, dl, 2, 0.028f, RGB(46, 50, 52));
+            tube_path(ck, dr, 2, 0.028f, RGB(46, 50, 52));
+            tube_path(ck, dt, 2, 0.028f, RGB(46, 50, 52));
+        }
+        /* the front shroud: fills the space between the windscreen and the cabin shell */
+        {
+            /* lower front wall behind the instrument panel */
+            float low[4][3] = {{-hw - 0.04f, yfl, 16.74f}, {-hw - 0.04f, 0.86f, 16.74f}, {hw + 0.04f, yfl, 16.74f}, {hw + 0.04f, 0.86f, 16.74f}};
+            float ahead[3] = {0, 0.3f, 30.0f};
+            surf(ck, 2, 2, low, ahead, RGB(52, 56, 58));
+            /* short side returns that join the wall front edges to that lower wall */
+            for (int sd = -1; sd <= 1; sd += 2) {
+                float xs = sd * (hw + 0.02f);
+                float ret[4][3] = {{xs, yfl, 16.60f}, {xs, 0.86f, 16.60f}, {xs, yfl, 16.74f}, {xs, 0.86f, 16.74f}};
+                float outr[3] = {sd * 5.0f, 0.3f, 16.7f};
+                surf(ck, 2, 2, ret, outr, RGB(52, 56, 58));
+            }
+            /* side wedges between the windscreen side frames and the cabin wall edges */
+            for (int sd = -1; sd <= 1; sd += 2) {
+                enum { NS = 4 };
+                float P[NS * 2][3];
+                float e0[3] = {sd * 0.80f, 0.82f, 16.70f}, e1[3] = {sd * 0.48f, 1.50f, 17.20f};
+                float w0[3] = {sd * (hw + 0.02f), 0.80f, 16.60f}, w1[3] = {sd * (hw + 0.02f), ys, 16.60f};
+                for (int i = 0; i < NS; i++) {
+                    float t = (float)i / (NS - 1);
+                    for (int q = 0; q < 3; q++) {
+                        P[i * 2][q] = e0[q] + (e1[q] - e0[q]) * t;
+                        P[i * 2 + 1][q] = w0[q] + (w1[q] - w0[q]) * t;
+                    }
+                }
+                float out2[3] = {sd * 5.0f, 1.05f, 15.0f};
+                surf(ck, NS, 2, P, out2, RGB(64, 68, 70));
+            }
+            /* roof header: from the front edge of the roof down to the top of the windscreen */
+            float roof[NA][3], P[NA * 2][3];
+            float a[3] = {-hw, ys, 16.62f}, b[3] = {hw, ys, 16.62f}, top[3] = {0, yc, 16.62f};
+            arch(a, b, top, NA, roof);
+            for (int i = 0; i < NA; i++) {
+                float x = roof[i][0], ax = fabsf(x);
+                memcpy(P[i * 2], roof[i], 12);
+                if (ax <= 0.48f) {
+                    P[i * 2 + 1][0] = x; P[i * 2 + 1][1] = 1.50f; P[i * 2 + 1][2] = 17.20f;
+                } else {
+                    float u = (ax - 0.48f) / (hw - 0.48f), sg = x < 0 ? -1.0f : 1.0f;
+                    P[i * 2 + 1][0] = sg * (0.48f + (hw - 0.48f) * u);
+                    P[i * 2 + 1][1] = 1.50f + (ys - 1.50f) * u;
+                    P[i * 2 + 1][2] = 17.20f + (16.62f - 17.20f) * u;
+                }
+            }
+            float above[3] = {0, 5.0f, 15.0f};
+            surf(ck, NA, 2, P, above, RGB(68, 72, 74));
+        }
+        /* engine nacelle-like side housings beside the panel (rounded, not slabs) */
+        rbox(ck, -0.875f, 0.62f, 16.58f, 0.07f, 0.20f, 0.08f, 0.04f, RGB(44, 46, 48));
+        rbox(ck, 0.875f, 0.62f, 16.58f, 0.07f, 0.20f, 0.08f, 0.04f, RGB(44, 46, 48));
+    }
+    rbox(ck, -0.82f, 0.37f, 16.10f, 0.15f, 0.13f, 0.44f, 0.03f, console);
+    rbox(ck, 0.82f, 0.37f, 16.10f, 0.15f, 0.13f, 0.44f, 0.03f, console);
+    rbox(ck, 0, 0.35f, 15.90f, 0.15f, 0.16f, 0.42f, 0.03f, console);
+    rbox(ck, 0, 0.513f, 15.90f, 0.15f, 0.006f, 0.42f, 0.006f, RGB(38, 40, 42));
+    /* the overhead panel hangs from the roof in a rounded fairing */
+    rbox(ck, 0, 1.605f, 16.00f, 0.33f, 0.15f, 0.19f, 0.05f, RGB(40, 42, 44));
 
     /* ---- seats: pilot (left) and co-pilot (right), with sticks; two crew seats in the cabin ---- */
     for (int sd = -1; sd <= 1; sd += 2) {
         float x = sd * 0.42f;
-        fbox(ck, FR_PLANE, x, 0.20f, 15.95f, 0.22f, 0.05f, 0.22f, seatc);
-        fbox(ck, FR_PLANE, x, 0.60f, 15.62f, 0.21f, 0.36f, 0.055f, RGB(54, 56, 52));
-        fbox(ck, FR_PLANE, x, 1.08f, 15.62f, 0.10f, 0.10f, 0.055f, RGB(60, 62, 56));
+        rbox(ck, x, 0.20f, 15.95f, 0.22f, 0.05f, 0.22f, 0.045f, seatc);
+        rbox(ck, x, 0.60f, 15.62f, 0.21f, 0.36f, 0.055f, 0.05f, RGB(54, 56, 52));
+        rbox(ck, x, 1.08f, 15.62f, 0.10f, 0.10f, 0.055f, 0.045f, RGB(60, 62, 56));
         /* a crew seat behind in the cabin */
-        fbox(ck, FR_PLANE, x, 0.20f, 13.55f, 0.21f, 0.05f, 0.21f, seatc);
-        fbox(ck, FR_PLANE, x, 0.58f, 13.24f, 0.20f, 0.34f, 0.05f, RGB(54, 56, 52));
-        fbox(ck, FR_PLANE, x, 1.02f, 13.24f, 0.09f, 0.09f, 0.05f, RGB(60, 62, 56));
+        rbox(ck, x, 0.20f, 13.55f, 0.21f, 0.05f, 0.21f, 0.045f, seatc);
+        rbox(ck, x, 0.58f, 13.24f, 0.20f, 0.34f, 0.05f, 0.05f, RGB(54, 56, 52));
+        rbox(ck, x, 1.02f, 13.24f, 0.09f, 0.09f, 0.05f, 0.04f, RGB(60, 62, 56));
     }
     /* equipment racks down the right wall and a locker on the left, leaving the aisle clear */
-    fbox(ck, FR_PLANE, 0.74f, 0.60f, 12.80f, 0.17f, 0.56f, 1.10f, RGB(52, 56, 58));
-    fbox(ck, FR_PLANE, 0.74f, 1.22f, 12.80f, 0.17f, 0.05f, 1.10f, RGB(44, 48, 50));
-    fbox(ck, FR_PLANE, -0.78f, 0.36f, 12.45f, 0.14f, 0.36f, 0.85f, RGB(54, 58, 60));
+    rbox(ck, 0.74f, 0.60f, 12.80f, 0.17f, 0.56f, 1.10f, 0.06f, RGB(52, 56, 58));
+    rbox(ck, 0.74f, 1.22f, 12.80f, 0.17f, 0.05f, 1.10f, 0.04f, RGB(44, 48, 50));
+    rbox(ck, -0.78f, 0.36f, 12.45f, 0.14f, 0.36f, 0.85f, 0.06f, RGB(54, 58, 60));
+    /* rounded equipment boxes on the aisle side of the racks */
+    rbox(ck, 0.555f, 0.92f, 12.42f, 0.018f, 0.11f, 0.24f, 0.014f, RGB(38, 42, 45));
+    rbox(ck, 0.555f, 0.92f, 12.98f, 0.018f, 0.11f, 0.24f, 0.014f, RGB(38, 42, 45));
+    rbox(ck, 0.555f, 0.60f, 12.70f, 0.018f, 0.10f, 0.40f, 0.014f, RGB(42, 46, 49));
+    rbox(ck, -0.625f, 0.50f, 12.20f, 0.018f, 0.12f, 0.30f, 0.014f, RGB(42, 46, 49));
     /* the pilot's stick moves with the controls; the co-pilot's stands still */
     ck->stick[0] = -0.42f; ck->stick[1] = 0.22f; ck->stick[2] = 16.10f;
     {
@@ -2351,15 +2479,21 @@ static void build_b1b_cockpit(Cockpit *ck)
         fbox(ck, FR_PLANE, 0.42f, 0.39f, 16.10f, 0.028f, 0.05f, 0.028f, RGB(30, 30, 32));
     }
 
-    /* ---- windscreen frame and glass (for the rain) ---- */
+    /* ---- windscreen frame and glass (for the rain): rounded rails that meet the cabin shell ---- */
     {
-        float a[3] = {-0.80f, 0.80f, 16.70f}, b[3] = {0.80f, 0.80f, 16.70f};
-        float c[3] = {-0.45f, 1.52f, 17.25f}, d[3] = {0.45f, 1.52f, 17.25f};
-        float mid0[3] = {0, 0.80f, 16.70f}, mid1[3] = {0, 1.52f, 17.25f};
-        beam(ck, a, c, 0.03f, frame);
-        beam(ck, b, d, 0.03f, frame);
-        beam(ck, c, d, 0.026f, frame);
-        beam(ck, mid0, mid1, 0.022f, frame);
+        float a[3] = {-0.80f, 0.82f, 16.70f}, b[3] = {0.80f, 0.82f, 16.70f};
+        float c[3] = {-0.48f, 1.50f, 17.20f}, d[3] = {0.48f, 1.50f, 17.20f};
+        float mid0[3] = {0, 0.82f, 16.70f}, mid1[3] = {0, 1.50f, 17.20f};
+        float bot[2][3] = {{a[0], a[1], a[2]}, {b[0], b[1], b[2]}};
+        float topp[2][3] = {{c[0], c[1], c[2]}, {d[0], d[1], d[2]}};
+        float lft[2][3] = {{a[0], a[1], a[2]}, {c[0], c[1], c[2]}};
+        float rgt[2][3] = {{b[0], b[1], b[2]}, {d[0], d[1], d[2]}};
+        float ctr[2][3] = {{mid0[0], mid0[1], mid0[2]}, {mid1[0], mid1[1], mid1[2]}};
+        tube_path(ck, bot, 2, 0.032f, frame);
+        tube_path(ck, topp, 2, 0.030f, frame);
+        tube_path(ck, lft, 2, 0.032f, frame);
+        tube_path(ck, rgt, 2, 0.032f, frame);
+        tube_path(ck, ctr, 2, 0.024f, frame);
         CockpitGlass *g = &ck->glass;
         memcpy(g->p[0][0], a, 12); memcpy(g->p[0][1], b, 12);
         memcpy(g->p[0][2], d, 12); memcpy(g->p[0][3], c, 12);
